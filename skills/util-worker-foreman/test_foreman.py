@@ -290,6 +290,16 @@ def test_open_refused_while_usage_waits():
     assert fm.open_blocker({"pause": "⚠ 90% 사용 · 00:20 초기화"}) == ""   # 90% 경고는 멈춘 게 아님
 
 
+def test_weekly_limit_days_ahead_is_waiting_and_not_soon():
+    """주간 한도는 '내일 10:00 풀림'·'12/30 10:00 풀림' 으로 온다(util-chrome-profiles ISSUE-262)."""
+    assert "(내일 10:00 풀림)" in fm.open_blocker({"kind_note": "내일 10:00 풀림 · 작업 중 멈춤"})
+    assert "(12/30 10:00 풀림)" in fm.open_blocker({"kind_note": "12/30 10:00 풀림 · 작업 중 멈춤"})
+    now = datetime(2026, 12, 26, 9, 30)
+    assert fm._unlock_soon({"kind_note": "10:00 풀림"}, now)
+    assert not fm._unlock_soon({"kind_note": "내일 10:00 풀림"}, now) and not fm._unlock_soon({"kind_note": "12/30 10:00 풀림"}, now)
+    assert fm._unlock_soon({"kind_note": "내일 00:10 풀림"}, datetime(2026, 12, 26, 23, 40))
+
+
 # ---------- 작전판 (ISSUE-004) ----------
 
 def test_brief_shows_group_board_and_plan():
@@ -1063,6 +1073,72 @@ def test_same_task_new_chat_uses_subject_not_passing_mentions():
     assert "U1212-3" in fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")
 
 
+def test_standing_task_number_needs_same_skill():
+    """ISSUE-068: S8 은 늘 같은 번호, ISSUE 번호는 스킬마다 따로 — 스킬이 다르면 다른 일."""
+    d = {"url": fm.NEW_CHAT, "new_why": "다른 스킬", "text": "S8 …", "subject": "S8 teacherlesson-guide 다음 일"}
+    prev = "S8 classmanage-semester-grading ISSUE-005 · #297"
+    assert fm.same_task_new_chat(d, prev) == ""
+    assert fm.same_task_new_chat({**d, "subject": "S8 다음 일"}, prev) == ""
+    assert "S8" in fm.same_task_new_chat({**d, "subject": "S8 classmanage-semester-grading 이어서"}, prev)
+    assert fm.same_task_new_chat({**d, "subject": "teacherlesson-guide ISSUE-005"}, prev) == ""
+    assert "ISSUE-005" in fm.same_task_new_chat({**d, "subject": "ISSUE-005 이어서"}, prev)   # 스킬을 모르면 전처럼 막음
+
+
+@pytest.mark.parametrize("final, sent, log_has", [
+    ("📌 162 (x): '검토' 첫 메시지를 보냈습니다 — 답이 시작되면", True, "→ ✉ 📌 162"),
+    ("📌 보내지 못해 세로줄 '적어 둔 일'에 남겼습니다 — 검토해", True, "→ 📌 보내지 못해"),
+    ("📌 162 (x): '검토' 맡기지 못함 — 입력칸 못 찾음 · 글은 안 넣음", False, "글은 안 넣음"),
+    ("새 대화 건너뜀 — 프로젝트 모름", False, "글은 안 넣음"),
+])
+def test_waiting_new_chat_is_marked_then_settled(tmp_path, monkeypatch, capsys, final, sent, log_has):
+    """ISSUE-068: 매니저가 맡아 둔 글은 보냄으로 적고, 결과가 나오면 drafts.md·sent.log 를 고쳐 적는다."""
+    s = state() | {"log": []}
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- 프로필: Profile 2\n- 대화: {fm.NEW_CHAT}\n- 제목: 검토\n- 새 대화인 까닭: 다른 일\n- 까닭: 규칙\n"
+                      f"- 승인: {fm.approved_mark()}\n\n```글\n검토해 주세요.\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "mark_teacher", lambda c: c)
+    monkeypatch.setattr(fm, "wait_result", lambda h, q, _t, real=fm.wait_result: real(h, q, 0.01))
+    monkeypatch.setattr(fm.time, "sleep", lambda _s: None)
+    hwnd = fm.find_card(s, "162")["hwnd"]
+    def call(m, _p, body=None):
+        if m == "POST":
+            s["log"].append({"seq": 5, "hwnd": hwnd, "text": "📌 162: 새 대화로 맡기기 — (30분까지 기다림)", "done": False})
+        return s
+    monkeypatch.setattr(fm, "call", call)
+    fm.cmd_send(["162"])
+    read = lambda: fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
+    assert "다시 보내지 않는다" in capsys.readouterr().out and read()["sent"]
+    assert fm.settle_waiting() == {"Profile 2"} and read()["sent"]          # 아직 — 그대로 두고 기다리는 중으로 알림
+    s["log"] += [{"seq": 6, "hwnd": 999, "text": "📌 다른 창: 첫 메시지를 보냈습니다", "done": True},
+                 {"seq": 7, "hwnd": hwnd, "text": "🔐 162 — 한 번 허용", "done": True}]
+    assert fm.settle_waiting() == {"Profile 2"}
+    s["log"].append({"seq": 8, "hwnd": hwnd, "text": final, "done": True})
+    assert fm.settle_waiting() == set()
+    log = (tmp_path / "sent.log").read_text(encoding="utf-8")
+    assert read()["sent"] is sent and log_has in log and "⏳" not in log
+    assert "⏳" not in drafts.read_text(encoding="utf-8")
+
+
+def test_wait_does_not_call_held_message_finished(tmp_path, monkeypatch, capsys):
+    """ISSUE-068: 매니저가 아직 들고 있는 글이면 앞 대화의 답을 '끝난 작업자'로 알리지 않는다."""
+    s = state() | {"log": []}
+    drafts = tmp_path / "drafts.md"
+    now = f"{datetime.now():%m-%d %H:%M}"
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- 프로필: Profile 2\n- 대화: {fm.NEW_CHAT}\n- 승인: [x]\n"
+                      f"- 보냄: {now} — ⏳ 매니저가 기다리는 중 (창 1 · 기록 4 · {now})\n\n```글\n검토\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: s)
+    monkeypatch.setattr(fm, "WAIT_SETTLE", 0)
+    monkeypatch.setattr(fm, "WAIT_POLL", 0)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+    monkeypatch.setattr(fm, "_recent", lambda *_a: {})
+    fm.cmd_wait(["--max", "0.002"])
+    assert "끝난 작업자가 없습니다" in capsys.readouterr().out
+
+
 def test_idle_lists_stopped_account_once_usage_is_back(tmp_path, monkeypatch):
     """ISSUE-050: 멈췄다가 사용량이 다시 찬 계정(⏸ '풀림 — 열고 이어서')도 노는 계정 — 전엔 빠져 166 이 놀았음.
     아직 사용량 대기(pause)인 계정은 그대로 뺀다."""
@@ -1759,6 +1835,26 @@ NOW = datetime(2026, 12, 24, 17, 40)
     ([("나", "이걸 스킬화해줄수 있나"), ("Claude", "네. 12월 23일 오후 4:50")], [], ""),       # 어제
     ([("나", "주소가 잘못된듯 오후 5:26"), ("나", "운영에 올라갔습니다(claude-code 확인, 17:36)")], [], "17:26"),   # 총괄 글은 건너뜀
     ([("나", "T5 시험을 고쳐 주세요. T5 시험을 고쳐 주세요. 끝에 상태 줄 오후 5:30")], ["T5 시험을 고쳐 주세요.\n끝에 상태 줄"], ""),
+    # 화면에서 읽은 긴 글: 첫 문장 두 번·백틱과 목록 기호 없음·끝에 '메시지 접힘'(ISSUE-067)
+    ([("나", "PR #296(feat: 쪽 범위 채우기)을 독립 검토해 주세요. )을 독립 검토해 주세요. 합치기는 하지 말고 검토 댓글까지만 남겨 주세요. "
+             "저장소 맨 위 WORKER_START.md 를 읽고 시작합니다. 메시지 접힘 오후 5:30")],
+     ["PR #296(`feat: 쪽 범위 채우기`)을 독립 검토해 주세요. 합치기는 하지 말고 **검토 댓글까지만** 남겨 주세요. - 저장소 맨 위 `WORKER_START.md` 를 읽고 시작합니다."], ""),
+    ([("나", "PR #296 검토는 그만하고 다른 스킬의 이슈를 먼저 봐 주세요. 메시지 접힘 오후 5:30")],
+     ["PR #296(`feat: 쪽 범위 채우기`)을 독립 검토해 주세요. 합치기는 하지 말고 **검토 댓글까지만** 남겨 주세요. - 저장소 맨 위 `WORKER_START.md` 를 읽고 시작합니다."], "17:30"),
+    # 백틱 안 글이 화면에서 통째로 빠진 긴 글(ISSUE-072, 12-28 178·188)
+    ([("나", "#320 재검토·합치기(38b461a9) 수고하셨습니다. 이어서 작성자 가 13:00 까지 사용량 대기 중이므로 아래 두 PR 을 이어받아( --rescue 성격) 고치고 "
+             "푸시해 주세요. 이어받아 고치기 git fetch origin git merge origin/main 끝에 [상태] 하는 일 / 끝낸 것 / 다음 / 막힘 한 줄을 붙여 주세요. 메시지 접힘"),
+      ("Claude", "했습니다. 오후 5:31")],
+     ["#320 재검토·합치기(`38b461a9`) 수고하셨습니다. 이어서 작성자 `claude-web-185` 가 13:00 까지 사용량 대기 중이므로 아래 두 PR 을 이어받아(`--rescue` 성격) "
+      "고치고 푸시해 주세요. 1. **PR #315(`task/T272-title-matcher`) 이어받아 고치기** - `git fetch origin` 후 `task/T272-title-matcher` 를 체크아웃하고 "
+      "`git merge origin/main` 으로 `docs/worklog/claude-web-185.md` 를 풉니다. 끝에 `[상태] 하는 일 / 끝낸 것 / 다음 / 막힘` 한 줄을 붙여 주세요."], ""),
+    ([("나", "보내기 방법을 바꾸고 한 번 더 확인하는 글입니다(할 일 없음). 한 마디만 답해 주세요. 오후 5:30")],   # 짧은 글에서 백틱이 빠짐
+     ["보내기 방법을 바꾸고 한 번 더 확인하는 글입니다(할 일 없음). `확인` 한 마디만 답해 주세요."], ""),
+    # 같은 낱말이 많아도 선생님이 새로 적으신 긴 글은 선생님 말씀
+    ([("나", "#320 합치기는 그만하고 오늘은 수업 자료부터 먼저 봐 주세요. 사회 3단원 활동지에 들어갈 그림이 빠졌고 글자가 너무 작아서 뒤에 앉은 아이들이 "
+             "못 읽습니다. 고치고 나서 인쇄 모양도 같이 확인해 주세요 오후 5:30")],
+     ["#320 재검토·합치기 수고하셨습니다. 이어서 아래 두 PR 을 이어받아 고치고 푸시해 주세요. 끝에 상태 한 줄을 붙여 주세요. 합치기는 다른 창이 합니다. "
+      "확인해 주세요."], "17:30"),
     ([("나", "계속 오후 5:30")], [], ""),                                                # 매니저도 저절로 보내는 말
     ([("나", "방금 친 말")], [], "방금"),
     ([], [], ""),

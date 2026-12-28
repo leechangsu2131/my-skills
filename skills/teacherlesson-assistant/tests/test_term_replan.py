@@ -117,6 +117,42 @@ def test_write_failure_names_backup(tmp_path):
     assert list(tmp_path.glob("before_replan_*.json"))
 
 
+def plan_file(tmp_path, name="p.json", **over):
+    cells = [{"date": "2026-12-28", "period": 4, "do": "체육", "what": "줄넘기", "note": "급수표"},
+             {"date": "2026-12-28", "period": 1, "do": "자율", "what": "겹치는 칸"},
+             {"date": "2026-12-28", "period": 2, "do": "국어", "key": "s1-1", "what": "진도표 차시"},
+             {"date": "2026-12-29", "period": 3, "do": "진로", "what": "다른 날"}]
+    path = tmp_path / name
+    path.write_text(json.dumps({"start": "2026-12-28", "end": "2027-01-08", "cells": cells, **over}, ensure_ascii=False),
+                    encoding="utf-8")
+    return path
+
+
+def test_plan_cells_fill_only_empty_periods(tmp_path):
+    """체육·자율처럼 진도표에 없는 칸이 화면에서 통째로 빠졌다(2026-12-28). 진도표 수업은 안 가린다."""
+    from datetime import date
+    plan_file(tmp_path)
+    rows = [{"period": 5, "subject": "음악"}, {"period": 1, "subject": "국어"}]
+    got = tr.with_plan_cells(date(2026, 12, 28), rows, tmp_path)
+    assert [(r["period"], r["subject"]) for r in got] == [(1, "국어"), (4, "체육"), (5, "음악")]
+    assert (got[1]["title"], got[1]["plan_note"], got[1]["record_key"], got[1]["plan_only"]) == ("줄넘기", "급수표", "", True)
+    assert tr.with_plan_cells(date(2027, 1, 11), rows, tmp_path) == rows   # 기간 밖
+
+
+def test_broken_plan_file_keeps_lessons(tmp_path):
+    from datetime import date
+    (tmp_path / "bad.json").write_text("{", encoding="utf-8")
+    assert tr.with_plan_cells(date(2026, 12, 28), [{"period": 1}], tmp_path) == [{"period": 1}]
+
+
+def test_newest_plan_wins(tmp_path):
+    import os
+    from datetime import date
+    os.utime(plan_file(tmp_path, "old.json"), (1, 1))
+    plan_file(tmp_path, "new.json", cells=[{"date": "2026-12-28", "period": 4, "do": "동아리"}])
+    assert [r["subject"] for r in tr.with_plan_cells(date(2026, 12, 28), [], tmp_path)] == ["동아리"]
+
+
 def test_day_schedule_shows_replan_memo_only(monkeypatch):
     import supabase_schedule as sm
     from datetime import date

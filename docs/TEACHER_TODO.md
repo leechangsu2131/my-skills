@@ -18,7 +18,7 @@
 ## 2. 수업 비서 — 화면·음성
 - [ ] T79 / ISSUE-033: 실제 Supabase 진도표가 있는 날에 안 쓰는 과목으로 따라잡기 한 번 실행 → 뒤 차시가 다음 슬롯으로 한 칸씩 밀리고 앞 차시가 완료되는지 확인.
 - [ ] 💬 학생 대응 멘트(T106): 문장 모음을 읽어 보고 **교사 말투에 맞는지** 고르기(교사만 할 수 있는 일). 상황 단추→대답→Enter 로 추가되는지.
-- [x] 🤖 12-25 대신 확인함 15/15 (`feedback_click`) — 📣 신고·제안(수업 비서 ISSUE-새, 점검표 F-1~F-5): 위쪽 📣 단추·`Ctrl+Alt+G` 로 창이 열리고, 🐞 신고·💡 제안을 보내면 데이터 폴더 `feedback\` 에 저장되고 `python feedback.py list` 에 보이는지 → 보이면 정상. 화면 사진은 넣기로 정함(12-25).
+- [x] 🤖 12-25 대신 확인함 15/15 (`feedback_click`) — 📣 신고·제안(수업 비서 ISSUE-새, 점검표 F-1~F-5): 위쪽 📣 단추·양쪽 `Shift` → `G` 로 창이 열리고, 🐞 신고·💡 제안을 보내면 데이터 폴더 `feedback\` 에 저장되고 `python feedback.py list` 에 보이는지 → 보이면 정상. 화면 사진은 넣기로 정함(12-25).
 - [ ] 진짜 크롬 음성 인식이 교실 소리에서 명령을 알아듣는지, 녹음 중 동시에 써도 되는지(PR #190).
 - [ ] 점검표 D-1~D-5, 특히 **D-5**: faster-whisper 로 실제 수업 녹음을 받아쓰기(PR #192).
 - [ ] 학교 PC 에서 bat 로 켜서 세 창이 뜨는지(PR #195, ISSUE-034 ①).
@@ -34,6 +34,7 @@
 - [ ] 다시 분할할 때 예전 조각이 `교체된_분할/` 로 옮겨지는지, 3-1 지도서 PDF 가 없으면 빈 칸이 나오는지(teacherlesson-guide ISSUE-003).
 - [ ] 국어 지도서 한 단원으로 `auto_split.py` 를 돌려(Gemini 가 실패하거나 `--reuse-analysis` 에 틀린 분석을 두고) "규칙으로 대신했습니다"가 뜨며 `page_ranges.json` 의 쪽이 실제 차시와 맞으면 정상 — `3~4차시 / 14차시` 표시가 있는 단원, 매체 단원 둘 다 (S8 teacherlesson-guide)
 - [ ] 학기말 성적처리 폴더에서 `python scripts/find_materials.py find --subject 사회 --sem 2` → `D:\지도서\사회 3-2` 파일이 '[지도서 폴더]' 아래 나오면 정상 (S8 classmanage-semester-grading)
+- [ ] 👀 쪽 범위를 만든 단원 하나로 `python mapper\update_sheet_page_ranges.py --ranges … --subject … --unit …`(미리보기) → 시트 행 번호와 '전 → 후' 쪽이 지도서와 맞으면 `--apply` → 그 행의 세 칸만 바뀌면 정상 (S8 teacherlesson-guide, claude-web-178)
 
 ## 4. 나이스·NotebookLM
 - [ ] admin-neis-bot: 학급시간표관리를 열고 `python neis_collect_semester_timetable.py --hours-only` → 화면의 편차 줄과 같게 나오면 정상(ISSUE-014). 다음 출장 때 `--apply` 로 승인요청 단추가 눌리고 기안창이 뜨는지, 상신 전 결재선·부재 확인(ISSUE-009 ②) (S8, claude-web-176)
@@ -57,11 +58,16 @@
 - [ ] teacherlesson-schedule S4 병합 전 백업: 교사 PC 저장소의 `skills/teacherlesson-schedule/activity_log.json` 을 별도 위치에 복사. 병합하면 추적 중인 이 파일이 삭제됨.
 
 ## 6. 개인 하루 기록
+- [ ] 👀 일기 저장 바꿈(ISSUE-012): 교사 PC 에서 `git pull` → 감정이 드러나는 일기를 말한 하루 기록 1건 저장 → 볼트 `daily/` 그날 파일에 `감정: [이모지]` 가 있고 Notion 일기에 새 행이 없으면 정상. 볼트 폴더 `git remote -v` 가 옛 `changsu4231` 이면 `git remote set-url origin https://gitlab.com/home-group5760246/obsidian-vault.git`
 - [ ] personal-daily-intake ISSUE-006: `python intake.py bookmarklet` 로 새 북마클릿을 만들고 즐겨찾기 URL 을 갱신한 뒤, Gemini 화면에서 눌러 정리본 날짜가 JSON·하루기록 파일명에 반영되는지 확인.
 
 ## 7. 학교 시설·기물 관리 (admin-school-facility)
 - [ ] 반납 알림·대여 통계(PR #276): 실제 Apps Script 에 `Code.gs`·`Index.html` 을 반영한 뒤, 웹앱을 열었을 때 \"내일 반납·오늘 반납·기한 지남\" 배너가 뜨는지, 관리자 화면(🛠)의 '📊 통계'가 열리는지 확인. 시트 `대여통계` 에 숫자가 나오는지도 본다.
 - [ ] (선택) 반납 알림 메일(PR #276): 설정 시트 L열에 교직원 이메일을 적고 Apps Script 트리거에 `sendDueReminders` 를 매일 아침으로 설정한 뒤, 시험 발송 1통이 오는지 확인. 메일은 실제 발송이니 교사가 직접. 이메일은 시트에만 두고 저장소에는 올리지 않는다.
+- [ ] 물품 사진·보관 자리(PR #300): 시트 **사본**에서 `Code.gs`·`Index.html` 을 바꾸고 `setupPhotos` 를 한 번 실행(드라이브 권한 승인) → 기물대장 맨 뒤에 5칸이 생기고 기존 칸은 그대로인지, 폰에서 `?mode=items` 로 열어 사진 2~3장을 넣은 뒤 이름·초성으로 찾아지는지 확인. 순서는 `skills/admin-school-facility/references/photo-location.md`.
 
 ## 8. 작업반장 (util-worker-foreman)
 - [ ] 작업반장 폴더에서 `python foreman.py send --dry-run` → 작업자마다 한 줄만 나오고, 이미 보낸 글(짧은 글 3시간·긴 글 7일)은 "이미 보냈음"으로 걸러지면 정상(아무것도 보내지 않음) (PR #279)
+
+## 9. 그림책 리더 (personal-storybook-reader)
+- [ ] 🙋 교사 PC 의 Claude Code(총괄)에게 "그림책 0.5.2 설치해" — PR #320 이 합쳐진 뒤, 설치 파일을 새로 만들고(`assembleDebug`, references/app.md) `phone.py install` → 평소처럼 읽어 주다가 ⚙ 를 짧게 눌러 [넘김]을 누르면 "넘김을 …" 글이 뜨고, `phone.py log` 에 `넘김 고침:` 이 보이면 정상. 따로 시험할 것은 없음. (S8 그림책 리더 PR)

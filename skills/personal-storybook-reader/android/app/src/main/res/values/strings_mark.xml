@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mark_open">넘김 표시하기</string>
+    <string name="mark_turn">넘김</string>
+    <string name="mark_turn_count">넘김 (%1$d번)</string>
+    <string name="mark_play">듣기</string>
+    <string name="mark_pause">쉬기</string>
+    <string name="mark_restart">처음부터</string>
+    <string name="mark_undo">방금 것 지우기</string>
+    <string name="mark_save">저장</string>
+    <string name="mark_accept">이대로 쓰기</string>
+    <string name="mark_clear">표시 모두 지우기</string>
+    <string name="mark_loading">녹음을 여는 중…</string>
+    <string name="mark_cannot_open">녹음을 열지 못했어요.</string>
+    <string name="mark_count">이번에 %1$d번 눌렀어요</string>
+    <string name="mark_none">아직 표시가 없어요. [듣기]를 누르고, 책장을 넘길 때 [넘김]을 누르세요.</string>
+    <string name="mark_hand">저장한 표시 %1$d개. 들으면 그 자리에서 소리가 나요.</string>
+    <string name="mark_guess">컴퓨터가 추정한 표시 %1$d개. 들어 보고 맞으면 [이대로 쓰기].</string>
+    <string name="mark_here">♪ 여기서 넘김</string>
+    <string name="mark_ended">다 들었어요.</string>
+    <string name="mark_saved">넘김 표시를 저장했어요.</string>
+    <string name="mark_save_failed">녹음은 저장했지만 넘김 표시는 저장하지 못했어요.</string>
+    <string name="mark_failed">넘김 표시를 저장하지 못했어요.</string>
+    <string name="mark_replace_ask">있던 표시 %1$d개를 새 표시 %2$d개로 바꿀까요?</string>
+    <string name="mark_drop_ask">저장하지 않은 %1$d번을 버릴까요?</string>
+    <string name="mark_clear_ask">이 책의 넘김 표시를 모두 지울까요?</string>
+    <string name="mark_yes">네</string>
+    <string name="mark_no">아니요</string>
+    <string name="mark_restore">고치기 전으로</string>
+    <string name="mark_restore_ask">읽어 주며 고치기 전의 표시로 되돌릴까요?</string>
+    <string name="fix_not">방금 소리 아님</string>
+    <string name="fix_book">다른 책이에요</string>
+    <string name="fix_moved">넘김을 여기로 옮겼어요</string>
+    <string name="fix_added">넘김을 더했어요</string>
+    <string name="fix_removed">그 소리를 지웠어요</string>
+    <string name="fix_cover_ask">이 사진을 \'%1$s\' 표지로 더할까요?</string>
+    <string name="fix_cover_add">더하기</string>
+    <string name="fix_cover_skip">더하지 않기</string>
+    <string name="sheet_shortcut">여러 권 찍기</string>
+</resources>

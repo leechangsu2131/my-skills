@@ -532,6 +532,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
     cards = [c for c in ((group or {}).get("cards") or []) if isinstance(c, dict)]
     h_rows = [r for r in ((history or {}).get("rows") or []) if isinstance(r, dict)]
     known_ids = {str(r["id"]).upper(): str(r["id"]) for r in h_rows if r.get("id")}
+    task_names = {str(r["id"]).upper(): str(r.get("name") or "") for r in h_rows if r.get("id") and r.get("name")}
     extra_id_re = _compile_extra_ids(known_ids)
     pr_to_tid: dict[tuple[str, int], str] = {}
     for k_raw, v_tid in ((history or {}).get("pr_map") or {}).items():
@@ -668,7 +669,8 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             label = "잠김"
         rank = _TAB_RANK[k]
 
-        clean_title = _strip_task_no(no, title)
+        full_title = _strip_task_no(no, title)
+        clean_title = task_names.get(no.upper(), "") or full_title
         lock_badge = ""
         if locked_by and "🔒" not in clean_title:
             lock_badge = " ".join(f"🔒{ref}" for ref in locked_by)
@@ -681,6 +683,8 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         key = (todo.get("key") if todo else "") or (card.get("key") if card else "") or ""
         hwnd = int((todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0)
         tip_lines = [text]
+        if clean_title != full_title and full_title:
+            tip_lines.append(f"작업표 전체: {full_title}")
         if state:
             tip_lines.append(f"상태: {state}")
         if news and news != short_news:
@@ -693,7 +697,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             "locked_by": list(locked_by), "key": key, "hwnd": hwnd,
             "unassigned": (k == "unassigned"), "rank": rank,
             "text": text, "tooltip": row_tooltip_html(k, tip_lines),
-            "assign_key": no or clean_title, "assign_title": clean_title,
+            "assign_key": no or clean_title, "assign_title": full_title,   # 맡길 때는 전체 글(전문 주제 견주기에도 씀)
             "_sort": (rank, *_no_sort_key(no, clean_title)),
         }
 
@@ -704,12 +708,15 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
         who_raw = (todo.get("who") if todo else "") or worker_raw or (
             (card.get("worker") or card.get("name")) if card else "") or ""
         who = _short_who(who_raw)
-        clean_title = _strip_task_no(no, title)
+        full_title = _strip_task_no(no, title)
+        clean_title = task_names.get(no.upper(), "") or full_title   # 짧은 이름이 있으면 이름만, 전체 글은 풍선에(ISSUE-146)
         when = dt_info[0].strftime("%m-%d %H:%M" if dt_info[1] else "%m-%d") if dt_info else ""
         note = state if state and state != state_head and not when else ""
         short_note = " ".join(str(note or "").split())[:30]
         text = " · ".join(x for x in (no, clean_title, f"👤 {who}" if who else "", when or short_note) if x)
         tip_lines = [text]
+        if clean_title != full_title and full_title:
+            tip_lines.append(f"작업표 전체: {full_title}")
         if state:
             tip_lines.append(f"상태: {state}")
         if news:
@@ -721,7 +728,7 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
             "hwnd": int((todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0),
             "unassigned": False,
             "text": text, "tooltip": row_tooltip_html(section, tip_lines),
-            "assign_key": no or clean_title, "assign_title": clean_title,
+            "assign_key": no or clean_title, "assign_title": full_title,   # 맡길 때는 전체 글(전문 주제 견주기에도 씀)
             "_sort": sort_key,
         }
 
@@ -758,14 +765,15 @@ def task_tab_rows(group: dict, todos: list[dict] | None = None, history: dict | 
                        or (todo.get("who") if todo else "") or (trail[-1] if trail else "") or "")
             who = _short_who(who_raw)
             when = dt_info[0].strftime("%m-%d %H:%M" if dt_info[1] else "%m-%d") if dt_info else ""
-            clean_title = _strip_task_no(no, h.get("title") or (todo.get("text") if todo else ""))
+            full_title = _strip_task_no(no, h.get("title") or (todo.get("text") if todo else ""))
+            clean_title = task_names.get(no.upper(), "") or full_title
             text = " · ".join(x for x in (no, clean_title, f"✅ {who}" if who else "✅ 완료", when) if x)
             card = _find_card_for(todo, h.get("worker") or who_raw, no)
             done_rows.append({
                 "no": no, "title": clean_title, "who": who, "when": when,
                 "key": (h.get("key") or (todo.get("key") if todo else "") or (card.get("key") if card else "") or ""),
                 "hwnd": int(h.get("hwnd") or (todo.get("hwnd") if todo else 0) or (card.get("hwnd") if card else 0) or 0),
-                "text": text, "tooltip": row_tooltip_html("done", [text]),
+                "text": text, "tooltip": row_tooltip_html("done", [text] + ([f"작업표 전체: {full_title}"] if clean_title != full_title else [])),
                 "_dt": dt_info[0] if dt_info else datetime.min,
             })
             continue

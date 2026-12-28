@@ -453,6 +453,12 @@ def handover_source(new_why: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def skill_names(text: str) -> set[str]:
+    """글에 나온 my-skills 스킬 폴더 이름."""
+    known = {p.name for p in Path(__file__).resolve().parents[1].iterdir() if p.is_dir()}
+    return known & set(re.findall(r"[A-Za-z0-9-]+", text or ""))
+
+
 def same_task_new_chat(draft: dict, prev_title: str, prev_text: str = "") -> str:
     """앞 대화와 같은 작업 번호의 새 대화는 막는다. 대화 길이 사유는 예외."""
     if draft.get("url") != NEW_CHAT:
@@ -463,7 +469,13 @@ def same_task_new_chat(draft: dict, prev_title: str, prev_text: str = "") -> str
     # 새 일은 제목의 번호로 — 보낼 글에는 앞 일 번호가 지나가듯 나올 수 있어(다른 일인데 막힘) 제목이 비었을 때만 글로
     current = task_ids(draft.get("subject", "") or "") or task_ids(draft.get("text", "") or "")
     previous = task_ids((prev_title or "") + " " + (prev_text or ""))
-    overlap = sorted(current & previous)
+    overlap = current & previous
+    # S8 같은 상시 일은 번호가 늘 같고 ISSUE 번호는 스킬마다 따로다 — 스킬까지 같아야 같은 일(ISSUE-068)
+    now_skills = skill_names(draft.get("subject", "") + " " + draft.get("skill", ""))
+    old_skills = skill_names((prev_title or "") + " " + (prev_text or ""))
+    if not now_skills & old_skills:
+        overlap = {i for i in overlap if not re.fullmatch(r"S\d+", i) and not (i.startswith("ISSUE-") and now_skills and old_skills)}
+    overlap = sorted(overlap)
     if not overlap:
         return ""
     ids = ", ".join(overlap)
@@ -641,7 +653,7 @@ def draft_block(c: dict, new: bool = False) -> str:
     url, chat_title = chat_of(c)
     where = "" if c.get("hwnd") else " · 창 닫힘(send 가 열고 보냄)"
     if new:
-        warning_ids = sorted(task_ids(chat_title + " " + str(c.get("last") or "")))
+        warning_ids = sorted(i for i in task_ids(chat_title + " " + str(c.get("last") or "")) if not re.fullmatch(r"S\d+", i))
         warning = (f"- ⚠ 앞 대화의 일({', '.join(warning_ids)}) — 새 일이 같은 번호면 앞 대화에서 잇기(send 가 막음, ISSUE-039)\n"
                    if warning_ids else "")
         return (f"## {label(c)}\n- 프로필: {c.get('key')}\n- 대화: {NEW_CHAT}\n"
@@ -737,7 +749,7 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         blocker = open_blocker(card)
         return f"창이 닫혀 있고 열지 않음 — {blocker}" if blocker else ""
     if open_blocker(card):   # 열린 창이라도 사용량 대기면 받지 못한다 — 보내면 '확인 못 함'으로 남아 거듭 나감(ISSUE-036)
-        return "사용량 대기 중 — 풀린 뒤에" + (f"({card.get('kind_note')[:5]} 풀림)" if re.match(r"^\d\d:\d\d 풀림", card.get("kind_note") or "") else "")
+        return "사용량 대기 중 — 풀린 뒤에" + (f"({waiting.group(1)} 풀림)" if (waiting := _UNLOCK_AT.match(card.get("kind_note") or "")) else "")
     if card.get("teacher") and not judged:   # 말씀 나누시는 창에 끼어들거나 다른 대화로 옮기지 않게(ISSUE-066)
         return (f"선생님이 직접 쓰시는 창({card['teacher']}) — 까닭을 '선생님 판단: …' 으로 적어 여쭙고(questions), "
                 "답을 들으면 judge 로")
@@ -796,20 +808,45 @@ def message_time(text: str, now: datetime) -> datetime | None:
     return at if at <= now + timedelta(minutes=2) else at - timedelta(days=1)
 
 
+def _letters(text: str) -> str:
+    """글자·숫자만 — 화면에서 읽은 글은 백틱·목록 기호·빈칸이 원문과 다르다."""
+    return re.sub(r"[\W_]+", "", text or "")
+
+
+def is_sent_text(body: str, sent: list[str]) -> bool:
+    """화면의 '나' 글이 작업반장이 보낸 글인가(ISSUE-067). 긴 글은 화면에서 첫 문장이 두 번 읽히고 끝에 '메시지 접힘'이
+    붙어 앞부분만 견주면 틀린다 → 보낸 글을 12자씩 잘라 열에 일곱 넘게 들어 있고 길이도 비슷하면 같은 글.
+    백틱 안 글은 화면에서 통째로 빠지기도 해 그 글로도 모자란다 → 화면의 낱말이 거의 다(15개부터), 또는 모두(8개부터) 보낸 글에 있어도 같은 글(ISSUE-072)."""
+    flat = _letters(body)
+    words = [w for w in re.findall(r"[^\W_]+", (body or "").replace("메시지 접힘", "")) if len(w) > 1]
+    for text in sent:
+        want = _letters(text)
+        if not want:
+            continue
+        if flat == want or (len(want) >= 10 and flat.startswith(want[:40])):
+            return True
+        parts = [want[i:i + 12] for i in range(0, len(want) - 11, 12)]
+        if len(flat) > len(want) * 1.5 + 40:
+            continue
+        if len(parts) >= 3 and sum(p in flat for p in parts) >= len(parts) * 0.7:
+            return True
+        if len(words) >= 8 and sum(w in want for w in words) >= len(words) * (0.95 if len(words) >= 15 else 1):
+            return True
+    return False
+
+
 def teacher_words(messages: list[dict], sent: list[str], now: datetime) -> str:
     """선생님이 TEACHER_HOURS 안에 직접 치신 마지막 말 — '17:28 「여기도 …」'('' = 없음).
     작업반장이 보낸 글(sent), 총괄 글(claude-code), '계속' 한마디(매니저도 저절로 보냄)는 선생님 말씀으로 안 센다.
     마지막 말에는 시각이 안 붙는 때가 있어 그 뒤 답의 시각을 쓰고, 그것도 없으면 '방금'으로 본다."""
     squeeze = lambda s: re.sub(r"\s+", "", s or "")
-    heads = [h for h in (squeeze(s)[:40] for s in sent) if h]
     for i in range(len(messages) - 1, -1, -1):
         m = messages[i]
         if m.get("who") != "나":
             continue
         body = _MSG_TIME.sub("", m.get("text") or "").strip()
         flat = squeeze(body)
-        if (not flat or flat.strip(".!") == "계속" or "claude-code" in body
-                or any(flat.startswith(h) if len(h) >= 10 else flat == h for h in heads)):
+        if (not flat or flat.strip(".!") == "계속" or "claude-code" in body or is_sent_text(body, sent)):
             continue
         at = next((t for t in (message_time(x.get("text") or "", now) for x in messages[i:]) if t), None)
         if at and now - at > timedelta(hours=TEACHER_HOURS):
@@ -888,8 +925,62 @@ def wait_result(hwnd: int, seq0: int, timeout_s: float) -> str:
         if new and new[-1].get("done"):
             return new[-1].get("text", "")
     if new and "30분까지 기다림" in new[-1].get("text", ""):   # 새 대화는 손을 뗄 때까지 매니저가 들고 있다(my-skills ISSUE-202)
-        return "⏳ 매니저가 손을 뗄 때까지 기다리는 중(30분까지) — 못 보내면 세로줄 '적어 둔 일'에 남음"
+        return ("⏳ 매니저가 손을 뗄 때까지 기다리는 중(30분까지) — 못 보내면 세로줄 '적어 둔 일'에 남음 "
+                f"(창 {hwnd} · 기록 {seq0} · {datetime.now():%m-%d %H:%M})")   # 괄호는 settle_waiting 이 결과를 찾는 표
     return "결과 확인 못 함(사람이 키보드·마우스를 쓰는 중이면 매니저가 기다림 — 현황판 처리 줄을 볼 것)"
+
+
+_WAITING = re.compile(r"⏳ 매니저가[^\n]*?\(창 (\d+) · 기록 (\d+) · (\d\d-\d\d \d\d:\d\d)\)")
+_ASSIGN_END = re.compile(r"첫 메시지를 보냈습니다|맡기지 못함|새 대화 건너뜀|보내지 못해 세로줄")
+WAITING_MIN = 150   # 끼어들면 매니저가 30분씩 네 번까지 다시 기다린다
+
+
+def _waiting_result(m: re.Match, log: list[dict], now: datetime) -> str:
+    """매니저가 맡아 둔 글의 마지막 결과('' = 아직이거나 기록이 밀려 모름)."""
+    sent_at = _sent_time(m.group(3), now)
+    if not sent_at or now - sent_at > timedelta(minutes=WAITING_MIN):   # 매니저를 다시 켜면 번호가 새로 시작해 남의 결과를 집을 수 있다
+        return ""
+    row = next((n for n in log if n.get("hwnd") == int(m.group(1)) and n.get("seq", 0) > int(m.group(2)) and n.get("done")
+                and _ASSIGN_END.search(n.get("text", ""))), None)
+    if not row:
+        return ""
+    text = " ".join(row["text"].split())
+    if "첫 메시지를 보냈습니다" in text:
+        return "✉ " + text
+    return text + " · 글은 안 넣음" if "새 대화 건너뜀" in text else text
+
+
+def settle_waiting(state: dict | None = None) -> set[str]:
+    """'⏳ 매니저가 기다리는 중'으로 적힌 글이 그 뒤 어떻게 됐는지 drafts.md·sent.log 에 고쳐 적는다(ISSUE-068).
+    갔거나 '적어 둔 일'로 옮겨졌으면 '보냄'을 두고, 못 보냈으면 '보냄' 줄을 뺀다. 아직 안 간 작업자를 돌려준다."""
+    drafts, sent_log = drafts_path(), data_dir(SKILL) / "sent.log"
+    texts = {p: p.read_text(encoding="utf-8", errors="replace") for p in (drafts, sent_log) if p.is_file()}
+    now = datetime.now()
+    recent = lambda m: (t := _sent_time(m.group(3), now)) and now - t <= timedelta(minutes=WAITING_MIN)
+    if not any(recent(m) for text in texts.values() for m in _WAITING.finditer(text)):
+        return set()
+    try:
+        log = (state or call("GET", "/api/state")).get("log") or []
+    except ManagerOff:
+        log = []
+    for path, text in texts.items():
+        lines = []
+        for line in text.split("\n"):
+            m = _WAITING.search(line)
+            result = _waiting_result(m, log, now) if m else ""
+            if result and line.startswith("- 보냄:") and not (result.startswith("✉") or "적어 둔 일" in result):
+                continue   # 안 갔다 — 다시 보낼 수 있게
+            lines.append(line[:m.start()] + result + line[m.end():] if result else line)
+        new = "\n".join(lines)
+        if new != text:
+            path.write_text(new, encoding="utf-8")
+            texts[path] = new
+    waiting = set()
+    for m in _WAITING.finditer(texts.get(drafts, "")):
+        if recent(m):
+            d = [x for x in parse_drafts(texts[drafts]) if x["start"] < m.start()][-1:]
+            waiting |= {x["key"] or x["title"] for x in d}
+    return waiting
 
 
 # ---------- 명령 ----------
@@ -986,11 +1077,15 @@ def cmd_chat(args: list[str]) -> None:
         print(m.get("full") or m.get("text", ""))
 
 
+# 매니저가 적는 풀림 시각 — 오늘 '10:00', 내일 '내일 10:00', 그 뒤 '12/30 10:00'(주간 한도, util-chrome-profiles ISSUE-262)
+_UNLOCK_AT = re.compile(r"((?:내일 |\d\d/\d\d )?\d\d:\d\d) 풀림")
+
+
 def open_blocker(card: dict, force: bool = False) -> str:
     """닫힌 계정을 열면 안 되는 까닭('' = 열어도 됨): 사용량 대기 중이면 열어도 일을 못 하고, 자동 닫기가 곧 닫는다."""
     if force:
         return ""
-    waiting = re.match(r"^(\d\d:\d\d) 풀림", card.get("kind_note") or "")
+    waiting = _UNLOCK_AT.match(card.get("kind_note") or "")
     if str(card.get("pause") or "").startswith("⏸") or waiting:
         return ("사용량 대기 중" + (f"({waiting.group(1)} 풀림)" if waiting else "")
                 + " — 열어도 일을 못 하고 자동 닫기가 곧 닫음. 멈춘 대화 제목은 brief 에 있음(꼭 읽어야 하면 --force)")
@@ -2091,15 +2186,15 @@ def is_decision_reply(draft: dict) -> bool:
 
 def _unlock_soon(card: dict, now: datetime | None = None) -> bool:
     """사용량 대기 풀림 시각까지 1시간 안이면 True(ISSUE-054)."""
-    m = re.search(r"(\d\d):(\d\d)\s*(?:풀림|까지)", f"{card.get('kind_note') or ''} {card.get('pause') or ''}")
-    if not m:
+    m = re.search(r"(내일 |\d\d/\d\d )?(\d\d):(\d\d)\s*(?:풀림|까지)", f"{card.get('kind_note') or ''} {card.get('pause') or ''}")
+    if not m or (m.group(1) or "").strip().count("/"):   # 날짜가 적힌 것은 모레 뒤
         return False
-    hh, mm = int(m.group(1)), int(m.group(2))
+    hh, mm = int(m.group(2)), int(m.group(3))
     if not (0 <= hh < 24 and 0 <= mm < 60):
         return False
     now = now or datetime.now()
     unlock = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-    if unlock < now - timedelta(hours=12):
+    if m.group(1) or unlock < now - timedelta(hours=12):
         unlock += timedelta(days=1)
     return -300 <= (unlock - now).total_seconds() <= 3600
 
@@ -2231,13 +2326,11 @@ def cmd_send(args: list[str]) -> None:
             result = "✉ " + result
         with open(data_dir(SKILL) / "sent.log", "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now():%Y-%m-%d %H:%M}] {d['title']} {d['url']}\n{outgoing_text(d)}\n→ {result}\n\n")
-        if not result.startswith("✉") or "보내지 못했습니다" in result:   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)
+        waiting = result.startswith("⏳")   # 매니저가 맡아 둠 — 보낸 것으로 적고, 결과는 settle_waiting 이 고쳐 적는다(ISSUE-068)
+        if not waiting and (not result.startswith("✉") or "보내지 못했습니다" in result):   # 전송 미확인·실패 시 '- 보냄:'·결정 기록을 남기지 않아 재전송 가능(ISSUE-019)
             if "글은 안 넣음" in result:   # 화면 조작 실패 — 계정 문제로 보고 다른 작업자로 돌리지 말 것(12-15 164, ISSUE-108)
                 print(f"⚠ {d['title']}: {result} — 그 작업자에게 아무것도 안 감. '로그인 화면'이라는 말이 없으면 로그인 문제 아님: "
                       f"1분 뒤 같은 초안으로 다시 send {d['title']}")
-                continue
-            if result.startswith("⏳"):
-                print(f"{result.partition(' ')[0]} {d['title']}: {result.partition(' ')[2]}. 다시 보내지 않는다(두 번 갈 수 있음)")
                 continue
             print(f"⚠ {d['title']}: {result} (보냄 표시·결정 기록 보류 — 채팅 확인 후 재전송 가능)")
             continue
@@ -2247,7 +2340,8 @@ def cmd_send(args: list[str]) -> None:
         if src_who:
             text = _mark_handover_source(text, state, src_who, card.get("name") or d["title"], d)
         path.write_text(text, encoding="utf-8")
-        print(f"✉ {d['title']}: {result}")
+        print(f"⏳ {d['title']}: {result[2:]}. 다시 보내지 않는다 — 갔는지는 다음 명령(wait·brief 등)이 저절로 적음" if waiting
+              else f"✉ {d['title']}: {result}")
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
             plan = read_plan(card["group"])
             if plan:
@@ -2498,12 +2592,13 @@ def cmd_wait(args: list[str]) -> None:
     print(f"기다림: {', '.join(label(c) for c in targets.values())} — 하나라도 끝나면 알림(최대 {mx:g}분)")
     start = time.time()
     seen_busy = {w: is_busy(c) for w, c in targets.items()}
+    unsent = settle_waiting(state)   # 아직 매니저가 들고 있는 글 — 앞 대화의 답을 '끝남'으로 보지 않게(ISSUE-068)
     stuck_rows = _stuck_for_cards(state, targets)
     while True:
         if stuck_rows:
             break
         elapsed = time.time() - start
-        done = [w for w, c in targets.items() if not is_busy(c) and (seen_busy[w] or elapsed >= WAIT_SETTLE)]
+        done = [w for w, c in targets.items() if w not in unsent and not is_busy(c) and (seen_busy[w] or elapsed >= WAIT_SETTLE)]
         if done or elapsed >= mx * 60:
             break
         time.sleep(WAIT_POLL)
@@ -2511,6 +2606,7 @@ def cmd_wait(args: list[str]) -> None:
         for w in targets:
             targets[w] = find_card(state, w) or targets[w]
             seen_busy[w] = seen_busy[w] or is_busy(targets[w])
+        unsent = settle_waiting(state)
         stuck_rows = _stuck_for_cards(state, targets)
     if stuck_rows:
         print("\n## 🧱 막힘 — 기다리던 작업자")
@@ -2589,6 +2685,8 @@ def main(argv: list[str]) -> None:
         print(__doc__)
         sys.exit(1)
     try:
+        if argv[0] in ("brief", "drafts", "send", "report", "idle") and not any(a in ("--help", "-h") for a in argv):
+            settle_waiting()
         commands[argv[0]](argv[1:])
     except ManagerOff as exc:
         sys.exit(f"⚠ {exc}")

@@ -163,8 +163,10 @@ def test_interrupted_before_paste_is_marked(monkeypatch):
 
 
 def test_interrupted_after_paste_is_not_marked(monkeypatch):
-    """글이 이미 들어간 뒤면 '안 넣음'이라고 하지 않는다 — 다시 보내면 헷갈린다."""
+    """글이 이미 들어간 뒤면 '안 넣음'이라고 하지 않는다 — 다시 보내면 헷갈린다. 단추로 끝내는 것은 test_send_reason_270."""
     keys = _typing(monkeypatch, [22, 22, 99])
+    monkeypatch.setattr(cp, "pasted_state", lambda *_: "there")
+    monkeypatch.setattr(cp, "send_by_button", lambda _h: "보내기 단추를 못 찾음")
     assert cp.type_and_send(22, None, "글") is False
     assert not cp._typing_interrupted.get(22) and "v" in keys and cp.win32con.VK_RETURN not in keys
 

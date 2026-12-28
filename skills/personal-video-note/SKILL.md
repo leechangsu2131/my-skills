@@ -14,6 +14,8 @@ metadata:
 
 # 개인 강의 영상 노트
 
+> 유튜브 영상 하나를 찾아 무언가를 하려는 말이면 먼저 [personal-youtube-desk](../personal-youtube-desk/SKILL.md)(찾기·대본·화면 자막). 여기는 **강의 한 편을 슬라이드 노트로** 만들 때와 자막이 없어 음성 인식이 필요할 때.
+
 프로그램 경로: `skills/personal-video-note`
 
 강의 영상을 슬라이드 캡처, 시간 정보가 있는 발언, Obsidian용 Markdown 노트로 정리하고, 슬라이드와 전사본에 근거한 강의 요약을 작성한다. 사용자가 원하면 NotebookLM 보강용 전달 자료도 준비한다. 영상 분석과 기본 아카이빙은 로컬에서 수행한다. CLI는 외부 AI를 자동 호출하지 않으며, 요약은 현재 대화의 모델이 근거 자료를 검토해 별도 Markdown 파일로 작성한다.

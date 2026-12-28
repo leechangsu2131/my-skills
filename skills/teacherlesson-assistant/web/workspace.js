@@ -93,6 +93,7 @@ if (typeof document !== 'undefined') {
 
     function setTab(tab) {
       if (!WORKSPACE_TABS.some(item => item.id === tab)) return;
+      if (activeTab === 'analysis' && window.WorkspaceAnalysis?.blockLeave()) return;   // 복기 녹음 중
       if (activeTab === 'lounge' && tab !== 'lounge') window.WorkspaceLounge?.stop();
       if (activeTab === 'analysis' && tab !== 'analysis') window.WorkspaceAnalysis?.stop();
       if (activeTab === 'lesson' && tab !== 'lesson') cachedRange = null;
@@ -156,11 +157,11 @@ if (typeof document !== 'undefined') {
         return start.length === 2 && end.length === 2 && hm >= start[0] * 60 + start[1] && hm < end[0] * 60 + end[1];
       });
       const isToday = day === workspaceDateKey(new Date());
-      panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">${isToday ? 'TODAY' : 'SCHEDULE'}</span><h1>${isToday ? '오늘의 수업' : '선택한 날의 수업'}</h1><p>${workspaceEscape(dateTitle(day))} · 수업 일정을 한눈에 보고 교시를 선택하세요.</p></div><button type="button" class="workspace-primary" data-workspace-tab="lesson">수업 화면 열기</button></div>
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>${isToday ? '오늘의 수업' : '선택한 날의 수업'}</h1><p>${workspaceEscape(dateTitle(day))} · 수업 일정을 한눈에 보고 교시를 선택하세요.</p></div><button type="button" class="workspace-primary" data-workspace-tab="lesson">수업 화면 열기</button></div>
         <div class="workspace-home-grid">
-          <section class="workspace-card workspace-schedule-card"><div class="workspace-card-head"><div><span class="workspace-eyebrow">TODAY</span><h2>오늘 시간표</h2></div><span class="workspace-count">${lessons.length}개</span></div><div class="workspace-list">${dayList(lessons, day)}</div></section>
+          <section class="workspace-card workspace-schedule-card"><div class="workspace-card-head"><div><h2>${isToday ? '오늘 시간표' : '이날 시간표'}</h2></div><span class="workspace-count">${lessons.length}개</span></div><div class="workspace-list">${dayList(lessons, day)}</div></section>
           <section class="workspace-card workspace-feature-card"><span class="workspace-feature-icon">▦</span><span class="workspace-eyebrow">달력</span><h2>한 달 일정을 살펴보세요</h2><p>날짜마다 예정된 수업을 확인하고 해당 수업 화면으로 이동할 수 있어요.</p><button type="button" data-workspace-tab="month" class="workspace-link">월별 보기 열기 <span>→</span></button></section>
-          <section class="workspace-card workspace-feature-card"><span class="workspace-feature-icon">▤</span><span class="workspace-eyebrow">시간표</span><h2>이번 주 수업을 한눈에</h2><p>요일과 교시를 표로 보고, 필요한 수업을 바로 선택하세요.</p><button type="button" data-workspace-tab="week" class="workspace-link">주간 시간표 열기 <span>→</span></button>${current ? `<div class="workspace-now">지금 ${workspaceEscape(current.no)}교시 수업 시간</div>` : ''}</section>
+          <section class="workspace-card workspace-feature-card"><span class="workspace-feature-icon">▤</span><span class="workspace-eyebrow">시간표</span><h2>이번 주 수업을 한눈에</h2><p>요일과 교시를 표로 보고, 필요한 수업을 바로 선택하세요.</p><button type="button" data-workspace-tab="week" class="workspace-link">주간 시간표 열기 <span>→</span></button>${isToday && current ? `<div class="workspace-now">지금 ${workspaceEscape(current.no)}교시 수업 시간</div>` : ''}</section>
         </div>`;
     }
 
@@ -173,8 +174,8 @@ if (typeof document !== 'undefined') {
       const selectedItems = data.days[selectedDate] || [];
       const monthName = `${monthCursor.getFullYear()}년 ${monthCursor.getMonth() + 1}월`;
       const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
-      panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">CALENDAR</span><h1>월별 보기</h1><p>날짜를 고르면 그날 시간표가 오른쪽에 보여요.</p></div><button type="button" class="workspace-secondary" data-workspace-tab="week">주간 시간표 보기</button></div>
-        <div class="workspace-month-layout"><section class="workspace-card workspace-calendar-card"><div class="workspace-calendar-head"><button type="button" data-action="month-prev" aria-label="지난달">‹</button><h2>${monthName}</h2><button type="button" data-action="month-next" aria-label="다음 달">›</button></div><div class="workspace-calendar-grid workspace-weekdays">${weekdays.map(day => `<span>${day}</span>`).join('')}</div><div class="workspace-calendar-grid">${grid.map(day => {
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>월별 보기</h1><p>날짜를 고르면 그날 시간표가 오른쪽에 보여요.</p></div><button type="button" class="workspace-secondary" data-workspace-tab="week">주간 시간표 보기</button></div>
+        <div class="workspace-month-layout"><section class="workspace-card workspace-calendar-card"><div class="workspace-calendar-head"><button type="button" data-action="month-prev">‹ 지난달</button><h2>${monthName}</h2><button type="button" data-action="month-next">다음 달 ›</button></div><div class="workspace-calendar-grid workspace-weekdays">${weekdays.map(day => `<span>${day}</span>`).join('')}</div><div class="workspace-calendar-grid">${grid.map(day => {
           const items = data.days[day.date] || [];
           const classes = ['workspace-day', day.inMonth ? '' : 'outside', day.date === selectedDate ? 'selected' : '', day.date === workspaceDateKey(new Date()) ? 'today' : ''].filter(Boolean).join(' ');
           return `<button type="button" class="${classes}" data-select-date="${day.date}"><span class="workspace-day-num">${Number(day.date.slice(-2))}</span>${items.length ? `<span class="workspace-day-count">${items.length}개 수업</span><span class="workspace-day-label">${items.slice(0, 2).map(item => workspaceEscape(`${item.period ?? ''}교시 ${item.subject || ''}`)).join('<br>')}</span>` : '<span class="workspace-day-label muted">일정 없음</span>'}</button>`;
@@ -192,10 +193,11 @@ if (typeof document !== 'undefined') {
         const item = (data.days[day] || []).find(lesson => Number(lesson.period) === period);
         return `<td>${item ? `<button type="button" class="workspace-week-cell" data-pick-date="${day}" data-pick-period="${period}"><b>${workspaceEscape(item.subject || '수업')}</b><span>${workspaceEscape(item.title || (item.lesson ? `${item.lesson}차시` : ''))}</span></button>` : '<span class="workspace-week-empty">·</span>'}</td>`;
       }).join('')}</tr>`).join('');
-      panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">WEEKLY TIMETABLE</span><h1>주간 시간표</h1><p>${workspaceEscape(dateTitle(days[0]))}부터 금요일까지 예정된 수업이에요.</p></div><button type="button" class="workspace-secondary" data-workspace-tab="month">월별 보기</button></div><section class="workspace-card workspace-timetable-card"><div class="workspace-table-scroll"><table class="workspace-timetable"><thead><tr><th>교시</th>${dayHeads}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>주간 시간표</h1><p>${workspaceEscape(dateTitle(days[0]))}부터 금요일까지 예정된 수업이에요.</p></div><button type="button" class="workspace-secondary" data-workspace-tab="month">월별 보기</button></div><section class="workspace-card workspace-timetable-card"><div class="workspace-table-scroll"><table class="workspace-timetable"><thead><tr><th>교시</th>${dayHeads}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
     }
 
     async function renderWorkspace() {
+      if (activeTab === 'analysis' && window.WorkspaceAnalysis?.blockLeave()) return;   // 녹음 중인 화면은 다시 그리지 않는다
       const serial = ++renderSerial;
       selectedDate = datePick.value || selectedDate || workspaceDateKey(new Date());
       if (activeTab === 'month' && (monthCursor.getFullYear() !== workspaceDate(selectedDate).getFullYear() || monthCursor.getMonth() !== workspaceDate(selectedDate).getMonth())) {
@@ -235,6 +237,7 @@ if (typeof document !== 'undefined') {
       }
       const button = [...tabs.querySelectorAll('button[data-i]')].find(item => item.textContent.trim().startsWith(`${period}교시`));
       if (button) button.click();
+      else toast('그 교시 수업을 못 찾았어요 — 위에서 골라 주세요', 7000);
     }
 
     nav.addEventListener('click', async event => {
@@ -244,7 +247,7 @@ if (typeof document !== 'undefined') {
         try {
           if (document.fullscreenElement) await document.exitFullscreen();
           else await document.documentElement.requestFullscreen();
-        } catch (_) { /* 브라우저가 전체 화면 전환을 허용하지 않으면 현재 창을 계속 사용 */ }
+        } catch (_) { toast('전체 화면으로 못 바꿨어요 — F11 을 눌러 주세요', 7000); }
       }
     });
 

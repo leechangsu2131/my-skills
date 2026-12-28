@@ -1,5 +1,10 @@
 """복사해 실행한 명령의 결과를 그 대화 입력칸에 (ISSUE-191)."""
+import sys
+from contextlib import nullcontext
+from types import SimpleNamespace
+
 import pytest
+from PySide6.QtTest import QTest
 
 import chrome_profiles as cp
 import shell_result as sr
@@ -257,6 +262,29 @@ def test_last_line_replaced_by_other_command_keeps_earlier_results():
     assert sum("깨끗" in r.text for r in got) == 1
 
 
+def test_finished_command_ignores_text_typed_at_returned_prompt():
+    tr = sr.Tracker()
+    tr.add_copy("python -m pytest -q", 5, "172", CHAT_1, now=0)
+    step(tr, 0, PS)
+    rows = (PS + "python -m pytest -q", "1 passed", PS + "신고할 내용이")
+    step(tr, 1, *rows)
+    got = step(tr, 2, *rows)
+    assert len(got) == 1
+    assert got[0].text == PS + "python -m pytest -q\n1 passed"
+    assert "신고할 내용이" not in got[0].text
+    assert not tr.running_urls()
+
+
+def test_text_typed_while_command_is_running_does_not_finish_it():
+    tr = sr.Tracker()
+    tr.add_copy("python slow.py", 5, "172", CHAT_1, now=0)
+    step(tr, 0, PS)
+    rows = (PS + "python slow.py", "중간 출력 신고할 내용이")
+    assert step(tr, 1, *rows) == []
+    assert step(tr, 2, *rows) == []
+    assert tr.running_urls() == {CHAT_1}
+
+
 def test_same_copy_back_from_other_pc_keeps_first_owner():
     tr = _three()
     tr.add_copy(THREE + "\0\0\0\0", 6, "169", CHAT_2, now=1)
@@ -429,6 +457,134 @@ def test_window_showing_another_chat_counts_as_closed(mgr):
     assert mgr.put == []
 
 
+def _prepare_real_put(mgr, monkeypatch, state, guard=""):
+    monkeypatch.setattr(cp, "page_url", lambda _h: CHAT_1)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 5)
+    monkeypatch.setattr(cp, "dismiss_popups", lambda _h: None)
+    monkeypatch.setattr(cp, "find_input", lambda _h: (object(), None))
+    draft_reads = {"count": 0}
+    def read_draft(_h):
+        draft_reads["count"] += 1
+        return None if guard == "unread" and draft_reads["count"] == 1 else state["draft"]
+    monkeypatch.setattr(cp, "read_input_draft", read_draft)
+    monkeypatch.setattr(cp, "is_streaming", lambda _h: guard == "streaming")
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 0.0 if guard == "typing" else cp.TYPING_IDLE + 2)
+    def append(_h, _c, text):
+        state["puts"] += 1
+        state["draft"] = "different" if guard == "verify" else (state["draft"] + "\n\n" if state["draft"] else "") + text
+        return True
+    monkeypatch.setattr(cp, "append_to_input", append)
+    monkeypatch.setattr(cp, "press_keys", lambda *_a, **_k: state.update(sent=state["sent"] + 1))
+    monkeypatch.setattr(cp, "confirm_sent", lambda _h: guard != "send_unknown")
+    monkeypatch.setattr(mgr, "_in_claude_tab_off_ui", lambda _h, go: go())
+    monkeypatch.setattr(mgr, "_save_shell_results", lambda: None)
+    monkeypatch.setattr(cp, "confirm_signal", lambda *_a, **_k: None)
+
+
+@pytest.mark.parametrize("guard,expected_sent", [("code_fence", 1), ("idle_after_hotkey", 1), ("typing_during_put", 0)])
+def test_real_manager_put_checks_code_fence_and_typing_during_append(mgr, monkeypatch, guard, expected_sent):
+    r = _result(text="python a.py\n끝")
+    state = {"draft": "", "sent": 0, "puts": 0}
+    _prepare_real_put(mgr, monkeypatch, state, guard)
+    if guard == "code_fence":
+        def append_as_claude_code(_h, _c, text):
+            state["puts"] += 1
+            state["draft"] = text.replace("```", "")
+            return True
+        monkeypatch.setattr(cp, "append_to_input", append_as_claude_code)
+    if guard in {"idle_after_hotkey", "typing_during_put"}:
+        ticks = [10.0, 10.5]
+        monkeypatch.setattr(cp.time, "monotonic", lambda: ticks.pop(0) if ticks else 10.5)
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: 1.0 if guard == "idle_after_hotkey" else 0.1)
+    mgr._shell_results = [r]
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, [r])
+    assert state["sent"] == expected_sent
+
+
+def test_real_manager_put_sends_once_only_when_input_is_safe(mgr, monkeypatch):
+    """Manager 경로를 그대로 돌리고 브라우저 I/O 경계만 대역으로 둔다."""
+    r = _result(text="python a.py\n끝")
+    state = {"draft": "", "sent": 0, "puts": 0}
+    _prepare_real_put(mgr, monkeypatch, state)
+    mgr._shell_results = [r]
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, [r])
+    assert state["sent"] == 1 and state["puts"] == 1
+
+    r2 = _result(text="python b.py\n끝")
+    state.update(draft="선생님이 쓰던 문장", sent=0, puts=0)
+    notices = []
+    monkeypatch.setattr(mgr.popup, "show_text", lambda text, *_a: notices.append(text))
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, [r2])
+    assert state["sent"] == 0 and state["puts"] == 1
+    assert "쓰시던 글이 있어 넣기만 했습니다 — 보고 보내세요" in notices[-1]
+
+    # 다른 대화로 바뀌면 실제 넣기 전에 멈춘다.
+    state.update(draft="", sent=0, puts=0)
+    assert not cp.Manager._put_shell_results(mgr, 5, CHAT_1 + "/wrong", [_result()])
+    assert state["sent"] == 0 and state["puts"] == 0
+
+
+def test_real_manager_put_sends_when_result_is_an_attachment_card(mgr, monkeypatch):
+    state = {"draft": "", "sent": 0, "puts": 0}
+    _prepare_real_put(mgr, monkeypatch, state)
+    monkeypatch.setattr(cp, "append_to_input", lambda *_a: state.update(puts=state["puts"] + 1) or True)
+    mgr._shell_results = [_result(text="x" * 30000)]
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, mgr._shell_results)
+    assert state["sent"] == 1 and state["puts"] == 1
+
+
+@pytest.mark.parametrize("unread_when", ["before", "after"])
+def test_real_manager_put_does_not_send_when_draft_cannot_be_read(mgr, monkeypatch, unread_when):
+    state = {"draft": "", "sent": 0, "puts": 0}
+    _prepare_real_put(mgr, monkeypatch, state)
+    reads = {"count": 0}
+    def read_draft(_h):
+        reads["count"] += 1
+        if (unread_when == "before" and reads["count"] == 1) or (unread_when == "after" and reads["count"] == 2):
+            return None
+        return state["draft"]
+    monkeypatch.setattr(cp, "read_input_draft", read_draft)
+    notices = []
+    monkeypatch.setattr(mgr.popup, "show_text", lambda text, *_a: notices.append(text))
+    mgr._shell_results = [_result()]
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, mgr._shell_results)
+    assert state["sent"] == 0 and "입력칸을 읽지 못해 넣기만 했습니다 — 보고 보내세요" in notices[-1]
+
+
+@pytest.mark.parametrize("change", ["foreground", "url"])
+def test_real_manager_put_rechecks_foreground_and_chat_before_enter(mgr, monkeypatch, change):
+    state = {"draft": "", "sent": 0, "puts": 0, "front": 5, "url": CHAT_1}
+    _prepare_real_put(mgr, monkeypatch, state)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: state["front"])
+    monkeypatch.setattr(cp, "page_url", lambda _h: state["url"])
+    def append(_h, _c, text):
+        state["puts"] += 1
+        state["draft"] = text
+        state["front" if change == "foreground" else "url"] = 9 if change == "foreground" else CHAT_2
+        return True
+    monkeypatch.setattr(cp, "append_to_input", append)
+    notices = []
+    monkeypatch.setattr(mgr.popup, "show_text", lambda text, *_a: notices.append(text))
+    mgr._shell_results = [_result()]
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, mgr._shell_results)
+    assert state["sent"] == 0 and notices[-1] == "다른 창으로 옮기셔서 넣기만 했습니다 — 보고 보내세요"
+
+
+@pytest.mark.parametrize("guard", ["streaming", "pending", "typing", "verify", "unread", "send_unknown"])
+def test_real_manager_put_does_not_send_when_confirmation_is_unsafe(mgr, monkeypatch, guard):
+    r = _result(text="python a.py\n끝")
+    if guard == "pending":
+        r.pending = "python next.py"
+    state = {"draft": "", "sent": 0, "puts": 0}
+    _prepare_real_put(mgr, monkeypatch, state, guard)
+    notices = []
+    monkeypatch.setattr(mgr.popup, "show_text", lambda text, *_a: notices.append(text))
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, [r])
+    assert state["sent"] == (0 if guard != "send_unknown" else 1)
+    if guard == "send_unknown":
+        assert notices[-1] == "넣었는데 보내졌는지 못 봤습니다"
+
+
 def test_hotkey_opens_closed_chat(mgr, monkeypatch):
     opened = []
     monkeypatch.setattr(mgr, "open_chat_url", lambda k, u: opened.append((k, u)))
@@ -495,21 +651,27 @@ def test_real_read_path_updates_results(qapp, tmp_path, monkeypatch):  # noqa: F
     """다른 스레드에서 읽은 것이 화면 스레드로 돌아와 결과가 된다."""
     m = _setup_mgr(tmp_path, monkeypatch, qapp)
     try:
+        # 이 경로는 단말 읽기를 대역으로 두므로 여기서는 UIA 스레드 초기화만 제공한다.
+        monkeypatch.setitem(sys.modules, "uiautomation", SimpleNamespace(UIAutomationInitializerInThread=nullcontext))
         rows = {"now": E(PS)}
         monkeypatch.setattr(sr, "read_terminals", lambda hwnds=None: {T: rows["now"]})
         monkeypatch.setattr(sr, "terminal_windows", lambda: [77])
         monkeypatch.setattr(cp, "page_url", lambda h: CHAT_2)
         m.shell_tracker.add_copy("python a.py", 5, "172", "")
+        m.cfg["shell_result_auto"] = False   # 이 시험은 읽기 경로만 본다
 
         def read():
             m._read_shells(None)
             end = cp.time.monotonic() + 5
             while m._shell_reading and cp.time.monotonic() < end:
                 qapp.processEvents()
+                QTest.qWait(10)
         read()
         rows["now"] = E(PS + "python a.py", "끝", PS)
-        read()
-        read()
+        for _ in range(5):   # UIA 화면이 두 바퀴 연달아 같아질 때만 결과로 내보냄
+            read()
+            if m._shell_results:
+                break
         assert [r.url for r in m._shell_results] == [CHAT_2]
     finally:
         m.close()
@@ -526,7 +688,17 @@ def test_put_checks_chat_and_restores_clipboard(qapp, tmp_path, monkeypatch, now
         monkeypatch.setattr(cp, "dismiss_popups", lambda h: None)
         monkeypatch.setattr(cp, "activate", lambda h: True)
         monkeypatch.setattr(cp, "find_input", lambda h: (object(),))
-        monkeypatch.setattr(cp, "append_to_input", lambda h, c, t: put.append(t) or True)
+        draft = {"text": ""}
+        monkeypatch.setattr(cp, "read_input_draft", lambda h: draft["text"])
+        monkeypatch.setattr(cp, "is_streaming", lambda h: False)
+        monkeypatch.setattr(cp, "user_idle_seconds", lambda: cp.TYPING_IDLE + 2)
+        def append(h, c, t):
+            put.append(t)
+            draft["text"] += ("\n\n" if draft["text"] else "") + t
+            return True
+        monkeypatch.setattr(cp, "append_to_input", append)
+        monkeypatch.setattr(cp, "press_keys", lambda *_a, **_kw: None)
+        monkeypatch.setattr(cp, "confirm_sent", lambda h: True)
         monkeypatch.setattr(cp, "get_clipboard", lambda: "복사해 둔 글")
         monkeypatch.setattr(cp, "set_clipboard", clip.append)
         monkeypatch.setattr(cp, "keep_foreground", back.append)

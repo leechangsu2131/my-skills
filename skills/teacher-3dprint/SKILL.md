@@ -15,6 +15,7 @@ Help a teacher turn a lesson idea, object, or real-world feature into a practica
 
 - **Designed object or teaching aid:** Translate the requested use into dimensions, printable parts, and assembly details. Read [references/functional-models.md](references/functional-models.md) when the model has moving, mating, load-bearing, or multi-part features.
 - **Food mold or stamp:** Design a positive master for silicone casting when food will touch the finished silicone mold. Read [references/food-mold-masters.md](references/food-mold-masters.md); do not describe an ordinary FDM print as food-safe.
+- **Small pressable part (button cap, key):** Read [references/press-buttons.md](references/press-buttons.md) before asking for dimensions.
 - **Real terrain or other measured subject:** Use verified source data and preserve its provenance. Read [references/terrain-stl-workflow.md](references/terrain-stl-workflow.md) before acquiring, combining, or meshing geospatial data.
 - **Illustrative or invented shape:** A generated shape is acceptable when the user asks for a concept or stylized model. Label it as illustrative; do not present it as a faithful measured object.
 
@@ -54,6 +55,7 @@ python scripts/slice_to_usb.py 받은파일.zip --name 칸막이_끼움식
 - 뱀부 CLI 는 프로필의 `inherits`·`include` 를 안 따라가 `One of the plate is empty or has no object fully inside it` 로 멈춘다 → 부모까지 펼쳐 넘긴다(→ ISSUE-001).
 - CLI 가 만든 3mf 는 `printer_model_id` 가 비고 `first_layer_time` 이 쓰레기 값이다 → `fix_3mf` 가 채운다(→ ISSUE-001).
 - 크롬이 '여러 파일 다운로드'를 물으면 [허용]을 누른다(교사 허락 2026-12-24). 다른 권한 창은 누르지 않는다.
+- 눌리는 부품이 "안 눌릴 것 같다"면 돌기와 전체 높이를 같이 줄이지 말고 눌림 공간(홈 가장자리 깊이 − 부품 가장자리 밑면 깊이)을 계산해 돌기를 늘린다 → [references/press-buttons.md](references/press-buttons.md) (→ ISSUE-003).
 
 ## Boundaries
 

@@ -14,6 +14,8 @@ metadata:
 
 # 강의 미디어 URL 수집
 
+> 유튜브 영상 하나를 찾아 무언가를 하려는 말이면 먼저 [personal-youtube-desk](../personal-youtube-desk/SKILL.md)(찾기·대본·화면 자막). 여기는 **연수원 강의 주소**와 **채널 전체 목록**을 모을 때.
+
 사용자가 수강 권한을 가진 `krcls.kr` 강의의 미디어 URL을 기존 Chrome 세션에서 확인해 로컬 CSV와 Markdown 목록으로 저장한다. `personal-video-note`와 나란히 쓰는 보조 스킬이며 영상 파일은 다운로드하지 않는다.
 
 ## 동작 방식과 경계

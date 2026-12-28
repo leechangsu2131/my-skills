@@ -70,7 +70,7 @@ def test_supabase_backend_is_the_default_and_names_its_source(monkeypatch):
     fake = types.SimpleNamespace(day_schedule=lambda day: [{"period": 1, "subject": "국어"}])
     monkeypatch.setitem(sys.modules, "supabase_schedule", fake)
     lessons, source = app.fetch_schedule({}, DAY)
-    assert lessons == [{"period": 1, "subject": "국어"}] and source == "Supabase 진도표"
+    assert lessons == [{"period": 1, "subject": "국어"}] and source == "진도표"
 
 
 def test_supabase_failure_returns_empty_list_and_error_source_without_raising(monkeypatch, capsys):
@@ -78,7 +78,7 @@ def test_supabase_failure_returns_empty_list_and_error_source_without_raising(mo
         raise RuntimeError("연결 안 됨")
     monkeypatch.setitem(sys.modules, "supabase_schedule", types.SimpleNamespace(day_schedule=boom))
     lessons, source = app.fetch_schedule({"schedule_backend": "supabase"}, DAY)
-    assert lessons == [] and source == "Supabase 연결 오류"
+    assert lessons == [] and source == "진도표 연결 오류"
     assert "RuntimeError" in capsys.readouterr().err
 
 

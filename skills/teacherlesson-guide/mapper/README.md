@@ -62,6 +62,14 @@ python .\sheet_uploader\upload_generated_rows.py --cleanup
 > `--replace-subjects`(이번 과목의 기존 행)·`--replace-all`(진도표의 기존 행 전체)을 붙이면 기존 행을 지우고 올립니다. 완료 표시한 지난 행도 지워질 수 있고, 올리기에 실패하면 지운 행을 되돌립니다.
 > `map_general_guides_to_sheet.py`·`map_guides_to_sheet.py` 도 `--upload` 와 함께 같은 옵션을 받습니다(질문 없이 바로 실행).
 
+## 지도서 쪽 범위 채우기
+
+`auto_split.py` 의 `page_ranges.json` 값을 행 JSON 에 채워 새 파일로 저장합니다(시트에는 안 올림). 옵션은 [SKILL.md](../SKILL.md) 3-A.
+
+```powershell
+python .\apply_page_ranges.py --ranges <page_ranges.json> --subject 수학 --unit "6단원" --save
+```
+
 ## 현재 확인된 자동 감지 대상 예시
 
 - 국어

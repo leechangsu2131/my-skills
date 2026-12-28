@@ -39,7 +39,7 @@ ASSISTANT_SERVER_PREFIX = "LessonAssistant"   # assistant_server.py 의 Handler.
 PY_LAUNCHER = ["py", "-3.13"]                 # 실행_수업비서.bat 이 build_units.py 를 돌리는 명령
 PY_PLAIN = ["python"]                         # 실행_수업비서.bat 이 서버·prepare_lessons.py 를 돌리는 명령
 # pip 이름(소문자) → import 이름. requirements.txt 에 없는 이름은 import 이름을 그대로 쓴다.
-IMPORT_NAMES = {"pymupdf": "fitz", "selenium": "selenium"}
+IMPORT_NAMES = {"pymupdf": "fitz", "selenium": "selenium", "pillow": "PIL"}
 EXTRA_PACKAGES = ("selenium", "PyMuPDF")       # requirements.txt 밖에서 더 필요한 것
 SUPABASE_URL_KEYS = ("SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL")
 SUPABASE_SECRET_KEY = "SUPABASE_SERVICE_ROLE_KEY"

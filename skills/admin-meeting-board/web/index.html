@@ -27,6 +27,7 @@ button:disabled{opacity:.5}
 .row{display:flex;gap:8px;align-items:center}.row>.grow{flex:1;min-width:0}
 #rec{font-weight:700}#rec.on{color:var(--red)}
 #meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-top:8px}
+#fixed .card{margin-top:14px}#cap{display:flex;align-items:center;font-size:16px;font-weight:600;margin:8px 0 0;min-height:44px}#cap input{width:24px;height:24px;margin:0 10px 0 0;accent-color:var(--green)}
 #meter i{display:block;height:100%;width:0;background:var(--green)}
 #code{font-size:24px;font-weight:800;letter-spacing:2px;white-space:nowrap}
 #alarm{background:var(--red);color:#fff;border-radius:10px;padding:12px;margin-top:10px;font-weight:700}
@@ -54,6 +55,9 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
     <input id="title" maxlength="60" placeholder="예: 학예회 준비 회의">
     <label for="agendas">안건 (한 줄에 하나)</label>
     <textarea id="agendas" rows="4" placeholder="날짜 정하기&#10;장소와 준비물"></textarea>
+    <div class="card" style="margin:16px 0 0"><b>녹음할 폰 준비</b>
+      <ol style="margin:6px 0 0;padding-left:22px"><li>비행기 모드를 켭니다. 전화가 와서 녹음이 끊기는 것을 막아요.</li><li><b>와이파이만 다시 켭니다.</b> 꺼져 있으면 TV에 새 내용이 안 나와요.</li><li>충전기를 꽂고 책상 가운데에 눕혀 둡니다.</li></ol>
+      <p class="soft">쓸 와이파이가 없으면 비행기 모드 대신 방해 금지를 켜세요.</p></div>
     <p class="soft">녹음한 소리는 구글 AI로 보내 글로 바꿉니다. 시작할 때 "AI로 정리하려고 녹음합니다"라고 알려 주세요.</p>
     <button class="main wide" id="go">회의 시작</button>
     <button type="button" class="wide hidden" id="login">교사 구글 계정으로 로그인</button>
@@ -67,19 +71,23 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
     <div class="row"><span id="rec" class="grow">녹음 꺼짐</span><span class="soft">TV 번호</span><span id="code"></span></div>
     <div id="meter"><i></i></div>
     <p id="note" class="soft" role="status"></p>
+    <label id="cap"><input type="checkbox" id="caption">지금 하는 말을 TV에 보이기</label>
     <div id="alarm" class="hidden" role="alert"><span></span><button id="again">다시 녹음</button></div>
     <div class="row" style="margin-top:8px"><button id="toggle" class="main grow">녹음 시작</button><button id="more">더 보기</button></div>
   </div></div>
   <main style="padding-bottom:0">
     <div class="row"><div class="grow"><div id="agendaNo" class="soft"></div><div id="agendaName"></div></div>
       <button id="prev" aria-label="앞 안건">이전</button><button id="next">다음 안건</button></div>
+    <div id="fixed"></div>
+    <div id="live" class="card hidden" style="margin-top:14px"><b>지금 하는 말</b><p></p></div>
+    <div id="heard" class="card" style="margin-top:14px"><b>방금 들은 말</b><div></div></div>
     <h2 id="checkHead">확인할 것</h2>
     <div id="check"></div>
     <button id="allOk" class="wide hidden">모두 올리기</button>
     <h2>TV에 떠 있는 것</h2>
     <div id="shown"></div>
     <form id="add">
-      <div class="row"><select id="addKind" aria-label="종류"><option value="decision">결정</option><option value="todo">할 일</option><option value="opinion">의견</option></select>
+      <div class="row"><select id="addKind" aria-label="종류"><option value="decision">결정</option><option value="todo">할 일</option><option value="later">다음에 이야기</option><option value="opinion">의견</option></select>
         <input id="addText" class="grow" maxlength="200" placeholder="직접 넣기" aria-label="직접 넣을 내용"><button class="main">넣기</button></div>
     </form>
   </main>
@@ -97,7 +105,7 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 </main>
 
 <dialog id="edit"><form method="dialog">
-  <label for="eKind" style="margin-top:0">종류</label><select id="eKind"><option value="decision">결정</option><option value="todo">할 일</option><option value="opinion">의견</option></select>
+  <label for="eKind" style="margin-top:0">종류</label><select id="eKind"><option value="decision">결정</option><option value="todo">할 일</option><option value="later">다음에 이야기</option><option value="opinion">의견</option></select>
   <label for="eText">내용</label><textarea id="eText" rows="3" maxlength="200"></textarea>
   <div id="eTodo"><label for="eWho">누가</label><input id="eWho" maxlength="40"><label for="eDue">언제까지</label><input id="eDue" maxlength="40"></div>
   <button value="save" class="main wide" id="eSave">TV에 올리기</button>
@@ -114,14 +122,20 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
 
 <script src="config.js"></script>
 <script src="recorder.js"></script>
+<script src="live.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const KIND = { decision: '결정', todo: '할 일', opinion: '의견' };
+const NO_NET = '인터넷이 없어요. 비행기 모드라면 와이파이만 다시 켜 주세요.';
+const KIND = { decision: '결정', todo: '할 일', opinion: '의견' }, LATER = '다음에 이야기: ';
+const isLater = (i) => i.kind === 'decision' && i.text.startsWith(LATER);
+const tagOf = (i) => isLater(i) ? '다음에 이야기' : KIND[i.kind];
 const mem = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 let me = null, state = null, recorder = null, recStatus = {}, poll = null, editing = null, busy = new Set(), version = 0, oops = 0;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const show = (id) => ['start', 'meet', 'done'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
+const SIDE = { good: '근거', bad: '걱정' };
+const words = (i) => isLater(i) ? i.text.slice(LATER.length) : i.kind === 'opinion' && i.topic && i.text !== i.topic ? `${i.topic} ← ${SIDE[i.side] || '의견'}: ${i.text}` : i.text;
 const meta = (i) => `${i.who || '누가 할지 안 정함'}${i.due ? ` · ${i.due}${i.due.endsWith('까지') ? '' : '까지'}` : ''}`;
 
 async function call(body, ms = 60000) {
@@ -156,18 +170,48 @@ $('startForm').onsubmit = async (e) => {
   const r = await call({ action: 'create', jwt: token(), ...draft }, 20000);
   $('go').disabled = false;
   if (r.status === 200) { mem.set('mt_draft', null); join({ id: r.body.id, host: r.body.host, title: draft.title || '회의', seq: 0 }); return; }
-  if (r.status === 401) { $('login').classList.remove('hidden'); $('startErr').textContent = '회의를 만들려면 교사 로그인이 필요해요. 적은 내용은 남아 있어요.'; } else $('startErr').textContent = '회의를 만들지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.';
+  if (r.status === 401) { $('login').classList.remove('hidden'); $('startErr').textContent = '회의를 만들려면 교사 로그인이 필요해요. 적은 내용은 남아 있어요.'; } else $('startErr').textContent = navigator.onLine ? '회의를 만들지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : NO_NET;
 };
 $('login').onclick = () => { location.href = `${MT_CONFIG.sb}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(location.origin + location.pathname)}`; };
 
+/* 실시간 자막: 폰에는 바로, TV 에는 0.7초쯤마다 마지막 글만 보낸다 */
+let live = null, saying = '', sentSaying = '', relaying = false;
+const tvCaption = () => mem.get('mt_caption') !== false;
+const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+function onSaying(text) {
+  saying = text; $('live').classList.toggle('hidden', !text); $('live').lastElementChild.textContent = text;
+  relay();
+}
+async function relay() {
+  if (relaying) return; relaying = true;
+  const m = me, want = () => tvCaption() ? saying : null; // null = TV 에서 끔
+  while (me === m && sentSaying !== want()) {
+    const t = want(), at = Date.now(), r = await host('live_set', t === null ? { off: true, text: '' } : { text: t }, 5000);
+    if (r.status === 200) sentSaying = t; else if (r.status >= 400 && r.status < 500) break;
+    await nap(r.status === 200 ? Math.max(100, 700 - (Date.now() - at)) : 3000);
+  }
+  relaying = false;
+}
+$('caption').checked = tvCaption();
+$('caption').onchange = () => { mem.set('mt_caption', $('caption').checked); if (me) relay(); };
+async function liveKey() {
+  const r = await host('live_key', {}, 10000);
+  if (r.status === 200) return r.body;
+  if ([400, 404, 501].includes(r.status)) return null;
+  throw new Error('live_key ' + r.status);
+}
+
 async function join(m) {
-  me = m; version = 0; mem.set('mt_me', me);
+  me = m; version = 0; mem.set('mt_me', me); fixes = []; drawFixes();
+  live?.stop(); sentSaying = ''; live = MTLive.create({ getKey: liveKey, onText: onSaying });
   recorder = MTRecorder.create({
     meeting: me.id, getAgenda: () => state?.current ?? 0, onStatus: (s) => { recStatus = s; drawRec(); },
+    onSound: (ctx, source) => ctx ? live.start(ctx, source) : live.stop(),
     // 두 폰이 같이 녹음해도 번호가 겹치지 않게, 이어받은 폰은 1000번부터 쓴다
     nextSeq: () => { const n = me.seq; me.seq += 1; mem.set('mt_me', me); return n; },
     async send(c) {
       const v = version, r = await host('chunk', c);
+      if (r.status === 200 && r.body.fixed) { fixes.unshift(...r.body.fixed); drawFixes(); navigator.vibrate?.(200); }
       if (take(r, v)) return 'ok';
       if (r.status === 404) return 'stop';
       return r.status === 400 || r.status === 413 ? 'drop' : 'retry';
@@ -188,17 +232,32 @@ function drawRec() {
   $('rec').className = 'grow' + (s.on ? ' on' : '');
   $('meter').firstElementChild.style.width = Math.min(100, Math.sqrt(s.level || 0) * 220) + '%';
   $('toggle').textContent = s.on ? '녹음 잠깐 멈춤' : (sec ? '다시 녹음' : '녹음 시작');
-  const alarm = { mic: '녹음이 끊겼어요. 전화가 왔거나 다른 앱이 마이크를 썼을 수 있어요.', denied: '마이크를 쓸 수 없어요. 주소창 옆 설정에서 마이크를 허용해 주세요.', nomic: '마이크를 찾지 못했어요.', save: '폰에 빈 공간이 없어 녹음을 저장하지 못하고 있어요.' }[s.problem];
+  const alarm = { mic: '녹음이 끊겼어요. 전화가 왔거나 다른 앱이 마이크를 썼을 수 있어요. 비행기 모드를 켜고 와이파이만 다시 켜면 전화로 끊기지 않아요.', denied: '마이크를 쓸 수 없어요. 주소창 옆 설정에서 마이크를 허용해 주세요.', nomic: '마이크를 찾지 못했어요.', away: '다른 화면을 보는 동안 녹음이 멈췄을 수 있어요. 지금은 다시 듣고 있어요. 회의 중에는 이 화면만 켜 두세요.', save: '폰에 빈 공간이 없어 녹음을 저장하지 못하고 있어요.' }[s.problem];
   $('alarm').classList.toggle('hidden', !alarm); if (alarm) $('alarm').firstElementChild.textContent = alarm;
-  $('again').classList.toggle('hidden', !!s.on);
-  const failed = Date.now() - oops < 8000;
-  $('note').className = failed ? 'err' : 'soft';
-  $('note').textContent = failed ? '방금 누른 것을 저장하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : s.problem === 'send' ? `보내지 못한 녹음 ${s.waiting}개를 폰에 두고 다시 보내는 중이에요.` : s.waiting ? '방금 한 말을 정리하는 중이에요.' : s.on ? '듣고 있어요. 30초쯤마다 정리합니다.' : '';
+  $('again').textContent = s.on ? '알겠어요' : '다시 녹음';
+  const failed = Date.now() - oops < 8000, off = !navigator.onLine;
+  $('note').className = failed || off ? 'err' : 'soft';
+  $('note').textContent = off ? NO_NET + (s.on || s.waiting ? ' 녹음은 폰에 모아 두고 있어요.' : '') : failed ? '방금 누른 것을 저장하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.' : s.problem === 'send' ? `보내지 못한 녹음 ${s.waiting}개를 폰에 두고 다시 보내는 중이에요.` : s.waiting ? '방금 한 말을 정리하는 중이에요.' : s.on ? '듣고 있어요. 30초쯤마다 정리합니다.' : sec ? '' : '녹음 전에: 비행기 모드 켜기 → 와이파이만 다시 켜기';
   if (state?.ended) $('sending').textContent = s.waiting ? `마지막 말 ${s.waiting}개를 정리하고 있어요. 이 화면을 켜 두세요.` : '';
+}
+/* 말로 고친 것. 잘못 알아들었으면 되돌린다 */
+let fixes = [];
+function drawFixes() {
+  $('fixed').replaceChildren(...fixes.slice(0, 3).map((f) => {
+    const c = el('div', 'card'), row = el('div', 'row'), b = (t, fn) => { const x = el('button', '', t); x.onclick = fn; row.append(x); }, gone = () => { fixes = fixes.filter((x) => x !== f); drawFixes(); };
+    const say = (t) => t.replace(LATER, '');
+    c.append(el('div', 'tag', f.by ? '말로 바꿨어요' : '말로 내렸어요'), el('div', 'text', f.by ? `${say(f.text)} → ${say(f.by)}` : say(f.text)));
+    b('되돌리기', async () => {
+      const now = f.by && state.items.find((i) => i.replaces === f.id && i.status === 'shown');
+      if (now && !(await change('item_set', { item: now.id, status: 'dropped' }, now.id))) return;
+      if (await change('item_set', { item: f.id, status: 'shown' }, f.id)) gone();
+    });
+    b('맞아요', gone); c.append(row); return c;
+  }));
 }
 function itemCard(i) {
   const c = el('div', 'card ' + i.kind);
-  c.append(el('div', 'tag', KIND[i.kind] + (i.agenda !== state.current || state.ended ? ` · ${state.agendas[i.agenda]}` : '')), el('div', 'text', i.text));
+  c.append(el('div', 'tag', tagOf(i) + (i.agenda !== state.current || state.ended ? ` · ${state.agendas[i.agenda]}` : '')), el('div', 'text', words(i)));
   if (i.kind === 'todo') c.append(el('div', 'meta' + (i.who ? '' : ' none'), meta(i)));
   const old = i.replaces && state.items.find((x) => x.id === i.replaces);
   if (old) c.append(el('div', 'soft', `올리면 '${old.text}'은(는) 내려갑니다`));
@@ -216,26 +275,28 @@ function draw() {
   $('agendaNo').textContent = `안건 ${state.current + 1}/${state.agendas.length}`; $('agendaName').textContent = state.agendas[state.current];
   $('prev').disabled = state.current === 0 || busy.has('agenda_set');
   $('next').disabled = state.current >= state.agendas.length - 1 || busy.has('agenda_set');
+  const heard = state.heard || [], hm = (t) => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  $('heard').lastElementChild.replaceChildren(...(heard.length ? heard.map((h, n) => el('p', n ? 'soft' : '', `${hm(h.at)}  ${h.text}`)) : [el('p', 'soft', '녹음을 시작하고 30초쯤 뒤부터 여기에 나와요.')]));
   // 앞 안건에서 온 것도 확인하지 않았으면 계속 보여 준다
   const wait = state.items.filter((i) => i.status === 'proposed');
   $('checkHead').textContent = wait.length ? `확인할 것 ${wait.length}개` : '확인할 것';
-  $('check').replaceChildren(...(wait.length ? wait.map(itemCard) : [el('p', 'soft', '결정이나 할 일이 나오면 여기에 떠요. 올리기를 눌러야 TV에 나갑니다.')]));
+  $('check').replaceChildren(...(wait.length ? wait.map(itemCard) : [el('p', 'soft', '결정이나 할 일이 나오면 여기에 떠요. 올리기를 눌러야 TV에 나갑니다. 인사나 잡담은 띄우지 않아요.')]));
   $('allOk').classList.toggle('hidden', wait.length < 2); $('allOk').disabled = busy.size > 0;
   const on = state.items.filter((i) => i.status === 'shown' && i.agenda === state.current).reverse();
-  $('shown').replaceChildren(...(on.length ? on.map((i) => { const b = el('button', 'shown ' + i.kind); b.append(el('span', 'tag', KIND[i.kind] + ' '), i.text + (i.kind === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '아직 없어요.')]));
+  $('shown').replaceChildren(...(on.length ? on.map((i) => { const b = el('button', 'shown ' + i.kind); b.append(el('span', 'tag', tagOf(i) + ' '), words(i) + (i.kind === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '아직 없어요.')]));
 }
 $('toggle').onclick = () => recStatus.on ? recorder.stop() : recorder.start();
-$('again').onclick = () => recorder.start();
+$('again').onclick = () => recStatus.on ? recorder.clearProblem() : recorder.start();
 const goAgenda = async (n) => { if (await change('agenda_set', { current: n })) recorder.cut(); };
 $('prev').onclick = () => goAgenda(state.current - 1); $('next').onclick = () => goAgenda(state.current + 1);
 $('allOk').onclick = async () => { for (const i of state.items.filter((x) => x.status === 'proposed')) if (!(await change('item_set', { item: i.id, status: 'shown' }, i.id))) break; };
 $('add').onsubmit = async (e) => {
   e.preventDefault(); const text = $('addText').value.trim(); if (!text) return;
   if ($('addKind').value === 'todo') { openEdit({ kind: 'todo', text, who: '', due: '' }); return; } // 할 일은 누가·언제까지를 바로 묻는다
-  if (await change('item_add', { kind: $('addKind').value, text, agenda: state.current })) $('addText').value = '';
+  if (await change('item_add', { ...($('addKind').value === 'later' ? { kind: 'decision', text: LATER + text } : { kind: $('addKind').value, text }), agenda: state.current })) $('addText').value = '';
 };
 function openEdit(i) {
-  editing = i; $('eKind').value = i.kind; $('eText').value = i.text; $('eWho').value = i.who || ''; $('eDue').value = i.due || '';
+  editing = i; $('eKind').value = isLater(i) ? 'later' : i.kind; $('eText').value = isLater(i) ? words(i) : i.text; $('eWho').value = i.who || ''; $('eDue').value = i.due || '';
   $('eDrop').classList.toggle('hidden', !i.id); $('eDrop').textContent = i.status === 'shown' ? 'TV에서 내리기' : '버리기'; $('eSave').textContent = i.status === 'shown' ? '고쳐서 저장' : 'TV에 올리기';
   $('eKind').onchange(); $('edit').returnValue = ''; $('edit').showModal();
 }
@@ -244,7 +305,7 @@ $('edit').onclose = async () => {
   const i = editing, how = $('edit').returnValue, text = $('eText').value.trim(), todo = $('eKind').value === 'todo';
   if (how === 'drop') change('item_set', { item: i.id, status: 'dropped' }, i.id);
   if (how !== 'save' || !text) return;
-  const v = { kind: $('eKind').value, text, who: todo ? $('eWho').value : '', due: todo ? $('eDue').value : '' };
+  const later = $('eKind').value === 'later', v = { kind: later ? 'decision' : $('eKind').value, text: later ? LATER + text : text, who: todo ? $('eWho').value : '', due: todo ? $('eDue').value : '' };
   if (i.id) change('item_set', { item: i.id, status: 'shown', ...v }, i.id);
   else if (await change('item_add', { ...v, agenda: state.current })) $('addText').value = '';
 };
@@ -267,14 +328,14 @@ $('menu').onclose = async () => {
 const finals = (kind) => state.items.filter((i) => i.status === 'shown' && i.kind === kind);
 function summaryText() {
   const d = new Date(state.created_at), lines = [`${state.title} (${d.getMonth() + 1}월 ${d.getDate()}일)`];
-  for (const k of ['decision', 'todo']) { lines.push('', `[${KIND[k]}]`); const l = finals(k); if (!l.length) lines.push('- 없음'); for (const i of l) lines.push(`- ${i.text}${k === 'todo' ? ` (${meta(i)})` : ''}`); }
+  for (const k of ['decision', 'todo']) { lines.push('', `[${KIND[k]}]`); const l = finals(k); if (!l.length) lines.push('- 없음'); for (const i of l) lines.push(`- ${isLater(i) ? '(다음에 이야기) ' : ''}${words(i)}${k === 'todo' ? ` (${meta(i)})` : ''}`); }
   return lines.join('\n');
 }
 function drawDone() {
   show('done'); drawRec();
   const late = state.items.filter((i) => i.status === 'proposed'), box = [];
   if (late.length) box.push(el('h2', '', `확인할 것 ${late.length}개`), ...late.map(itemCard));
-  for (const k of ['decision', 'todo']) { box.push(el('h2', '', KIND[k])); const l = finals(k); box.push(...(l.length ? l.map((i) => { const b = el('button', 'shown ' + k, i.text + (k === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '없음')])); }
+  for (const k of ['decision', 'todo']) { box.push(el('h2', '', KIND[k])); const l = finals(k); box.push(...(l.length ? l.map((i) => { const b = el('button', 'shown ' + k, (isLater(i) ? '(다음에 이야기) ' : '') + words(i) + (k === 'todo' ? ` (${meta(i)})` : '')); b.onclick = () => openEdit(i); return b; }) : [el('p', 'soft', '없음')])); }
   $('summary').replaceChildren(...box);
 }
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(summaryText()); $('doneMsg').textContent = '복사했어요. 메신저나 문서에 붙여 넣으세요.'; } catch { $('doneMsg').textContent = '복사하지 못했어요.'; } };
@@ -292,6 +353,7 @@ $('fresh').onclick = () => {
   if (recorder.waiting() && !confirm('아직 정리 중인 말이 있어요. 새 회의로 넘어갈까요?')) return;
   clearInterval(poll); me = state = null; show('start'); offerResume();
 };
+['online', 'offline'].forEach((n) => window.addEventListener(n, () => { drawRec(); if (navigator.onLine) recorder?.pump(); }));
 window.addEventListener('beforeunload', (e) => { if (recStatus.on) e.preventDefault(); });
 
 function offerResume() {

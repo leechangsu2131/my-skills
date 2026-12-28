@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 어른이 필요함(큰 사람) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp" android:height="100dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#E6E8875B" android:pathData="M50,4a46,46 0,1 0,0 92a46,46 0,1 0,0 -92z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M50,18a13,13 0,1 0,0 26a13,13 0,1 0,0 -26z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M24,78q2,-28 26,-28t26,28z" />
+</vector>

@@ -49,7 +49,7 @@ def note(title: str, lines: list[str], now: float | None = None) -> None:
         hits.extend(("권한 허용", x, True, "") for x in lines)
     elif title.startswith("소진 이어서 — "):
         m = re.match(r"소진 이어서 — (.*?):", title)
-        if m:
+        if m and "자리 기다림" not in title:
             success = "이어 갈 것 없음" in title or "단추 누름" in title or "보냄 확인" in title
             hits.append(("이어서", m.group(1), success, _resume_text(title)))
     elif title.startswith("소진으로 연 창 이어서 못 함"):

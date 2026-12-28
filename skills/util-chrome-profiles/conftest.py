@@ -54,6 +54,42 @@ def _collect_here():
 
 
 @pytest.fixture(autouse=True)
+def _isolated_chat_text_db(monkeypatch, tmp_path):
+    """본문 모음 시험은 임시 DB만 쓰고 writer·대기 줄·콜백을 다음 시험에 넘기지 않는다."""
+    try:
+        import chat_text
+    except Exception:
+        yield
+        return
+    chat_text.flush(2.0)
+    chat_text.set_callbacks()
+    def stop_writer():
+        thread = chat_text._writer
+        if thread and thread.is_alive():
+            chat_text._queue.put(None)
+            thread.join(2.0)
+        chat_text._writer = None
+        chat_text._pending = 0
+        chat_text._idle.set()
+    while True:
+        try:
+            chat_text._queue.get_nowait()
+        except chat_text.queue.Empty:
+            break
+    stop_writer()
+    monkeypatch.setattr(chat_text, "DB_PATH", tmp_path / "chat_text.sqlite3")
+    yield
+    chat_text.flush(2.0)
+    chat_text.set_callbacks()
+    stop_writer()
+    while True:
+        try:
+            chat_text._queue.get_nowait()
+        except chat_text.queue.Empty:
+            break
+
+
+@pytest.fixture(autouse=True)
 def _no_real_automation_log(monkeypatch, tmp_path, request):
     import state_log
     monkeypatch.setattr(state_log, "state_dir", lambda: tmp_path / "state")   # 상태 기록도 시험 폴더에(ISSUE-064)
@@ -66,16 +102,22 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
     monkeypatch.setattr(cp, "_is_worktree_read_only", lambda: False)
     monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
     monkeypatch.setattr(cp.Manager, "BRIEF_FIRST_SCAN_MS", 10**8, raising=False)   # 시험 매니저가 실제 지시서 폴더·git 을 읽지 않게(ISSUE-186)
+    monkeypatch.setattr(cp.off_ui, "ENABLED", request.module.__name__ == "test_off_ui" or bool(os.environ.get("OFF_UI_TEST")))   # 창 다루기를 그 자리에서 바로(OFF_UI_TEST=1 이면 진짜처럼 뒤 스레드로, ISSUE-244)
+    monkeypatch.setattr(cp, "QUIET_SEND", request.module.__name__ == "test_send_behind_279")   # 나머지는 옛 방식 대역을 쓴다(ISSUE-279)
     if request.module.__name__ != "test_merge_watch":   # 시험이 실제 GitLab 에 묻지 않게(ISSUE-194)
         monkeypatch.setattr(cp.merge_watch, "check", lambda _waits: {})
     if request.module.__name__ != "test_input_guard":   # 그 파일은 이 함수 자체를 시험
         monkeypatch.setattr(cp, "user_idle_seconds", lambda: 999.0)   # 교사가 키보드를 쓰는 동안 시험이 'user_typing' 으로 흔들리지 않게(ISSUE-188)
     monkeypatch.setattr(cp.Manager, "_send_queue_path", lambda self: tmp_path / "send_queue.json", raising=False)   # 실제 보낼 답 파일을 읽고 지우지 않게(ISSUE-188)
+    if request.module.__name__ != "test_memory_guard":   # 이 PC 메모리가 차 있어도 시험이 새 창을 미루지 않게(ISSUE-257)
+        monkeypatch.setattr(cp.memory_guard, "read_percent", lambda: 50)
     monkeypatch.setattr(cp, "set_wake_task", lambda _when: True)   # 실제 예약 작업(PC 깨우기)을 등록·삭제하지 않게(ISSUE-187)
     monkeypatch.setattr(cp.shell_result, "read_terminals", lambda hwnds=None: {})   # 교사 명령 창을 읽지 않게(ISSUE-191)
     monkeypatch.setattr(cp.shell_result, "terminal_windows", lambda: [])
-    if request.module.__name__ != "test_remote_mode":   # 시험 매니저가 이 PC 의 실제 원격 상태·절전을 건드리지 않게(ISSUE-197)
+    if request.module.__name__ not in ("test_remote_mode", "test_phone_wake"):   # 시험 매니저가 이 PC 의 실제 원격 상태·절전을 건드리지 않게(ISSUE-197)
         monkeypatch.setattr(cp.remote_mode.RemoteControl, "poll", lambda self: None)
+    if request.module.__name__ != "test_phone_wake":   # 시계를 바꾸는 시험이 실제 윈도우 기록·원격을 건드리지 않게(ISSUE-253)
+        monkeypatch.setattr(cp.remote_mode.RemoteControl, "woke", lambda self: None)
     monkeypatch.setattr(cp, "browser_main_info", lambda: {})   # 시험마다 실제 브라우저 프로세스를 조회하지 않게
     monkeypatch.setattr(cp, "_install_keyboard_hook", lambda _proc: 0xBEEF)   # 시험에서 실제 저수준 키보드 훅을 걸지 않게
     monkeypatch.setattr(cp, "_uninstall_keyboard_hook", lambda _hook: True)
@@ -84,6 +126,11 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
 def pytest_sessionfinish(session):
     """시험이 닫기만 한 매니저(전체를 돌리면 121개, 딸린 창까지 700개쯤)를 파이썬이 끝나기 전에 지운다. 남겨 두면 정리되는 도중에
     _FlowLayout.takeAt 같은 파이썬 함수를 불러 'Fatal Python error: Aborted' 로 가끔 죽었다(ISSUE-208)."""
+    drop_leftover_windows()
+
+
+def drop_leftover_windows():
+    """앞 시험이 남긴 창을 지운다. 닫기만 한 매니저는 타이머가 계속 돌아, 시간을 재는 시험이 순서에 따라 흔들린다(ISSUE-257)."""
     import sys
     if "PySide6.QtWidgets" not in sys.modules:
         return

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 기다림: 책을 보여 주세요(펼친 책) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp" android:height="100dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#E6E8875B" android:pathData="M50,4a46,46 0,1 0,0 92a46,46 0,1 0,0 -92z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M18,30q17,-8 30,3v40q-13,-9 -30,-3z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M82,30q-17,-8 -30,3v40q13,-9 30,-3z" />
+</vector>

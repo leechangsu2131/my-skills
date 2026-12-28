@@ -137,7 +137,7 @@ def job_of(card: dict, board: dict | None, index: dict | None = None) -> tuple[s
     now = str(card.get("task_now") or "")
     tid = now if now in tasks else find_task(refs_in(title), board, index) or find_task(refs_in(first), board, index)
     if tid:
-        return tid, topic(tasks[tid].get("text", "")) or tid
+        return tid, str(tasks[tid].get("name") or topic(tasks[tid].get("text", "")) or tid)
     return "", _cut(plain_title(first or title) or plain_title(title) or first or title, TOPIC_MAX)
 
 
@@ -306,14 +306,17 @@ def lines(cards: list[dict], infos: dict[str, dict], names: set[str]) -> list[di
         if not live or not members[0]["name"]:
             continue
         lead = max(live, key=lambda m: m["at"])   # 가장 늦게 말한 사람의 말이 지금 상태
-        state = lead["state"] if lead["state"] == "next" else min((m["state"] for m in live), key=_ORDER.index)
+        # 늦게 말한 사람이 넘긴 데가 없으면 앞사람의 옛 '넘김'은 지난 말 — 그것을 고르면 다음 차례가 비어 죽었다(ISSUE-252)
+        state = lead["state"] if lead["state"] == "next" else min((m["state"] for m in live if m["state"] != "next"), key=_ORDER.index)
         makers = [m["me"] for m in members if not m["review"]]
         reviewers = [m["me"] for m in members if m["review"]]
         after = [n for n in lead["next"] if n != lead["me"]] if state == "next" else []
-        if state == "next":
+        if after:
             verb = " 검토" if set(after) & set(reviewers) or "검토" in lead["name"] or re.search(
                 rf"{re.escape(after[0])}[^.\n]{{0,30}}(?:검토|확인)|(?:검토|확인)[^.\n]{{0,12}}{re.escape(after[0])}", lead_reply(infos, lead)) else ""
             who = f"{lead['me']} → {'·'.join(after)}{verb} 차례"
+        elif state == "next":   # 넘긴 데가 자기 자신
+            who = f"{lead['me']} 차례"
         elif reviewers:
             who = "·".join(makers) + (" ← " if makers else "") + "·".join(reviewers)
             who += "" if not makers and "검토" in members[0]["name"] else " 검토"

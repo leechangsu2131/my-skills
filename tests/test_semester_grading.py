@@ -421,3 +421,35 @@ def test_bulk_plan_leaves_doubled_and_edited_rows_alone():
     got = neis_grading.bulk_plan(rows, newline=True)
     assert got["want"] == {0: "가함. 나함. 나함.", 1: "고친 글. 나함."}
     assert (got["twice"], got["odd"], got["add"], got["rebreak"]) == ([0], [1], [], [])
+
+
+def test_few_records_do_not_count_shared_records_as_own_evidence():
+    """ISSUE-005: 여러 학생이 함께 적힌 기록은 이 학생의 근거 건수에 넣지 않고 따로 보여 준다(수집_요약·화면 번호 목록이 같은 기준)."""
+    import collect
+    roster = [{"no": 1, "name": "가나다"}, {"no": 2, "name": "라마바"}, {"no": 3, "name": "사아자"}]
+    records = {"가나다": [_rec("혼자1"), _rec("혼자2")] + [_rec(f"함께{i}", shared=True) for i in range(4)],   # 6건이지만 혼자 적힌 건 2건
+               "라마바": [_rec(f"혼자{i}") for i in range(5)],                                            # 5건 모두 혼자 → 충분
+               "사아자": []}
+    assert collect.few_records(roster, records) == [(1, 2, 4), (3, 0, 0)]
+    assert collect.few_label(1, 2, 4) == "1번(2건, 여러 학생 함께 4건 별도)" and collect.few_label(3, 0, 0) == "3번(0건)"
+    ev = {"range": ["2026-08-01", "2026-12-20"], "records": records, "test_results": {}, "tests": {}, "units": {}, "previous": {}}
+    md = collect.summary("2026-2", ev, roster, 0, 0)
+    line = [x for x in md.splitlines() if x.startswith("- 기록이 적은 학생")][0]
+    assert "1번(2건, 여러 학생 함께 4건 별도), 3번(0건)" in line and "2번" not in line
+    assert "여러 학생이 함께 나오는 기록은 이 학생의 근거로 세지 않음" in line
+
+
+def test_record_with_a_name_outside_roster_counts_as_shared():
+    """ISSUE-005: 명단에 없는 이름(전출생 등)과 함께 적힌 기록도 여러 학생 기록 — 번호·'학생' 토막은 이름으로 안 본다."""
+    import collect
+    roster = ["가나다", "라마바"]
+    cells = {"전출": "가나다, 차카타", "목록": ["가나다", "차카타"], "번호": "1번 가나다", "띄어쓴번호": "1 번 가나다",
+             "호칭": "가나다 학생", "반복": "가나다, 가나다", "혼자": "가나다"}
+
+    class Sb:
+        def get(self, table, columns):
+            return [{"날짜": "2026-10-01", collect.NAME_COL: who, "내용": key} for key, who in cells.items()]
+
+    term, _, unmatched = collect.collect_records(Sb(), roster, "2026-08-01", "2026-12-31", "2026-03-01")
+    assert unmatched == 0 and set(term) == {"가나다"}
+    assert {r["text"] for r in term["가나다"] if r["shared"]} == {"전출", "목록"}

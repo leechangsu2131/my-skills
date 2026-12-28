@@ -387,6 +387,9 @@ def fetch_overdue(cfg: dict, day: date, lessons: list[dict]) -> list[dict]:
 def state(day: date) -> dict:
     cfg = load_config()
     lessons, source = fetch_schedule(cfg, day)
+    if source == "진도표":   # 진도표를 못 읽었을 때 계획 칸만 보이면 그날 수업이 그것뿐인 줄 안다
+        import term_replan
+        lessons = term_replan.with_plan_cells(day, lessons)
     cautions = read_json(CAUTIONS_PATH, {})
     subjects = cfg.get("subjects", {})
     for lesson in lessons:

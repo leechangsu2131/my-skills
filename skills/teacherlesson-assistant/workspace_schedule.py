@@ -27,6 +27,11 @@ def schedule_range(start_text: str, end_text: str, cfg: dict, legacy_loader) -> 
             current = start + timedelta(days=offset)
             items_by_day[current.isoformat()] = legacy_loader(cfg, current)[0]
 
+    import term_replan
+    for offset in range(days):
+        current = start + timedelta(days=offset)
+        items_by_day[current.isoformat()] = term_replan.with_plan_cells(current, items_by_day.get(current.isoformat(), []))
+
     return {
         "status": "success", "start": start.isoformat(), "end": end.isoformat(),
         "periods": cfg.get("periods", []),

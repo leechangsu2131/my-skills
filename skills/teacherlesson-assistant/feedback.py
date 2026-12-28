@@ -38,6 +38,8 @@ MAX_TEXT = 2000          # 글 길이(글자)
 MAX_PAGE_ERRORS = 20     # 화면 오류 개수
 MAX_SHIFT_LOG = 12       # 최근 Shift/blur 신호 개수(글자 키는 없음)
 MAX_SHIFT_GAP_MS = 3_600_000
+MAX_SHIFT_CODE_LEN = 32
+_SHIFT_CODE_RE = re.compile(r"^[A-Za-z0-9_:-]*$")
 MAX_ERR_LEN = 300        # 오류 한 줄 길이
 MAX_DETAIL_LEN = 1500    # 서버 오류의 호출 기록 길이
 ERROR_MINUTES = 30       # 문제 신고에 붙일 서버 오류 범위
@@ -145,7 +147,17 @@ def clean_client(raw) -> dict:
                 side = ev.get("side")
                 rep = ev.get("repeat")
                 if side in ("L", "R", "?") and isinstance(rep, bool):
-                    cleaned_log.append({"t": et, "side": side, "repeat": rep, "gap": gap})
+                    item = {"t": et, "side": side, "repeat": rep, "gap": gap}
+                    if side == "?":
+                        raw_code = ev.get("code")
+                        if isinstance(raw_code, str):
+                            code = _one_line(raw_code, MAX_SHIFT_CODE_LEN)
+                            if _SHIFT_CODE_RE.match(code):
+                                item["code"] = code
+                        loc = ev.get("location")
+                        if isinstance(loc, int) and not isinstance(loc, bool) and 0 <= loc <= 9:
+                            item["location"] = loc
+                    cleaned_log.append(item)
         out["shift_log"] = cleaned_log
     return out
 

@@ -372,6 +372,175 @@ t('왼쪽 Shift 를 꾹(반복 30번) 누르다 오른쪽 반복이 오면 둘 �
   assert.strictEqual(log[2].gap, 920);
 });
 
+t('학교 PC 실제 기록 3묶음: L+? (314ms), ?+L (175ms), L+? (24ms) 모두 열리고 남은 Shift 없음', () => {
+  const cases = [
+    { name: 'L 먼저 314ms', first: 'L', second: '?', gap: 314, release: 'L' },
+    { name: '? 먼저 175ms', first: '?', second: 'L', gap: 175, release: '?' },
+    { name: 'L 먼저 24ms', first: 'L', second: '?', gap: 24, release: 'L' },
+  ];
+  const ev = side => (side === 'L'
+    ? { code: 'ShiftLeft', key: 'Shift', location: 1, shiftKey: true }
+    : { code: '', key: 'Shift', location: 0, shiftKey: true });
+  for (const c of cases) {
+    const h = makeBrowserShortcutHarness();
+    h.press({ ...ev(c.first), repeat: false });
+    h.advance(c.gap);
+    h.press({ ...ev(c.second), repeat: true });
+    assert.strictEqual(h.menu().open, true, `${c.name}: 열려야 함`);
+    const rel = ev(c.release);
+    h.release(rel.code, { key: rel.key, location: rel.location });
+    h.menu().open = false;
+    // 함께 누른 뒤 한쪽 up 만 와도 다음에 한쪽만 눌러서는 안 열려야 함
+    h.advance(700);
+    h.press({ ...ev(c.first), repeat: false });
+    assert.strictEqual(h.menu().open, false, `${c.name}: 닫은 뒤 ${c.first} 혼자 누르면 안 열려야 함`);
+    const r1 = ev(c.first);
+    h.release(r1.code, { key: r1.key, location: r1.location });
+    h.advance(700);
+    h.press({ ...ev(c.second), repeat: false });
+    assert.strictEqual(h.menu().open, false, `${c.name}: 닫은 뒤 ${c.second} 혼자 누르면 안 열려야 함`);
+  }
+});
+
+t('R+? 및 ?+R 도 함께/0.6초 이내 이어 누르면 열리고, ? 의 up 으로 눌림 상태가 비워짐', () => {
+  // R+? 겹침
+  const h1 = makeBrowserShortcutHarness();
+  h1.press({ code: 'ShiftRight', key: 'Shift', location: 2, shiftKey: true });
+  h1.press({ code: '', key: 'Shift', location: 0, shiftKey: true, repeat: true });
+  assert.strictEqual(h1.menu().open, true);
+
+  // ?+R 이어 누름 (0.6초 이내)
+  const h2 = makeBrowserShortcutHarness();
+  h2.press({ code: '', key: 'Shift', location: 0, shiftKey: true });
+  h2.advance(100);
+  h2.release('', { key: 'Shift', location: 0 });
+  h2.advance(450);
+  h2.press({ code: 'ShiftRight', key: 'Shift', location: 2, shiftKey: true });
+  assert.strictEqual(h2.menu().open, true);
+
+  // ? 를 뗀 뒤 0.6초 넘겨 L 을 눌러도 안 열림 (keyup 이 ? 를 비우지 않으면 열려 버림)
+  const h3 = makeBrowserShortcutHarness();
+  h3.press({ code: '', key: 'Shift', location: 0, shiftKey: true });
+  h3.advance(50);
+  h3.release('', { key: 'Shift', location: 0 });
+  h3.advance(700);
+  h3.press({ code: 'ShiftLeft', key: 'Shift', location: 1, shiftKey: true });
+  assert.strictEqual(h3.menu().open, false);
+
+  // 같은 규칙으로 ?+? 는 0.6초 이내 이어 누름도, 꾹 누름도 안 열림
+  const h4 = makeBrowserShortcutHarness();
+  h4.press({ code: '', key: 'Shift', location: 0, shiftKey: true });
+  h4.advance(60);
+  h4.release('', { key: 'Shift', location: 0 });
+  h4.advance(100);
+  h4.press({ code: '', key: 'Shift', location: 0, shiftKey: true });
+  assert.strictEqual(h4.menu().open, false);
+
+  const h5 = makeBrowserShortcutHarness();
+  h5.press({ code: '', key: 'Shift', location: 0, shiftKey: true });
+  h5.press({ code: '', key: 'Shift', location: 0, shiftKey: true, repeat: false });
+  h5.press({ code: '', key: 'Shift', location: 0, shiftKey: true, repeat: true });
+  assert.strictEqual(h5.menu().open, false);
+});
+
+t('e.code 가 Shift 가 아닌 이상한 값일 때도 location(1/2)을 쓰고, 그래도 모르면 쪽 모름', () => {
+  // 이상한 code + location 2 는 R 로 봄 → L 과 함께 열림, R 과는 안 열림
+  const h1 = makeBrowserShortcutHarness();
+  h1.press({ code: 'ShiftLeft', key: 'Shift', location: 1, shiftKey: true });
+  h1.press({ code: 'Unidentified', key: 'Shift', location: 2, shiftKey: true });
+  assert.strictEqual(h1.menu().open, true);
+
+  const h2 = makeBrowserShortcutHarness();
+  h2.press({ code: 'ShiftRight', key: 'Shift', location: 2, shiftKey: true });
+  h2.press({ code: 'WeirdShift', key: 'Shift', location: 2, shiftKey: true });
+  assert.strictEqual(h2.menu().open, false);
+
+  // 이상한 code + location 0 은 ? 로 봄 → L 과 함께 열림, 다른 ? 와는 안 열림
+  const h3 = makeBrowserShortcutHarness();
+  h3.press({ code: 'ShiftLeft', key: 'Shift', location: 1, shiftKey: true });
+  h3.press({ code: 'WeirdShift', key: 'Shift', location: 0, shiftKey: true });
+  assert.strictEqual(h3.menu().open, true);
+
+  const h4 = makeBrowserShortcutHarness();
+  h4.press({ code: '', key: 'Shift', location: 0, shiftKey: true });
+  h4.press({ code: 'WeirdShift', key: 'Shift', location: 0, shiftKey: true });
+  assert.strictEqual(h4.menu().open, false);
+
+  // e.key 가 Shift 가 아닌 키(Control 등)는 location 1/2 여도 Shift 로 안 침
+  const h5 = makeBrowserShortcutHarness();
+  h5.press({ code: 'ShiftLeft', key: 'Shift', location: 1, shiftKey: true });
+  h5.press({ code: 'ControlRight', key: 'Control', location: 2, shiftKey: true });
+  assert.strictEqual(h5.menu().open, false);
+});
+
+t('쌍자음(ㅆ·ㄲ)·Shift+글자 대문자 칠 때 안 열림 (왼쪽·쪽 모름 둘 다)', () => {
+  const keys = [
+    { code: 'KeyT', key: 'ㅆ' },
+    { code: 'KeyR', key: 'ㄲ' },
+    { code: 'KeyA', key: 'A' },
+  ];
+  const shifts = [
+    { code: 'ShiftLeft', key: 'Shift', location: 1 },
+    { code: '', key: 'Shift', location: 0 },
+  ];
+  for (const [s1, s2] of [[shifts[0], shifts[1]], [shifts[1], shifts[0]]]) {
+    for (const k of keys) {
+      // 겹침 사이 글자 키
+      const h1 = makeBrowserShortcutHarness();
+      h1.press({ ...s1, shiftKey: true });
+      h1.advance(40);
+      h1.press({ ...k, shiftKey: true });
+      h1.advance(40);
+      h1.press({ ...s2, shiftKey: true });
+      assert.strictEqual(h1.menu().open, false, `overlap ${s1.code||'?'}+${k.key}+${s2.code||'?'}`);
+
+      // 이어 누름 사이 글자 키
+      const h2 = makeBrowserShortcutHarness();
+      h2.press({ ...s1, shiftKey: true });
+      h2.advance(40);
+      h2.press({ ...k, shiftKey: true });
+      h2.advance(40);
+      h2.release(s1.code, { key: s1.key, location: s1.location });
+      h2.advance(60);
+      h2.press({ ...s2, shiftKey: true });
+      assert.strictEqual(h2.menu().open, false, `seq ${s1.code||'?'}+${k.key}+${s2.code||'?'}`);
+    }
+  }
+});
+
+t('쪽 모름 shift_log 에 code(짧게 자른 값)·location 이 기록되고, fbContext 는 허용된 값만 유지', () => {
+  const h = makeBrowserShortcutHarness();
+  h.press({ code: 'KeyA', key: '비밀', location: 0 });
+  h.press({ code: 'ShiftLeft', key: 'Shift', location: 1, shiftKey: true });
+  h.advance(20);
+  h.press({ code: 'X'.repeat(50), key: 'Shift', location: 0, shiftKey: true, repeat: true });
+  h.advance(10);
+  h.release('', { key: 'Shift', location: 3 });
+  const log = JSON.parse(JSON.stringify(h.debug().shift_log));
+  assert.strictEqual(log.length, 3);
+  assert.deepStrictEqual(Object.keys(log[0]).sort(), ['gap', 'repeat', 'side', 't']);
+  assert.deepStrictEqual(log[1], { t: 'down', side: '?', repeat: true, code: 'X'.repeat(32), location: 0, gap: 20 });
+  assert.deepStrictEqual(log[2], { t: 'up', side: '?', repeat: false, code: '', location: 3, gap: 10 });
+  assert.ok(!JSON.stringify(log).includes('비밀') && !JSON.stringify(log).includes('KeyA'));
+
+  const ctx = fbContext({
+    S: null, cur: null, focus: false, width: 100, height: 100, ua: 'UA', errors: [],
+    key_menu_opened: false,
+    shift_log: [
+      { t: 'down', side: 'L', repeat: false, gap: 0, code: 'KeyA', location: 1 },
+      { t: 'down', side: '?', repeat: true, gap: 24, code: 'Unidentified', location: 0, key: '비밀' },
+      { t: 'down', side: '?', repeat: false, gap: 10, code: '학생A', location: 15 },
+      { t: 'up', side: '?', repeat: false, gap: 5, code: 'Z'.repeat(50), location: true },
+    ],
+  });
+  assert.deepStrictEqual(ctx.shift_log, [
+    { t: 'down', side: 'L', repeat: false, gap: 0 },
+    { t: 'down', side: '?', repeat: true, gap: 24, code: 'Unidentified', location: 0 },
+    { t: 'down', side: '?', repeat: false, gap: 10 },
+    { t: 'up', side: '?', repeat: false, gap: 5, code: 'Z'.repeat(32) },
+  ]);
+});
+
 (async () => {
   await tAsync('신고 창을 연 뒤 Shift 를 20번 눌러도 보낸 shift_log 는 열기 전 것 그대로 (실패 재시도 유지, 다음 신고는 새로)', async () => {
     const h = makeBrowserShortcutHarness();

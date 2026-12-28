@@ -5,10 +5,11 @@
 (function () {
   const SEQ_MS = 600;         // 서로 다른 쪽 Shift 를 이어서 누를 때 허용 간격(ms)
   const MAX_SHIFT_LOG = 12;   // 신고에 붙일 최근 Shift/blur 기록 개수(글자 키는 절대 기록하지 않음)
+  const MAX_SHIFT_CODE_LEN = 32;
   const MAX_GAP_MS = 3600000;
   const items = new Map();    // e.code → { label, run }
-  const shifts = new Set();   // 지금 눌려 있는 Shift ('ShiftLeft' | 'ShiftRight')
-  const shiftLog = [];        // [{ t: 'down'|'up', side: 'L'|'R'|'?', repeat, gap } | { t: 'blur', gap }]
+  const shifts = new Set();   // 지금 눌려 있는 Shift ('ShiftLeft' | 'ShiftRight' | 'ShiftUnknown')
+  const shiftLog = [];        // [{ t: 'down'|'up', side: 'L'|'R'|'?', repeat, gap, (쪽 모름: code, location) } | { t: 'blur', gap }]
   let lastShift = null;       // { side, at } — 바로 앞 Shift down
   let lastLogAt = null;
   let menuOpened = false;
@@ -22,11 +23,26 @@
 
   const shiftSide = e => {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') return e.code;
-    if (!e.code) {
+    if (e.key === 'Shift') {
       if (e.location === 1) return 'ShiftLeft';
       if (e.location === 2) return 'ShiftRight';
+      return 'ShiftUnknown';
     }
     return '';
+  };
+
+  const shiftLabel = side => (side === 'ShiftLeft' ? 'L' : side === 'ShiftRight' ? 'R' : '?');
+
+  const shiftLogEntry = (t, side, e) => {
+    const label = shiftLabel(side);
+    const entry = { t, side: label, repeat: !!e.repeat };
+    if (label === '?') {
+      entry.code = typeof e.code === 'string'
+        ? Array.from(e.code.replace(/[\x00-\x1f\x7f]/g, '').trim()).slice(0, MAX_SHIFT_CODE_LEN).join('')
+        : '';
+      if (Number.isInteger(e.location) && e.location >= 0 && e.location <= 9) entry.location = e.location;
+    }
+    return entry;
   };
 
   const logGap = () => {
@@ -88,11 +104,10 @@
     }
     const side = shiftSide(e);
     if (!side) {
-      if (e.key === 'Shift') pushLog({ t: 'down', side: '?', repeat: !!e.repeat });
-      else clearShiftState();   // 다른 키(글자 등)가 사이에 오면 이어 누름·겹침 기억을 비운다(ㅆ·ㄲ 치다 열리지 않게)
+      clearShiftState();   // 다른 키(글자 등)가 사이에 오면 이어 누름·겹침 기억을 비운다(ㅆ·ㄲ·대문자 치다 열리지 않게)
       return;
     }
-    pushLog({ t: 'down', side: side === 'ShiftLeft' ? 'L' : 'R', repeat: !!e.repeat });
+    pushLog(shiftLogEntry('down', side, e));
     if (e.ctrlKey || e.altKey || e.metaKey) { clearShiftState(); return; }
     const now = Date.now();
     shifts.add(side);
@@ -104,10 +119,8 @@
   window.addEventListener('keyup', e => {
     const side = shiftSide(e);
     if (side) {
-      pushLog({ t: 'up', side: side === 'ShiftLeft' ? 'L' : 'R', repeat: !!e.repeat });
+      pushLog(shiftLogEntry('up', side, e));
       shifts.delete(side);
-    } else if (e.key === 'Shift') {
-      pushLog({ t: 'up', side: '?', repeat: !!e.repeat });
     }
   }, true);
   window.addEventListener('blur', () => { clearShiftState(); pushLog({ t: 'blur' }); });   // 창을 벗어나면 뗌을 못 받으므로 비운다

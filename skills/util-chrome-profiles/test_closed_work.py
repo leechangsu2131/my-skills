@@ -259,10 +259,10 @@ def test_reason_text(mgr):
 def test_dashboard_card_fields_follow_current_conversation(mgr, qapp):
     key, url = key_of("1427"), url_of("1427")
     number, closed = mgr._card_work_closed(key, url)
-    assert number == "T40-1" + chr(0xAC00) and not closed
+    assert number == "T40-1가" and not closed
     work_done(mgr, qapp, "T40-1", only="1427")
     number, closed = mgr._card_work_closed(key, url)
-    assert number == "T40-1" + chr(0xAC00) and closed
+    assert number == "T40-1가" and closed
 
 
 def test_only_accepts_short_long_and_missing_name(mgr, qapp):
@@ -271,7 +271,7 @@ def test_only_accepts_short_long_and_missing_name(mgr, qapp):
     result = work_done(mgr, qapp, "T40-1", only=f"1427,claude-web-1427,262a171,{sid_of('171')},9999")
     assert "1427 T40-1" in result
     assert "171 T40-1" in result
-    assert "\uc548 \ub2eb\uc74c \u2014 9999: \uadf8\ub7f0 \uacc4\uc815\uc774 \uc5c6\uc74c" in result
+    assert "안 닫음 — 9999: 그런 계정이 없음" in result
 
 
 def test_numbers():

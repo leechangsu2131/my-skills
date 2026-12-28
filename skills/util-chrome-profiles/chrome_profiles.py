@@ -14998,7 +14998,7 @@ class Manager(QMainWindow):
         if skipped:
             text += f" / 안 닫음 {len(skipped)}개 — " + " · ".join(skipped)
         for name in req.get("only_missing", []):
-            text += f" / \uc548 \ub2eb\uc74c \u2014 {name}: \uadf8\ub7f0 \uacc4\uc815\uc774 \uc5c6\uc74c"
+            text += f" / 안 닫음 — {name}: 그런 계정이 없음"
         automation_log("끝난 일 적기 (ISSUE-286)", [text])
         self.dashboard_note(0, text)
 
@@ -17660,7 +17660,7 @@ class Manager(QMainWindow):
         return auto_resume.handed_off(task_key, self.sid(key), spent_ts, claims)
 
     def _card_work_closed(self, key: str, url: str) -> tuple[str, bool]:
-        """Return the current conversation's last direct work number and close state."""
+        """지금 대화에 마지막으로 맡긴 일 번호와, 총괄이 끝난 일로 적었는지(ISSUE-286). 글이 바뀔 때만 다시 읽는다."""
         import closed_work
         import done_elsewhere
         if not url:
@@ -17678,7 +17678,6 @@ class Manager(QMainWindow):
             cache[cache_key] = (stamp, number, closed)
         row = cache[cache_key]
         return row[1], row[2]
-
 
     def _closed_work_handoff(self, key: str, url: str) -> str:
         """총괄이 끝난 일로 적은 대화면 CLOSED_WORK. 그 뒤 새 일을 맡겼으면 "". 판정만 하고 기록은 바꾸지 않는다(ISSUE-286)."""

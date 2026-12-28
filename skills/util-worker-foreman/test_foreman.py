@@ -79,8 +79,9 @@ def test_done_missing_account_is_explicit_and_handover_requires_same_branch(monk
     assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
     assert fm._shared_work_number({"subject": "homepage T118", "text": "MR142 based on PR316"}) == "T118"
     assert fm._shared_work_number({"subject": "MP3 cleanup T77", "text": "MR142"}) == "T77"
-    assert fm._shared_work_number({"subject": "T40-1" + chr(0xAC00), "text": ""}, {"work_no": "T40-1" + chr(0xB098)}) == ""
-    assert fm._shared_work_number({"subject": "T40-1" + chr(0xAC00), "text": ""}, {"work_no": "T40-1" + chr(0xAC00)}) == "T40-1" + chr(0xAC00)
+    assert fm._shared_work_number({"subject": "T40-1가", "text": ""}, {"work_no": "T40-1나"}) == ""
+    assert fm._shared_work_number({"subject": "T40-1가", "text": ""}, {"work_no": "T40-1가"}) == "T40-1가"
+    assert fm._shared_work_number({"subject": "T40-1가", "text": ""}, {"hwnd": 0}) == "T40-1가"   # 닫힌 창은 카드에 번호가 없다
 
 
 def test_done_manager_off_says_it_was_not_recorded(monkeypatch, capsys):
@@ -1077,9 +1078,9 @@ def test_send_distinguishes_same_worker_new_chat_drafts_by_content(tmp_path, mon
 
 def test_task_ids_and_same_task_new_chat():
     import foreman as fm
-    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
-    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
-    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
+    assert fm.task_ids("U1212-3 공개 SPY") == {"U1212-3"}
+    assert fm.task_ids("T96·T99 그리고 MR !37, 2026-12-13") == {"T96", "T99"}
+    assert fm.task_ids("Today Test") == set()
     d = {"url": fm.NEW_CHAT, "subject": "U1212-3 공개 SPY 업종 자료 구현",
          "new_why": "조사 보고가 끝난 뒤의 별도 구현 단계이며, 선생님 지시는 MR !37 합친 뒤 별도 작업으로 진행하는 것임.",
          "text": "U1212-3 공개 SPY 업종 자료를 구현해 주세요."}
@@ -1352,7 +1353,8 @@ def test_handover_decision_check_send_and_mark_source(tmp_path, monkeypatch, cap
     fm.cmd_send(["--judged"])
     out = capsys.readouterr().out
     assert "✋ 167: 안 보냄" in out and "→ 기다리지 않으려면 쉬는 작업자에게:" in out and '이어받기: 167 사용량 대기' in out
-    assert [p["action"] for p in posts] == ["new_chat"]
+    assert [p["action"] for p in posts] == ["new_chat", "work_done"]   # 보낸 뒤 앞 계정의 일을 끝난 일로 적는다(ISSUE-075)
+    assert posts[1]["number"] == "T101" and posts[1]["only"] == "167"
     parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
     assert parsed[0]["sent"] and parsed[1]["sent"]
     assert "- 보냄: 이어받음 → 168 (" in drafts.read_text(encoding="utf-8")
@@ -1946,14 +1948,11 @@ def test_send_keeps_draft_added_by_another_process_while_waiting(tmp_path, monke
     import subprocess
     import sys
     drafts = tmp_path / "drafts.md"
-    profile = "".join(map(chr, [0xD504, 0xB85C, 0xD544]))
-    chat = "".join(map(chr, [0xB300, 0xD654]))
-    title = "".join(map(chr, [0xC81C, 0xBAA9]))
-    reason = "".join(map(chr, [0xAE4C, 0xB2ED]))
-    approved = "".join(map(chr, [0xC2B9, 0xC778]))
-    body_label = "".join(map(chr, [0xAE00]))
-    ask = "".join(map(chr, [0xC9C4, 0xD589, 0xD574, 0x20, 0xC8FC, 0xC138, 0xC694]))
-    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- {profile}: Profile 2\n- {chat}: " + URL_B + f"\n- {title}: T118 homepage\n- {reason}: rules\n- {approved}: " + fm.approved_mark() + f"\n\n```{body_label}\nT118 {ask}\n```\n", encoding="utf-8")
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n## 162\n- 프로필: Profile 2\n- 대화: " + URL_B
+        + "\n- 제목: T118 홈페이지\n- 까닭: 규칙\n- 승인: " + fm.approved_mark() + "\n\n```글\nT118 을 MR142 와 PR316 기준으로 진행해 주세요.\n```\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
     monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
     monkeypatch.setattr(fm, "call", lambda m, p, body=None: {"ok": True} if m == "POST" else state())
@@ -2135,3 +2134,68 @@ def test_chat_and_brief_follow_only_manager_work_fields(tmp_path, monkeypatch, c
     assert "T118" not in capsys.readouterr().out
     fm.cmd_chat(["164"])
     assert "T118" not in capsys.readouterr().out
+
+
+def _handover(tmp_path, monkeypatch, *, text="T118 이어서 해 주세요.", result="", dry=False, **source):
+    """163 의 일을 164 가 이어받게 보내고, 찍힌 요청을 돌려준다. result 를 주면 그 결과로 곧바로 끝난다."""
+    s = state()
+    s["groups"][1]["cards"][0].update(source)
+    drafts, posts = tmp_path / "drafts.md", []
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 164\n- 프로필: Profile 4\n- 대화: {fm.NEW_CHAT}\n- 제목: 이어받기\n- 새 대화인 까닭: 이어받기: 163 사용량 대기\n"
+                      f"- 까닭: 규칙\n- 승인: {fm.approved_mark()}\n\n```글\n{text}\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "mark_teacher", lambda c: c)
+    monkeypatch.setattr(fm, "check_send", lambda *_a, **_k: "")
+    monkeypatch.setattr(fm.time, "sleep", lambda _s: None)
+    real = fm.wait_result
+    monkeypatch.setattr(fm, "wait_result", lambda h, q, _t: result or real(h, q, 0.01))
+
+    def call(m, _p, body=None):
+        if m == "POST":
+            posts.append(body)
+            seq = len(s["log"]) + 1
+            if body["action"] == "new_chat":
+                s["log"].append({"seq": seq, "hwnd": 14, "text": "📌 164: 새 대화로 맡기기 — (30분까지 기다림)", "done": False})
+            else:
+                s["log"].append({"seq": seq, "hwnd": 0, "text": "닫음 1개 — 163 T118", "done": True})
+        return s
+    monkeypatch.setattr(fm, "call", call)
+    fm.cmd_send(["164"] + (["--dry-run"] if dry else []))
+    return s, lambda: [p for p in posts if p["action"] == "work_done"]
+
+
+DONE_163 = {"action": "work_done", "group": "투자", "number": "T118", "only": "163", "why": "164 이 이어받음"}
+
+
+@pytest.mark.parametrize("source", [{}, {"work_no": "T118", "work_closed": False}])
+def test_handover_sent_records_the_previous_account(tmp_path, monkeypatch, capsys, source):
+    _s, done = _handover(tmp_path, monkeypatch, result="✉ 첫 메시지를 보냈습니다", **source)
+    assert done() == [DONE_163]
+    out = capsys.readouterr().out
+    assert "python foreman.py done 164 T118" in out and "닫음 1개 — 163 T118" in out
+
+
+@pytest.mark.parametrize("extra", [
+    {"result": "⚠ 입력칸 못 찾음 · 글은 안 넣음"}, {"dry": True},
+    {"result": "✉ 첫 메시지를 보냈습니다", "work_no": "T99"},
+    {"result": "✉ 첫 메시지를 보냈습니다", "work_no": "T118", "work_closed": True},
+    {"result": "✉ 첫 메시지를 보냈습니다", "text": "이어서 봐 주세요."},
+])
+def test_handover_not_sent_or_other_work_records_nothing(tmp_path, monkeypatch, capsys, extra):
+    _s, done = _handover(tmp_path, monkeypatch, **extra)
+    assert done() == []
+    out = capsys.readouterr().out
+    assert ("foreman.py done" in out) == ("✉" in extra.get("result", "") and "text" not in extra)
+
+
+@pytest.mark.parametrize("final, count", [("📌 164: '이어받기' 첫 메시지를 보냈습니다", 1), ("새 대화 건너뜀 — 프로젝트 모름", 0)])
+def test_held_handover_is_recorded_once_after_it_is_really_sent(tmp_path, monkeypatch, capsys, final, count):
+    s, done = _handover(tmp_path, monkeypatch)
+    assert "python foreman.py done 164 T118" in capsys.readouterr().out
+    fm.settle_waiting()
+    assert done() == []                      # 아직 매니저가 들고 있다
+    s["log"].append({"seq": 50, "hwnd": 14, "text": final, "done": True})
+    fm.settle_waiting()
+    fm.settle_waiting()
+    assert done() == [DONE_163] * count

@@ -164,6 +164,8 @@ def _shell_delta(obj: dict, state: dict, now: float) -> tuple[int, list[str]]:
             previous = saved.get(key)
             if previous is None:
                 delta = min(current, command_lines)
+            elif current < int(previous):
+                delta = min(current, command_lines)
             else:
                 delta = max(0, current - int(previous))
             saved[key] = current
@@ -214,7 +216,8 @@ def _increment(input_obj: dict, state: dict | None = None, now: float | None = N
     return _shell_delta(input_obj, state if state is not None else {}, time.time() if now is None else now)
 
 
-def _update(session_id: str, amount: int, files: list[str], state_dir: Path, now: float | None = None) -> tuple[int, bool]:
+def _update(session_id: str, amount: int, files: list[str], state_dir: Path, now: float | None = None,
+            file_state: dict | None = None) -> tuple[int, bool]:
     state_dir.mkdir(parents=True, exist_ok=True)
     now = time.time() if now is None else now
     for old in state_dir.glob("*.json"):
@@ -237,6 +240,8 @@ def _update(session_id: str, amount: int, files: list[str], state_dir: Path, now
     alert = amount > 0 and total >= next_at
     if alert:
         next_at = 121 if next_at <= 21 else next_at + 100
+    if isinstance(file_state, dict):
+        state["files"].update(file_state)
     tmp = target.with_suffix(".tmp")
     tmp.write_text(json.dumps({"lines": total, "next": next_at, "files": state["files"], "names": names,
                                "updated": datetime.fromtimestamp(now, timezone.utc).isoformat()}, ensure_ascii=False), encoding="utf-8")
@@ -262,26 +267,8 @@ def main(raw: str | None = None, state_dir: Path | None = None) -> str:
         except (OSError, ValueError):
             state = {"lines": 0, "next": 21, "files": {}}
         count, files = _increment(obj, state)
-        if count <= 0:
-            # Keep file baselines even when the threshold has not been reached.
-            _update(sid, 0, [], target)
-            saved_path = target / (safe + ".json")
-            try:
-                stored = json.loads(saved_path.read_text(encoding="utf-8"))
-                stored["files"] = state.get("files", {})
-                saved_path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
-            except (OSError, ValueError):
-                pass
-            return ""
-        total, alert = _update(sid, count, files, target)
+        total, alert = _update(sid, count, files, target, file_state=state.get("files", {}))
         if not alert:
-            saved_path = target / (safe + ".json")
-            try:
-                stored = json.loads(saved_path.read_text(encoding="utf-8"))
-                stored["files"] = state.get("files", {})
-                saved_path.write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
-            except (OSError, ValueError):
-                pass
             return ""
         context = (f"이 대화에서 총괄이 코드를 {total}줄 직접 고쳤습니다.\n"
                    "여기서 멈추고 남은 일은 `delegate.py run --full --write --prompt-file` 로 시험·올리기·기록까지 맡기세요.\n"

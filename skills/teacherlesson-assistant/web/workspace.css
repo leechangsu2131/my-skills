@@ -196,6 +196,8 @@ body:not(.focus-mode) main.workspace-mode #workspacePanel { display: block; widt
 .workspace-week-cell { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 54px; padding: 6px 46px 6px 8px; overflow: hidden; border: 0; border-radius: 8px; background: #f4f3ef; color: #2d3a32; text-align: left; }
 .workspace-week-cell:hover { background: var(--workspace-green-soft); filter: none; }
 .workspace-week-cell.swap-picked { outline: 2px solid var(--workspace-green); background: var(--workspace-green-soft); }
+.workspace-week-cell.swap-disabled { opacity: .45; cursor: not-allowed; }
+.workspace-week-cell.swap-disabled:hover { background: #f4f3ef; }
 .workspace-week-cell b,.workspace-week-cell span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-week-cell b { font-size: 12px; }
 .workspace-week-cell span { margin-top: 3px; color: #78827b; font-size: 10px; }

@@ -138,8 +138,8 @@ class MemoryDB:
     def apply_slot_plan(self, slot_ops, new_slots=None):
         return sm.apply_slot_plan(slot_ops, new_slots)
 
-    def undo_slot_plan(self, slot_ops, added_slot_ids=None):
-        return sm.undo_slot_plan(slot_ops, added_slot_ids)
+    def undo_slot_plan(self, slot_ops, added_slot_ids=None, **kwargs):
+        return sm.undo_slot_plan(slot_ops, added_slot_ids, **kwargs)
 
 
 @pytest.fixture
@@ -182,7 +182,7 @@ def test_replace_db_subject_with_no_lesson_subject_and_undo(env):
     assert "12/29(화) 5교시" in pv["summary"]
 
     # 적용
-    res = tt.apply_change(body, db, **paths)
+    res = tt.apply_change({**body, "plan_hash": pv["plan_hash"]}, db, **paths)
     assert res["status"] == "success" and res["backup_id"].startswith("before_timetable_")
     assert db.planned_signature() == before_sig
     assert db.slots[2]["slot_date"] == "2026-12-29" and db.slots[2]["slot_period"] == 5   # s1
@@ -212,7 +212,9 @@ def test_replace_db_with_db_auto_picks_first_and_never_auto_completes_earlier(en
     # 음악 m2 를 먼저 골라도 m1 이 완료로 바뀌면 안 됨
     body = {"mode": "replace", "target_date": "2026-12-29", "target_period": 4,
             "subject": "사회", "new_subject": "음악", "target_record_key": "mus-2", "slot_id": "sl-s1"}
-    res = tt.apply_change(body, db, **paths)
+    pv0 = tt.preview_change(body, db, changes_path=paths["changes_path"], neis_path=paths["neis_path"],
+                            plan_folder=paths["plan_folder"], use_default_sources=False)
+    res = tt.apply_change({**body, "plan_hash": pv0["plan_hash"]}, db, **paths)
     assert res["status"] == "success"
     assert db.planned_signature() == before_sig
     m1 = next(s for s in db.slots if s["id"] == "sl-m1")
@@ -234,7 +236,9 @@ def test_replace_plan_or_neis_cell_with_db_subject(env):
     before_slots = db.snapshot()
     body = {"mode": "replace", "target_date": "2026-12-28", "target_period": 3,
             "subject": "자율", "new_subject": "음악"}
-    res = tt.apply_change(body, db, **paths)
+    pv = tt.preview_change(body, db, changes_path=paths["changes_path"], neis_path=paths["neis_path"],
+                           plan_folder=paths["plan_folder"], use_default_sources=False)
+    res = tt.apply_change({**body, "plan_hash": pv["plan_hash"]}, db, **paths)
     assert res["status"] == "success"
     assert db.planned_signature() == before_sig
     m1 = next(s for s in db.slots if s["id"] == "sl-m1")
@@ -252,7 +256,9 @@ def test_replace_with_lesson_without_slot_and_undo(env):
                         "lesson_number": 3, "title": "새 차시", "sort_order": 3}
     body = {"mode": "replace", "target_date": "2026-12-29", "target_period": 4,
             "subject": "사회", "new_subject": "음악", "target_record_key": "mus-3"}
-    res = tt.apply_change(body, db, **paths)
+    pv = tt.preview_change(body, db, changes_path=paths["changes_path"], neis_path=paths["neis_path"],
+                           plan_folder=paths["plan_folder"], use_default_sources=False)
+    res = tt.apply_change({**body, "plan_hash": pv["plan_hash"]}, db, **paths)
     assert res["status"] == "success"
     created = next(s for s in db.slots if s["lesson_id"] == "m3")
     assert (created["slot_date"], created["slot_period"]) == ("2026-12-29", 4)
@@ -265,13 +271,20 @@ def test_swap_db_with_db_and_undo(env):
     before_sig = db.planned_signature()
     before_slots = db.snapshot()
     body = {"mode": "swap", "date_a": "2026-12-29", "period_a": 4, "date_b": "2026-12-30", "period_b": 5}
-    res = tt.apply_change(body, db, **paths)
+    pv = tt.preview_change(body, db, changes_path=paths["changes_path"], neis_path=paths["neis_path"],
+                           plan_folder=paths["plan_folder"], use_default_sources=False)
+    res = tt.apply_change({**body, "plan_hash": pv["plan_hash"]}, db, **paths)
     assert res["status"] == "success"
     assert "12/29(화) 4교시 사회 ↔ 12/30(수) 5교시 음악" in res["summary"]
     assert db.planned_signature() == before_sig
     s1 = next(s for s in db.slots if s["id"] == "sl-s1")
+    s2 = next(s for s in db.slots if s["id"] == "sl-s2")
+    s3 = next(s for s in db.slots if s["id"] == "sl-s3")
     m1 = next(s for s in db.slots if s["id"] == "sl-m1")
-    assert (s1["slot_date"], s1["slot_period"]) == ("2026-12-30", 5)
+    # 자리만 맞바꾼 뒤 사회는 원래 차시 순서(s1 → s2 → s3)를 유지한다
+    assert (s1["slot_date"], s1["slot_period"]) == ("2026-12-29", 5)
+    assert (s2["slot_date"], s2["slot_period"]) == ("2026-12-30", 3)
+    assert (s3["slot_date"], s3["slot_period"]) == ("2026-12-30", 5)
     assert (m1["slot_date"], m1["slot_period"]) == ("2026-12-29", 4)
     tt.undo_change(res["backup_id"], db, changes_path=paths["changes_path"], backup_folder=paths["backup_folder"])
     assert db.slots == before_slots
@@ -282,7 +295,9 @@ def test_swap_db_with_neis_cell_and_undo(env):
     before_sig = db.planned_signature()
     before_slots = db.snapshot()
     body = {"mode": "swap", "date_a": "2026-12-29", "period_a": 4, "date_b": "2026-12-29", "period_b": 1}
-    res = tt.apply_change(body, db, **paths)
+    pv = tt.preview_change(body, db, changes_path=paths["changes_path"], neis_path=paths["neis_path"],
+                           plan_folder=paths["plan_folder"], use_default_sources=False)
+    res = tt.apply_change({**body, "plan_hash": pv["plan_hash"]}, db, **paths)
     assert res["status"] == "success"
     assert db.planned_signature() == before_sig
     s1 = next(s for s in db.slots if s["id"] == "sl-s1")
@@ -312,8 +327,11 @@ def test_mid_patch_failure_rolls_back_all_slots(env):
     db, paths = env
     before_slots = db.snapshot()
     db.fail_patch_at = 2
-    res = tt.apply_change({"mode": "replace", "target_date": "2026-12-29", "target_period": 4,
-                           "subject": "사회", "new_subject": "체육"}, db, **paths)
+    body = {"mode": "replace", "target_date": "2026-12-29", "target_period": 4,
+            "subject": "사회", "new_subject": "체육"}
+    pv = tt.preview_change(body, db, changes_path=paths["changes_path"], neis_path=paths["neis_path"],
+                           plan_folder=paths["plan_folder"], use_default_sources=False)
+    res = tt.apply_change({**body, "plan_hash": pv["plan_hash"]}, db, **paths)
     assert res["status"] == "error" and "backup_id" in res
     assert "원래대로 되돌렸어요" in res["message"]
     assert db.slots == before_slots
@@ -328,8 +346,11 @@ def test_changes_write_failure_rolls_back_db_slots(env, monkeypatch):
         raise OSError("디스크 가득")
 
     monkeypatch.setattr(tt, "write_changes_atomic", boom)
-    res = tt.apply_change({"mode": "replace", "target_date": "2026-12-29", "target_period": 4,
-                           "subject": "사회", "new_subject": "체육"}, db, **paths)
+    body = {"mode": "replace", "target_date": "2026-12-29", "target_period": 4,
+            "subject": "사회", "new_subject": "체육"}
+    pv = tt.preview_change(body, db, changes_path=paths["changes_path"], neis_path=paths["neis_path"],
+                           plan_folder=paths["plan_folder"], use_default_sources=False)
+    res = tt.apply_change({**body, "plan_hash": pv["plan_hash"]}, db, **paths)
     assert res["status"] == "error" and "backup_id" in res
     assert "디스크 가득" in res["message"]
     assert db.slots == before_slots
@@ -372,10 +393,11 @@ def test_http_endpoints_preview_apply_undo(env, monkeypatch):
 
         st, pv = req("POST", "/api/timetable/preview", {"mode": "replace", "target_date": "2026-12-29",
                                                         "target_period": 4, "subject": "사회", "new_subject": "체육"})
-        assert st == 200 and pv["status"] == "success" and "plan" not in pv
+        assert st == 200 and pv["status"] == "success" and "plan" not in pv and pv.get("plan_hash")
 
         st, ap = req("POST", "/api/timetable/apply", {"mode": "replace", "target_date": "2026-12-29",
-                                                      "target_period": 4, "subject": "사회", "new_subject": "체육"})
+                                                      "target_period": 4, "subject": "사회", "new_subject": "체육",
+                                                      "plan_hash": pv["plan_hash"]})
         assert st == 200 and ap["status"] == "success" and ap["backup_id"]
 
         st, un = req("POST", "/api/timetable/undo", {"backup_id": ap["backup_id"]})

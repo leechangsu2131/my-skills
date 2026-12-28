@@ -5,12 +5,16 @@
 > 해결 과정의 날짜별 운영 기록(수업 흐름 만드는 순서 등)은 [WORKLOG.md](WORKLOG.md), 화면 기능·저장 위치는 [README.md](README.md).
 
 ### ISSUE-067: 월별·주간 시간표가 안 맞아 보임 (2026-12-28)
-- **상태**: 🟢 ① 시간표 맞추기 해결 / 🔵 ② 교시 과목 바꾸기·맞바꾸기는 만드는 중 — 신고 `20261228-142628-report`·제안 `20261228-142719-idea`
+- **상태**: 🟢 ① 시간표 맞추기 해결 / 🟢 ② 교시 과목 바꾸기·맞바꾸기 검토 지적 1~7 수정 — 신고 `20261228-142628-report`·제안 `20261228-142719-idea`
+- **종류**: 시간표·진도 변경
 - **증상**: 월별 칸이 앞 두 교시만 보여 주고(`items.slice(0, 2)`), 12/27 이전은 차시가 없는 교시(체육·자율·동아리·진로·전담)가 비어 월별·주간·나이스가 서로 달라 보였다.
 - **원인**: '이 날 이 교시는 무슨 과목'이라는 시간표가 따로 없고 진도 차시의 날짜·교시만 썼다. 저장된 값이 서로 달랐던 날은 없었다.
-- **해결**: 새 `timetable.py` 가 빈 교시만 `진도표 → 바꾼 기록 → 계획 파일 → 나이스(저장본)` 차례로 채운다. 하루(`state()`)와 주간·월별(`schedule_range`)이 같은 함수를 쓴다. 월별 칸은 모든 교시를 보여 주고, 나이스와 과목이 다르면 회색 글 `나이스 도덕` 이 붙는다. 아래에 `나이스 시간표 12/17 기준`.
-- **남은 것**: ② 첫 판은 같은 주 맞바꾸기에서 사이에 같은 과목이 있으면 차시 순서가 뒤집혀 합치지 않았다.
-- **관련 파일**: `timetable.py`, `term_replan.py`, `workspace_schedule.py`, `assistant_server.py`, `web/workspace.js`, `tests/test_timetable.py`
+- **해결**:
+  - ① 새 `timetable.py` 가 빈 교시만 `진도표 → 바꾼 기록 → 계획 파일 → 나이스(저장본)` 차례로 채운다. 하루(`state()`)와 주간·월별(`schedule_range`)이 같은 함수를 쓴다. 월별 칸은 모든 교시를 보여 주고, 나이스와 과목이 다르면 회색 글 `나이스 도덕` 이 붙는다. 아래에 `나이스 시간표 12/17 기준`.
+  - ② 검토 돌려보냄 1~7 수정: (1) 자동 차시 선택을 `supabase_schedule.pick_auto_lesson` 하나로 통일(오늘 이후·대상 날짜·교시 뒤 가장 가까운 예정 슬롯 → 날짜 없는 `manual_subject_change` → 없으면 자동 선택 안 하고 과목만 바꾸기 가능, `/api/timetable/subjects` 가 `date`·`period` 수신) (2) 맞바꾸기는 자리만 바꾼 뒤 영향받은 과목의 오늘 이후 예정 차시 순서를 그대로 재배치 (3) 바꾸기·맞바꾸기 모두 서버와 맞바꾸기 화면에서 `done` 칸 차단 (4) 쓰기 전 `load_changes_strict` 로 깨진 `changes.json` 덮어쓰기 방지 (5) 되돌리기 시 슬롯 `after` 충돌 검사(하나라도 다르면 미실행)·건드린 `(날짜, 교시)` 만 `changes.json` 복원·중간 실패 시 `after` 복구·중복 되돌리기 차단 (6) 미리보기 `plan_hash` 지문 검증(`workspace.js`·`index.html`·`replaceWithLesson`) (7) 빈 칸과 맞바꾸면 떠난 자리를 `blank: true` 로 가려 나이스가 되살아나지 않게 함(진도표 수업은 항상 우선).
+- **확인**: `checks/timetable_plan_check.py` (진짜 진도표 읽기 전용, 쓰기 차단) 자동선택 어긋남=0 / 바꾸기 780(성공 762)·맞바꾸기 870(성공 813) 합계 어긋남=0 (2.61초). pytest `1164 passed, 3 xfailed`, `tests/*.js` 20/20 통과.
+- **남은 것**: 총괄이 `feat/assistant-timetable` 검토·푸시·합치기.
+- **관련 파일**: `timetable.py`, `supabase_schedule.py`, `term_replan.py`, `workspace_schedule.py`, `assistant_server.py`, `web/workspace.js`, `web/workspace.css`, `web/index.html`, `checks/timetable_plan_check.py`, `tests/test_timetable.py`, `tests/test_timetable_change.py`, `tests/test_timetable_review_fixes.py`, `tests/test_replace_subject_period.py`
 - → 노하우: `KNOWHOW.md` §1
 
 ### ISSUE-066: Linux에서 지정한 부모 프로세스 감시가 즉시 끝남 (2026-12-27)

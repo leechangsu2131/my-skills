@@ -89,6 +89,7 @@
   - `checks/shift_real_keys.py`: 먼저 글자 키(`A`) 신호가 들어오는지 확인, 신호가 안 들어오거나 0개이거나 창이 맨 앞이 아니면 '시험 못 함'(종료 코드 2). 받은 신호(`code`·`location`·`repeat`·`blur`)를 함께 출력하고 이어 누름 2건도 추가(6건).
   - `web/keys.js`: 겹쳐 누름에 더해 서로 다른 쪽 Shift 를 0.6초 안에 이어서 눌러도 열림(사이에 다른 키·`blur` 가 오면 취소, 같은 쪽 두 번·꾹 누름은 계속 안 열림). `e.code` 가 비면 `e.location`(1/2) 사용. 최근 Shift·`blur` 신호만 최대 12개(`down`/`up`·`L`/`R`/`?`·`repeat`·간격 ms·`blur`, 글자 키 제외)와 목록 열림 여부(`key_menu_opened`)를 기억.
   - `web/feedback.js`·`feedback.py`: `clean_client` 허용 목록에 `key_menu_opened`·`shift_log` 를 좁게 검사해 저장(추가 칸·글자 키 버림).
+  - **추가(2026-12-28)**: `web/feedback.js` 는 창을 여는 순간(`fbOpen`)의 `getKeyDebug()` 를 붙잡아 전송(실패 재시도 유지, 성공·닫기 뒤 다음 신고 때 새로 붙잡음), `web/keys.js` `pushLog` 는 바로 앞이 같은 쪽 `down`·`repeat: true` 면 새로 쌓지 않음(다른 쪽 `repeat: true` 는 남김).
 - **시험(2026-12-28)**: 새 시험(`test_feedback_ui.js`·`test_feedback.py`)이 옛 코드에서 실패함을 먼저 확인. 수정 뒤 JS 시험 20개 모두 통과(`test_feedback_ui.js` 22개), `pytest tests -q` 1133 passed·3 xfailed, `keys.js → feedback.js → clean_client` 넘김 확인 통과. `checks/feedback_click.py` 는 이 PC 크롬 오류(`DevTools remote debugging requires a non-default data directory`)로 못 돌림. `checks/shift_real_keys.py` 는 선생님 사용 중이라 못 돌림.
 - **관련 파일**: `web/keys.js`, `web/feedback.js`, `feedback.py`, `checks/shift_real_keys.py`, `tests/test_feedback_ui.js`, `tests/test_feedback.py`
 - → 노하우: `KNOWHOW.md`

@@ -37,7 +37,9 @@
   };
 
   const pushLog = entry => {
-    if (entry.t === 'blur' && shiftLog.length && shiftLog[shiftLog.length - 1].t === 'blur') return;
+    const last = shiftLog[shiftLog.length - 1];
+    if (entry.t === 'blur' && last && last.t === 'blur') return;
+    if (entry.t === 'down' && entry.repeat && last && last.t === 'down' && last.repeat && last.side === entry.side) return;
     shiftLog.push({ ...entry, gap: logGap() });
     while (shiftLog.length > MAX_SHIFT_LOG) shiftLog.shift();
   };

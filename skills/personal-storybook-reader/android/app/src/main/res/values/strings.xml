@@ -16,7 +16,11 @@
     <string name="take_cover">표지 찍기</string>
     <string name="use_photo">이걸로 하기</string>
     <string name="retake">다시 찍기</string>
-    <string name="fit_cover">표지가 네모를 꽉 채우게 맞춰 주세요</string>
+    <string name="fit_cover">책을 네모 가운데에 두세요. 뒤의 바닥은 저절로 잘라요</string>
+    <string name="cutting">뒤의 배경을 자르는 중…</string>
+    <string name="cut_done">배경을 잘랐어요. 잘못 잘렸으면 사진을 누르세요</string>
+    <string name="cut_undone">네모 안 그대로예요. 다시 누르면 잘라요</string>
+    <string name="not_cut">배경을 못 잘라 네모 안 그대로예요. 책 둘레에 바닥이 조금 보이게 다시 찍으면 잘 돼요</string>
     <string name="cover_too_plain">표지가 흐리거나 빛이 비쳐요. 다시 찍어 주세요</string>
     <string name="cover_saved">등록했어요</string>
     <string name="remove_cover">표지 지우기</string>

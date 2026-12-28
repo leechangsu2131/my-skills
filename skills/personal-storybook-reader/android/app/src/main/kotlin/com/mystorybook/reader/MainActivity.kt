@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
@@ -43,7 +42,6 @@ import com.mystorybook.reader.core.TapGuard
 import com.mystorybook.reader.core.ToddlerSound
 import com.mystorybook.reader.databinding.ActivityMainBinding
 import org.opencv.android.OpenCVLoader
-import java.io.ByteArrayOutputStream
 import kotlin.concurrent.thread
 
 /** 아기가 쓰는 화면: 표지를 보이면 읽고, 누르면 쉬고, 다 읽으면 멈춘다. 무엇을 할지는 [ReaderSession] 이 정한다. */
@@ -202,7 +200,11 @@ class MainActivity : AppCompatActivity() {
 
     /** 카메라 스레드에서 온다. */
     private fun look(frame: Frame) {
-        if (wantShot) { wantShot = false; shot = coverShot(frame) }
+        if (wantShot) {
+            wantShot = false
+            // 자르는 동안 책을 골라도 사진이 있게 네모 사진부터 둔다.
+            CoverShot.of(frame) { shot = CoverShot.jpeg(it) }.cover?.let { shot = CoverShot.jpeg(it) }
+        }
         val ready = matcher ?: return
         if (ready.size == 0 || SystemClock.elapsedRealtime() < nextLook) return
         val gray = frame.gray()
@@ -316,14 +318,6 @@ class MainActivity : AppCompatActivity() {
         Log.i(TAG, "넘김 고침: $title · $word · ${done.atMs / 1000}초")
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         showFix()
-    }
-
-    /** 카메라 가운데 80%(표지 찍기의 네모와 같음). */
-    private fun coverShot(frame: Frame): ByteArray {
-        val whole = frame.color()
-        val w = (whole.width * .8f).toInt(); val h = (whole.height * .8f).toInt()
-        val crop = Bitmap.createBitmap(whole, (whole.width - w) / 2, (whole.height - h) / 2, w, h)
-        return ByteArrayOutputStream().also { crop.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
     }
 
     /** 엉뚱한 책을 틀었을 때: 맞는 책을 고르고, 그때 보이던 표지를 그 책에 더한다. */

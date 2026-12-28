@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 다 읽음: 누르면 또 읽기(도는 화살표) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp" android:height="100dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#E6E8875B" android:pathData="M50,4a46,46 0,1 0,0 92a46,46 0,1 0,0 -92z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M50,24a26,26 0,1 0,26 26h-10a16,16 0,1 1,-16 -16v10l18,-15l-18,-15z" />
+</vector>

@@ -658,6 +658,7 @@
 
 ## 📌 백로그
 
+- 얕게 받은 저장소(`git clone --depth 1`, 웹 작업자)에서는 `claim_task.py --next --bundle` 이 합친 기록을 못 봐 끝난 일을 다시 줌(2026-12-28 그림책 T272, `끝 0` → 전체 기록을 받으니 `끝 6`). 임시: 먼저 `git fetch --unshallow origin main`. 도구 고치기는 `tools/claim_task.py` 라 교사 PC 가 합침.
 - 단계 실행 제안만 기록. [단계 실행 제안](../../docs/plans/step-runner/README.md) — 선생님이 하자고 하실 때까지 손대지 않음.
 
 ## 🟢 해결됨

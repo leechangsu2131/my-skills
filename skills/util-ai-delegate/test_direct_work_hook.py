@@ -108,6 +108,35 @@ class DirectWorkHookTests(unittest.TestCase):
         command = "cat >> repeated.py <<'E'\nc\nd\ne\nE"
         self.assertEqual(self.run_bash(command)[0][0], 3)
 
+    def test_alert_saves_file_baseline_for_next_command(self):
+        state_dir = Path(self.temp.name) / "alert-state"
+        command = "cat > alert.py <<'E'\n" + "\n".join(f"line{i}" for i in range(21)) + "\nE"
+        subprocess.run([self.shell, "-lc", command], cwd=self.root, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        result = hook.main(json.dumps(payload("Bash", command, self.root, session="alert")), state_dir)
+        self.assertIn("21", result)
+        command = "cat >> alert.py <<'E'\nnew1\nnew2\nE"
+        subprocess.run([self.shell, "-lc", command], cwd=self.root, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        hook.main(json.dumps(payload("Bash", command, self.root, session="alert")), state_dir)
+        saved = json.loads((state_dir / "alert.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["lines"], 23)
+
+    def test_commit_resets_baseline_for_first_followup_edit(self):
+        state_dir = Path(self.temp.name) / "commit-state"
+        command = "cat > committed.py <<'E'\nfirst\nsecond\nthird\nfourth\nE"
+        subprocess.run([self.shell, "-lc", command], cwd=self.root, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        hook.main(json.dumps(payload("Bash", command, self.root, session="commit")), state_dir)
+        subprocess.run(["git", "add", "committed.py"], cwd=self.root, check=True)
+        subprocess.run(["git", "commit", "-qm", "commit baseline"], cwd=self.root, check=True)
+        command = "cat >> committed.py <<'E'\nthird\nfourth\nE"
+        subprocess.run([self.shell, "-lc", command], cwd=self.root, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        hook.main(json.dumps(payload("Bash", command, self.root, session="commit")), state_dir)
+        saved = json.loads((state_dir / "commit.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(saved["lines"], 5)
+
     def test_powershell_real_set_content(self):
         shell = shutil.which("powershell") or shutil.which("pwsh")
         if not shell:

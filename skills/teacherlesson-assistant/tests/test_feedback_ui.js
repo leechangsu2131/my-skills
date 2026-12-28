@@ -15,6 +15,12 @@ function makeBrowserShortcutHarness() {
   let now = 10000;
   const msgEl = { textContent: '' };
   const textEl = { value: '', placeholder: '', focused: 0, focus() { this.focused += 1; } };
+  const cancelBtn = { onclick: null, disabled: false };
+  const sendBtn = { onclick: null, disabled: false };
+  const kindEl = { value: 'report' };
+  const feedbackBtn = { onclick: null };
+  const sent = [];
+  let fetchHandler = async () => ({ json: async () => ({ status: 'success', message: '저장했어요' }) });
   const dlg = {
     open: false,
     showModalCount: 0,
@@ -25,7 +31,9 @@ function makeBrowserShortcutHarness() {
     querySelector(sel) {
       if (sel === '#fbMsg') return msgEl;
       if (sel === '#fbText') return textEl;
-      if (sel === '#fbCancel' || sel === '#fbSend') return { onclick: null, disabled: false };
+      if (sel === '#fbCancel') return cancelBtn;
+      if (sel === '#fbSend') return sendBtn;
+      if (sel === 'input[name=fbKind]:checked') return kindEl;
       return null;
     },
     querySelectorAll() { return []; },
@@ -33,12 +41,17 @@ function makeBrowserShortcutHarness() {
   const context = {
     console,
     Date: { now: () => now },
+    setTimeout: fn => { fn(); return 0; },
+    fetch: async (url, opts) => {
+      sent.push({ url, body: JSON.parse(opts.body) });
+      return fetchHandler();
+    },
     navigator: { userAgent: 'UA' },
     window: { addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); }, innerWidth: 1280, innerHeight: 720 },
     document: {
       readyState: 'complete',
       body: { appendChild() {}, classList: { contains() { return false; } } },
-      getElementById() { return null; },
+      getElementById(id) { return id === 'feedbackBtn' ? feedbackBtn : null; },
       createElement(tag) {
         if (tag !== 'dialog') return { style: {} };
         // 처음 만드는 창은 단축키 목록, 그다음이 신고 창
@@ -66,7 +79,11 @@ function makeBrowserShortcutHarness() {
   const advance = ms => { now += ms; };
   const debug = () => (typeof context.window.getKeyDebug === 'function' ? context.window.getKeyDebug() : null);
   const menu = () => made[0] || { open: false };
-  return { dlg, textEl, press, release, blur, advance, debug, menu, made };
+  return {
+    dlg, textEl, msgEl, cancelBtn, sendBtn, feedbackBtn, sent,
+    setFetch: fn => { fetchHandler = fn; },
+    press, release, blur, advance, debug, menu, made,
+  };
 }
 
 t('짧게: 줄바꿈·공백 정리, 길이 자름, 빈 값', () => {
@@ -316,6 +333,8 @@ t('최근 Shift 신호만 12개까지 기록 (글자 키는 안 들어감) + 열
   assert.strictEqual(h.debug().key_menu_opened, true);
 });
 
+async function tAsync(name, fn) { await fn(); pass++; console.log('ok -', name); }
+
 t('fbContext 는 key_menu_opened 와 정리된 shift_log 만 담고 글자 필드를 버림', () => {
   const ctx = fbContext({
     S: null, cur: null, focus: false, width: 100, height: 100, ua: 'UA', errors: [],
@@ -335,4 +354,68 @@ t('fbContext 는 key_menu_opened 와 정리된 shift_log 만 담고 글자 필�
   assert.ok(!s.includes('비밀') && !s.includes('학생') && !s.includes('누출') && !s.includes('KeyA'));
 });
 
-console.log(`${pass} passed`);
+t('왼쪽 Shift 를 꾹(반복 30번) 누르다 오른쪽 반복이 오면 둘 다 기록에 남음', () => {
+  const h = makeBrowserShortcutHarness();
+  h.press({ code: 'ShiftLeft', key: 'Shift', shiftKey: true, repeat: false });
+  for (let i = 0; i < 30; i++) {
+    h.advance(30);
+    h.press({ code: 'ShiftLeft', key: 'Shift', shiftKey: true, repeat: true });
+  }
+  h.advance(50);
+  h.press({ code: 'ShiftRight', key: 'Shift', shiftKey: true, repeat: true });
+  assert.strictEqual(h.menu().open, true);
+  const log = JSON.parse(JSON.stringify(h.debug().shift_log));
+  assert.strictEqual(log.length, 3);
+  assert.ok(log.some(e => e.t === 'down' && e.side === 'L' && e.repeat === false));
+  assert.ok(log.some(e => e.t === 'down' && e.side === 'L' && e.repeat === true));
+  assert.ok(log.some(e => e.t === 'down' && e.side === 'R' && e.repeat === true));
+  assert.strictEqual(log[2].gap, 920);
+});
+
+(async () => {
+  await tAsync('신고 창을 연 뒤 Shift 를 20번 눌러도 보낸 shift_log 는 열기 전 것 그대로 (실패 재시도 유지, 다음 신고는 새로)', async () => {
+    const h = makeBrowserShortcutHarness();
+    bothShifts(h);
+    h.release('ShiftLeft'); h.release('ShiftRight');
+    const expected = JSON.parse(JSON.stringify(h.debug().shift_log));
+
+    h.press({ code: 'KeyG', key: 'ㅎ' });   // 신고 창 열기 (단축키 경로)
+    assert.strictEqual(h.dlg.open, true);
+    h.textEl.value = 'ㅆㄲ 테스트';
+    for (let i = 0; i < 20; i++) {
+      h.advance(10);
+      h.press({ code: 'ShiftRight', key: 'Shift', shiftKey: true });
+      h.release('ShiftRight', { key: 'Shift' });
+    }
+    assert.notDeepStrictEqual(JSON.parse(JSON.stringify(h.debug().shift_log)), expected);
+
+    // 1차 전송 실패 → 창이 다시 열리고 처음 붙잡은 shift_log 를 그대로 유지
+    h.setFetch(async () => ({ json: async () => ({ status: 'error', message: '실패' }) }));
+    await h.sendBtn.onclick();
+    assert.strictEqual(h.dlg.open, true);
+    assert.deepStrictEqual(h.sent[0].body.client.shift_log, expected);
+
+    // 다시 열린 뒤 Shift 를 더 눌러도 처음 붙잡은 것 그대로 전송
+    for (let i = 0; i < 20; i++) {
+      h.advance(10);
+      h.press({ code: 'ShiftLeft', key: 'Shift', shiftKey: true });
+      h.release('ShiftLeft', { key: 'Shift' });
+    }
+    h.setFetch(async () => ({ json: async () => ({ status: 'success', message: '저장했어요' }) }));
+    await h.sendBtn.onclick();
+    assert.strictEqual(h.dlg.open, false);
+    assert.deepStrictEqual(h.sent[1].body.client.shift_log, expected);
+
+    // 다음 신고 때는 새로 붙잡음
+    h.advance(200);
+    h.press({ code: 'ShiftRight', key: 'Shift', shiftKey: true });
+    h.release('ShiftRight', { key: 'Shift' });
+    const nextExpected = JSON.parse(JSON.stringify(h.debug().shift_log));
+    assert.notDeepStrictEqual(nextExpected, expected);
+    h.feedbackBtn.onclick();
+    await h.sendBtn.onclick();
+    assert.deepStrictEqual(h.sent[2].body.client.shift_log, nextExpected);
+  });
+
+  console.log(`${pass} passed`);
+})().catch(e => { console.error(e); process.exit(1); });

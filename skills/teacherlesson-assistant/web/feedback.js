@@ -66,18 +66,16 @@ if (typeof document !== 'undefined') {
   window.addEventListener('error', e => fbPushError(fbErrors, `${e.message || '오류'} (${(e.filename || '').split('/').pop()}:${e.lineno || 0})`));
   window.addEventListener('unhandledrejection', e => fbPushError(fbErrors, `처리 안 된 약속 오류: ${e.reason && e.reason.message ? e.reason.message : e.reason}`));
 
-  const fbCurrentContext = () => {
-    const kd = typeof window.getKeyDebug === 'function' ? window.getKeyDebug() : null;
-    return fbContext({
-      S: typeof S !== 'undefined' ? S : null, cur: typeof cur !== 'undefined' ? cur : null,   // index.html 의 전역 let
-      focus: document.body.classList.contains('focus-mode'), width: window.innerWidth, height: window.innerHeight,
-      ua: navigator.userAgent, errors: fbErrors,
-      key_menu_opened: kd ? kd.key_menu_opened : undefined,
-      shift_log: kd ? kd.shift_log : undefined,
-    });
-  };
+  const fbCurrentContext = kd => fbContext({
+    S: typeof S !== 'undefined' ? S : null, cur: typeof cur !== 'undefined' ? cur : null,   // index.html 의 전역 let
+    focus: document.body.classList.contains('focus-mode'), width: window.innerWidth, height: window.innerHeight,
+    ua: navigator.userAgent, errors: fbErrors,
+    key_menu_opened: kd ? kd.key_menu_opened : undefined,
+    shift_log: kd ? kd.shift_log : undefined,
+  });
 
   let dlg = null;
+  let fbKeyDebug = null;   // 신고 창을 여는 순간 붙잡아 둔 Shift 기록(쓰는 동안 치는 ㅆ·ㄲ 에 밀려나지 않게)
   const fbBuild = () => {
     dlg = document.createElement('dialog');
     dlg.id = 'fbDialog';
@@ -102,7 +100,7 @@ if (typeof document !== 'undefined') {
     dlg.querySelectorAll('input[name=fbKind]').forEach(r => r.addEventListener('change', () => {
       dlg.querySelector('#fbText').placeholder = kind() === 'idea' ? '이런 기능이 있으면 좋겠어요 (한 줄이라도)' : '무엇이 이상했나요? (문제 신고는 비워도 돼요)';
     }));
-    dlg.querySelector('#fbCancel').onclick = () => dlg.close();
+    dlg.querySelector('#fbCancel').onclick = () => { fbKeyDebug = null; dlg.close(); };
     dlg.querySelector('#fbSend').onclick = async () => {
       const text = dlg.querySelector('#fbText').value, k = kind(), msg = dlg.querySelector('#fbMsg');
       if (k === 'idea' && !text.trim()) { msg.textContent = '제안 내용을 한 줄이라도 적어 주세요.'; return; }
@@ -112,10 +110,11 @@ if (typeof document !== 'undefined') {
       await new Promise(r => setTimeout(r, 200));
       const fail = m => { msg.textContent = m; if (!dlg.open) dlg.showModal(); };   // 실패하면 쓴 글 그대로 다시 연다
       try {
-        const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fbBuildBody(k, text, fbCurrentContext())) });
+        const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fbBuildBody(k, text, fbCurrentContext(fbKeyDebug))) });
         const j = await r.json().catch(() => ({ status: 'error', message: '응답을 읽지 못했어요' }));
         if (j.status === 'success') {
           dlg.querySelector('#fbText').value = '';
+          fbKeyDebug = null;
           if (typeof toast === 'function') toast(j.message);
         } else fail(j.message || '저장하지 못했어요.');
       } catch (e) { fail('서버에 연결하지 못했어요. 수업 비서 서버가 켜져 있나요?'); }
@@ -124,6 +123,7 @@ if (typeof document !== 'undefined') {
   };
   const fbOpen = () => {
     if (!dlg) fbBuild();
+    if (!dlg.open) fbKeyDebug = typeof window.getKeyDebug === 'function' ? window.getKeyDebug() : null;
     dlg.querySelector('#fbMsg').textContent = '';
     if (!dlg.open) dlg.showModal();
     dlg.querySelector('#fbText').focus();

@@ -581,3 +581,14 @@ def test_feelings_merge_and_handoff(tmp_path):
     assert "감정: [😀, 😤]" in head and "민감: true" in head and head.count("감정:") == 1
     text = intake.handoff_text(second, [], "a.md", "1")
     assert "감정: [😤, 😀]" in text and "home-group5760246/obsidian-vault" in text
+
+
+def test_append_keeps_obsidian_style_properties(tmp_path):
+    """옵시디언 속성 편집기가 고친 앞머리(여러 줄 목록·false)에 덧붙여도 깨지지 않는다(ISSUE-013)."""
+    path = tmp_path / "daily/2026-12-27.md"
+    path.parent.mkdir()
+    path.write_text("---\ntype: 일지\n감정:\n  - 😀\n  - 뿌듯\n민감: false\nsource: gemini\n---\n본문\n", encoding="utf-8")
+    doc = intake.parse("---\ndate: 2026-12-27\n---\n## 조각\n### [일기] 저녁\n- 감정: 😤\n- 민감: 예\n\n## 원문\n나\n")
+    intake.write_daily(tmp_path, doc, [], datetime(2026, 12, 27, 21, 0))
+    head = path.read_text(encoding="utf-8").split("\n---", 1)[0]
+    assert head == "---\ntype: 일지\n감정: [😀, 뿌듯, 😤]\n민감: true\nsource: gemini"

@@ -246,13 +246,15 @@ def feelings(doc: Doc) -> list:
 
 
 def add_feelings(text: str, feel: list) -> str:
-    """이미 있는 daily 앞머리의 `감정: [..]` 에 새 감정을 더한다(없으면 줄을 만듦)."""
+    """이미 있는 daily 앞머리의 `감정:` 에 새 감정을 더한다(없으면 줄을 만듦).
+    한 줄 `[..]` 도, 옵시디언 속성 편집기의 여러 줄 `- ..` 목록도 읽고, 있던 값은 남긴다."""
     end = text.find("\n---", 4)
     if not feel or not text.startswith("---\n") or end == -1:
         return text
     head, rest = text[:end], text[end:]
-    m = re.search(r"^감정:(.*)$", head, re.M)
-    have = [c for c in (m.group(1) if m else "") if c in EMOTIONS]
+    m = re.search(r"^감정:.*(?:\n(?:[ \t]+.*|-(?: .*)?))*", head, re.M)  # 아래 딸린 목록 줄까지
+    old = re.sub(r"^[ \t]*-[ \t]+", "", m.group(0)[len("감정:"):], flags=re.M) if m else ""
+    have = [v for v in (x.strip(" \t\"'") for x in re.split(r"[\n,\[\]]", old)) if v and v != "-"]
     line = f"감정: [{', '.join(dict.fromkeys(have + feel))}]"
     return (head[:m.start()] + line + head[m.end():] if m else head + "\n" + line) + rest
 
@@ -275,7 +277,9 @@ def write_daily(vault: Path, doc: Doc, sent: list, now: datetime) -> str:
             path.write_text(head + "\n".join(missing) + "\n" + old[old.index(marker):], encoding="utf-8")
             return f"daily/{doc.date}.md — 보낸 곳 {len(missing)}줄 더함"
         if sens and "\n민감: true" not in old.split("\n---", 1)[0] and old.startswith("---\n"):
-            old = old.replace("---\n", "---\n민감: true\n", 1)
+            head, end, rest = old.partition("\n---")
+            head, n = re.subn(r"^민감:.*$", "민감: true", head, count=1, flags=re.M)  # `민감: false` 가 있으면 바꿈
+            old = (head if n else head.replace("---\n", "---\n민감: true\n", 1)) + end + rest
         old = add_feelings(old, feelings(doc))
         body = re.sub(r"^# .*\n", "", doc.body, count=1)
         path.write_text(old.rstrip("\n") + f"\n\n---\n# 추가 기록 ({now:%H:%M})\n\n" + body.rstrip("\n") + "\n" + tail,

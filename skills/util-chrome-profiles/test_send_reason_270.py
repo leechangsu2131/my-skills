@@ -159,3 +159,6 @@ def test_focus_is_tried_twice_when_window_stays_in_front(monkeypatch, second):
     assert cp.type_and_send(22, None, "text") is second
     assert keys.count("paste") == int(second)
     assert cp._typing_why.get(22) == (None if second else "입력칸에 초점을 못 줌")
+def test_failed_send_button_is_not_retried():
+    assert not cp._is_retryable_resume_failure("입력칸에 못 넣음", "보내기 단추가 남음(글은 칸에 있음)")
+    assert cp._is_retryable_resume_failure("입력칸에 못 넣음", "(계속 단추 없음)")

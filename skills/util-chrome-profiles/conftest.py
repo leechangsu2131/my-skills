@@ -99,6 +99,7 @@ def _no_real_automation_log(monkeypatch, tmp_path, request):
         return
     monkeypatch.setattr(cp, "CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(cp, "PROFILE_LINKS", tmp_path / "profile_links.json")
+    monkeypatch.setattr(cp, "SHELL_FOLDERS_HERE", tmp_path / "shell_folders_here.json")
     monkeypatch.setattr(cp, "_is_worktree_read_only", lambda: False)
     monkeypatch.setattr(cp, "automation_log", lambda *a, **kw: None)
     monkeypatch.setattr(cp.Manager, "BRIEF_FIRST_SCAN_MS", 10**8, raising=False)   # 시험 매니저가 실제 지시서 폴더·git 을 읽지 않게(ISSUE-186)

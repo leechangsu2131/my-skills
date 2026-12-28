@@ -1,4 +1,5 @@
 """명령 창 폴더 여러 개·PC 마다 다른 경로·신고 글 안 잃기 (ISSUE-189)."""
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -104,7 +105,8 @@ def test_missing_folder_keeps_other_pc_path(qapp, pc, tmp_path, monkeypatch):  #
         monkeypatch.setattr(mgr, "foreground_key", lambda: None)
         mgr.cfg["shell_folders"] = ["C:/Users/other-pc/Documents/GitHub/leechangsu", "a", "b", "c"]
         mgr.open_shell_folder(0)
-        assert mgr.cfg["shell_folders"] == ["C:/Users/other-pc/Documents/GitHub/leechangsu;HomePage", "a", "b", "c"]
+        assert mgr.cfg["shell_folders"] == ["C:/Users/other-pc/Documents/GitHub/leechangsu", "a", "b", "c"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))[mgr.cfg["shell_folders"][0]] == str(repos / "HomePage")
     finally:
         mgr.close()
 

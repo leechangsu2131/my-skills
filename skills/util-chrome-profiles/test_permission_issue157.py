@@ -91,6 +91,13 @@ def test_old_phrase_shapes_read_exactly_as_before():
     assert cp.permission_prompt("Claude가 사용했습니다 — 답이 끝남") is None
 
 
+def test_issue_281_read_only_phrases_and_button_fallback():
+    assert cp.permission_prompt("Claude가 커넥터 리소스를 나열하려고 합니다 거부 항상 허용 한 번 허용") == ("커넥터", "read 커넥터 리소스")
+    assert cp.permission_prompt("Claude가 저장소 목록을 조회하려고 합니다 거부 항상 허용 한 번 허용") == ("커넥터", "read 저장소 목록")
+    assert cp.permission_prompt("답 글에 Claude가 커넥터 리소스를 나열하려고 합니다") is None
+    assert cp.permission_prompt("Claude가 저장소를 삭제하려고 합니다 거부 항상 허용") is None
+
+
 def _scanner(monkeypatch, level, buttons, chat="https://claude.ai/chat/x"):
     logs, pressed = [], []
     monkeypatch.setattr(cp, "automation_log", lambda title, lines: logs.append((title, lines)))

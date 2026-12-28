@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -104,6 +105,142 @@ class Clock:
 
 
 class ClaudeWebTests(unittest.TestCase):
+    @staticmethod
+    def button(name, calls):
+        def invoke():
+            calls.append(name)
+        return SimpleNamespace(ControlTypeName="ButtonControl", Name=name,
+                               GetInvokePattern=lambda: SimpleNamespace(Invoke=invoke))
+
+    def test_new_feature_notice_invokes_only_its_close_button(self):
+        calls = []
+        controls = [
+            self.button("닫기", calls),  # 제목 줄
+            SimpleNamespace(ControlTypeName="TextControl", Name="신규"),
+            self.button("사용해 보기", calls),
+            self.button("닫기", calls),  # 안내 창
+            self.button("닫기", calls),  # 탭
+        ]
+        native = SimpleNamespace(
+            read_retry=lambda hwnd, kinds: controls,
+            foreground_action=lambda hwnd, action: action(),
+        )
+        self.assertTrue(cw.Native.dismiss_announcement(native, 1))
+        self.assertEqual(calls, ["닫기"])
+
+    def test_choose_max_dismisses_notice_only_once_while_waiting(self):
+        calls = []
+        controls = [
+            SimpleNamespace(ControlTypeName="TextControl", Name="신규"),
+            self.button("사용해 보기", calls),
+            self.button("닫기", calls),
+        ]
+        labels = iter(("", "", "모델: Sonnet · 노력: 최대"))
+        native = SimpleNamespace(
+            model_label=lambda hwnd: next(labels),
+            read_retry=lambda hwnd, kinds: controls,
+            foreground_action=lambda hwnd, action: action(),
+        )
+        native.dismiss_announcement = lambda hwnd: cw.Native.dismiss_announcement(native, hwnd)
+        with patch.object(cw.time, "monotonic", side_effect=(0, 1, 2, 3, 4)), \
+                patch.object(cw.time, "sleep", return_value=None):
+            result = cw.Native.choose_max(native, 1)
+        self.assertEqual(result, "모델: Sonnet · 노력: 최대")
+        self.assertEqual(calls, ["닫기"])
+
+    def test_notice_without_try_button_does_not_invoke_close(self):
+        calls = []
+        controls = [
+            SimpleNamespace(ControlTypeName="TextControl", Name="신규"),
+            self.button("닫기", calls),
+        ]
+        native = SimpleNamespace(
+            read_retry=lambda hwnd, kinds: controls,
+            foreground_action=lambda hwnd, action: action(),
+        )
+        self.assertFalse(cw.Native.dismiss_announcement(native, 1))
+        self.assertEqual(calls, [])
+
+    def test_max_effort_name_with_usage_note(self):
+        for name in ("최대", " 최대 ", "최대 사용량 3.5× 이상"):
+            self.assertTrue(cw.is_max_effort(name))
+        for name in ("", "중간", "엑스트라", "최대화", "노력 최대"):
+            self.assertFalse(cw.is_max_effort(name))
+
+    def test_no_new_feature_notice_does_not_invoke_close(self):
+        calls = []
+        controls = [self.button("사용해 보기", calls), self.button("닫기", calls)]
+        native = SimpleNamespace(
+            read_retry=lambda hwnd, kinds: controls,
+            foreground_action=lambda hwnd, action: action(),
+        )
+        self.assertFalse(cw.Native.dismiss_announcement(native, 1))
+        self.assertEqual(calls, [])
+
+    def test_missing_model_error_includes_visible_text_prefix(self):
+        ticks = iter(range(100, 1000))
+        controls = [
+            SimpleNamespace(ControlTypeName="TextControl", Name="페이지 제목"),
+            SimpleNamespace(ControlTypeName="TextControl", Name="안내 글" * 100),
+        ]
+        native = SimpleNamespace(
+            model_label=lambda hwnd: "",
+            dismiss_announcement=lambda hwnd: False,
+            read_retry=lambda hwnd, kinds=None: controls,
+        )
+        with patch.object(cw.time, "monotonic", lambda: next(ticks)), \
+                patch.object(cw.time, "sleep", lambda seconds: None):
+            with self.assertRaises(cw.ClaudeWebError) as caught:
+                cw.Native.choose_max(native, 1)
+        error = str(caught.exception)
+        visible = error.split("화면 글: ", 1)[1]
+        self.assertTrue(visible.startswith("페이지 제목\n안내 글"))
+        self.assertEqual(len(visible), 200)
+
+    def test_response_skips_element_that_disappears(self):
+        class Gone:
+            ControlTypeName = "TextControl"
+
+            @property
+            def Name(self):
+                raise RuntimeError("COMError: element vanished")
+
+        native = SimpleNamespace(
+            read_retry=lambda hwnd: [Gone(), SimpleNamespace(ControlTypeName="TextControl", Name="답 한 줄")],
+            message_articles=lambda hwnd: [],
+        )
+        self.assertEqual(cw.Native.response(native, 1, set(), "질문"), ("답 한 줄", [], True))
+
+    def test_answer_read_retries_after_one_whole_failure(self):
+        screen = FakeScreen()
+        original = screen.response
+        attempts = []
+
+        def flaky_response(hwnd, before, prompt):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise cw.ClaudeWebError("화면을 읽지 못했습니다: COMError")
+            return original(hwnd, before, prompt)
+
+        screen.response = flaky_response
+        result, saved = self.run_fake(screen)
+        self.assertIn("답입니다", result)
+        self.assertIn("답입니다", saved)
+        self.assertGreaterEqual(len(attempts), 4)
+        self.assertEqual(screen.sent, 1)
+
+    def test_answer_read_failure_over_two_minutes_reports_url_and_no_resend(self):
+        screen = FakeScreen()
+
+        def failed_response(hwnd, before, prompt):
+            raise cw.ClaudeWebError("화면을 읽지 못했습니다: COMError")
+
+        screen.response = failed_response
+        result, _ = self.run_fake(screen, timeout=180)
+        self.assertIn("대화 주소: https://claude.ai/chat/new-id", result)
+        self.assertIn("질문은 이미 갔습니다. 다시 보내지 마세요.", result)
+        self.assertEqual(screen.sent, 1)
+
     def run_fake(self, screen, *, trial=False, timeout=20):
         clock = Clock()
         with tempfile.TemporaryDirectory() as tmp, \

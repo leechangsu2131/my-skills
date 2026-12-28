@@ -10,12 +10,24 @@
             <ImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="match_parent"
                 android:background="@color/paper" android:scaleType="fitCenter" android:visibility="gone"
                 android:importantForAccessibility="no" />
+            <ImageView android:id="@+id/picture" android:layout_width="96dp" android:layout_height="96dp"
+                android:layout_gravity="bottom|center_horizontal" android:visibility="gone" />
         </FrameLayout>
         <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:gravity="center" android:paddingTop="20dp" android:textSize="30sp" android:textStyle="bold" />
         <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:gravity="center" android:paddingTop="8dp" android:minHeight="56dp" android:textSize="20sp" />
+        <!-- ⚙ 를 짧게 누르면 켜지는 '고치며 읽기'. 켜지 않으면 아기 화면은 그대로다. -->
+        <LinearLayout android:id="@+id/fix" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:visibility="gone">
+            <Button android:id="@+id/fixTurn" android:layout_width="match_parent" android:layout_height="96dp"
+                android:text="@string/mark_turn" android:textSize="30sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/fixNot" android:layout_width="match_parent" android:layout_height="64dp"
+                android:text="@string/fix_not" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/fixBook" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/fix_book" android:textSize="18sp" android:soundEffectsEnabled="false" />
+        </LinearLayout>
     </LinearLayout>
     <TextView android:id="@+id/parent" android:layout_width="64dp" android:layout_height="64dp"
-        android:layout_gravity="top|end" android:gravity="center" android:alpha="0.5" android:text="@string/parent_button" android:textSize="26sp" />
+        android:layout_gravity="top|end" android:gravity="center" android:alpha="0.5" android:text="@string/parent_button" android:textSize="26sp" android:soundEffectsEnabled="false" />
 </FrameLayout>

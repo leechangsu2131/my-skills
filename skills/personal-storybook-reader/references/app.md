@@ -64,6 +64,7 @@ Gradle 프로젝트 속성으로 폴더를 지정한다. 지정하지 않으면 
 - 여러 권 찍기의 JPEG 원본은 앱 안 `files/sheets` 에만 남긴다. 파일 이름에 `rotationDegrees` 를 적고, 집 PC 에서 그 값만 적용해 바로 세운다(→ ISSUE-013).
 - 표지 찾기의 경계 문턱은 고정하지 않고 사진 가장자리(바닥) 잡음으로 나눈다. 가장 위험한 조각은 '흰 표지 안의 네모 그림'(→ ISSUE-013).
 - PC 에서 폰의 파일 목록은 `exec-out run-as … sh -c "ls … | cat"` 로 받는다. 그냥 `ls` 는 노트9 에서 여러 칸으로 온다. 가짜 adb 시험만 믿지 말고 폰에서 한 번 돌린다(→ ISSUE-013).
+- 앱 바로 가기는 자기 작업 묶음을 비우고 연다. 다른 `taskAffinity` 의 징검다리 화면으로 열어야 하던 녹음·가져오기가 남는다(→ ISSUE-015).
 - 노트9 에 없는 이름: `removeLast()` 는 새 안드로이드의 자바 함수와 겹쳐 멈출 수 있다 → `removeAt(lastIndex)`.
 - 아기 화면에 글·단추를 늘리지 않는다. 설정은 어른 화면에.
 - `minSdk 29`(노트9 = 안드로이드 10). 자바 새 함수는 폰에 없을 수 있다: `Stream.toList()` 는 안드로이드 14부터라 노트9 에서 멈춘다 → `collect(Collectors.toList())`. `core` 는 자바 8 함수만 쓰게 빌드가 막고(`-Xjdk-release=1.8` 을 풀지 않는다), `app` 은 `:app:lintDebug` 의 NewApi 가 본다. lint 는 `core` 의 것을 못 잡았다.

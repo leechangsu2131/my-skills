@@ -38,6 +38,7 @@ python fill_hwpx.py cells "<받은 서식>.hwpx"
 python fill_hwpx.py fill "<받은 서식>.hwpx" forms\<서식>.json "<결과>.hwpx" --answers "<data_dir>\<서식>_답.json"
 ```
 - 결과 파일은 받은 서식 옆에 `_이름_초안.hwpx` 로 둔다. 원본은 건드리지 않는다.
+- 채우면 **원래 글이 있던 자리를 바꾼 것**이 `앞 → 뒤` 로 찍힌다. 안내 글·제목 칸을 잘못 덮지 않았는지 훑는다(빈 칸에 새로 쓴 것은 안 나옴).
 - 끝에 찍히는 '남은 【 】'만 선생님께 **한 번에 묶어** 여쭙는다. 답을 답 파일에 넣고 3을 다시 돈다.
 - 다 채우면 `python hwp_check.py "<결과>.hwpx"` — 한글로 숨겨 열어 실제 쪽수·PDF·쪽 그림·남은 【 】을 본다. 결과보고서처럼 글을 쓰는 문서는 [docs/knowhow/school-reports.md](../../docs/knowhow/school-reports.md).
 

@@ -19,9 +19,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <!-- 밤에 어두운 화면으로 바뀌어도 화면을 새로 만들지 않게 한다. 새로 만들면 하던 녹음·가져오기가 끊긴다. -->
         <activity android:name=".ParentActivity" android:configChanges="uiMode|fontScale|density|locale|layoutDirection|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".SheetShortcutActivity" android:exported="false" android:taskAffinity="com.mystorybook.reader.sheet" android:theme="@android:style/Theme.NoDisplay" />
         <activity android:name=".RegisterActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".SheetActivity" android:configChanges="uiMode|fontScale|density|locale|layoutDirection|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".RecordActivity" android:configChanges="uiMode|fontScale|density|locale|layoutDirection|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize" android:exported="false" android:screenOrientation="portrait" />

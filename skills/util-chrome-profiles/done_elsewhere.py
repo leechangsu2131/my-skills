@@ -159,11 +159,22 @@ def read_messages(path, sid: str, url: str) -> list[dict]:
     try:
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1) as db:
             rows = db.execute(
-                "SELECT who,text,coalesce(nullif(created_at,''),seen) FROM messages "
+                "SELECT who,text,coalesce(nullif(created_at,''),seen),prefix,norm FROM messages "
                 "WHERE sid=? AND url=? ORDER BY coalesce(nullif(created_at,''),seen),id",
                 (sid, url),
             ).fetchall()
     except sqlite3.Error as exc:
         diag_log.record_event("done_elsewhere_read_error", component="done_elsewhere", error_type=type(exc).__name__)
         return []
-    return [{"who": who, "text": text, "at": at} for who, text, at in rows]
+    return [{"who": who, "text": text, "at": at, "prefix": prefix, "norm": norm}
+            for who, text, at, prefix, norm in rows]
+
+
+def read_urls(path, sid: str) -> list[str]:
+    """한 계정의 대화 주소만 읽는다(읽기 전용, ISSUE-286)."""
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1) as db:
+            return [row[0] for row in db.execute("SELECT DISTINCT url FROM messages WHERE sid=?", (sid,))]
+    except sqlite3.Error as exc:
+        diag_log.record_event("done_elsewhere_read_error", component="done_elsewhere", error_type=type(exc).__name__)
+        return []

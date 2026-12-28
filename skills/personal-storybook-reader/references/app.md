@@ -59,6 +59,7 @@ Gradle 프로젝트 속성으로 폴더를 지정한다. 지정하지 않으면 
 - 드라이브 파일 고르기(→ ISSUE-009): '폴더 고르기'(`OpenDocumentTree`)에는 드라이브가 나오지 않는다 → 파일 여러 개 고르기로. 드라이브는 `.m4a` 를 `video/3gpp` 로 적어 두니 종류에 `video/*` 를 뺄 수 없다. 고른 주소 간직하기는 안드로이드 10 에서 128개까지라 바로 복사한다. 파일 날짜는 초 단위로 견준다(안드로이드 10 은 초까지만 돌려줄 수 있음).
 - 목록이 바뀌는 동안 줄이 밀리지 않게 한다. 옆 책을 누르면 표지가 엉뚱한 이름으로 등록된다.
 - 하던 녹음·가져오기가 끊기지 않게(→ ISSUE-011): `MainActivity` 를 `singleTask` 로 두지 않고, 겹쳐 뜬 첫 화면은 `isTaskRoot` 로 닫는다. 어두운 화면 전환은 `configChanges` 로 받는다. 녹음 중 홈 → 아이콘으로 돌아오기를 꼭 시험한다.
+- 아이가 든 사진은 어디를 거쳐 등록해도 미리 넣은 표지를 지우지 않는다: `CoverStore.addKeepingSeeds`, 기다리는 표지는 `PendingCovers.add(…, fromChild = true)`(→ ISSUE-017).
 - `CoverStore` 는 앱에 하나만(`Library.covers`). 둘이면 미리 넣기와 직접 찍기가 서로 지운다.
 - 기다리는 표지는 `pendingWorker` 한 줄로만 만진다. 화면 스레드에서 `register`·`drop` 을 부르지 않는다(→ ISSUE-013).
 - 여러 권 찍기의 JPEG 원본은 앱 안 `files/sheets` 에만 남긴다. 파일 이름에 `rotationDegrees` 를 적고, 집 PC 에서 그 값만 적용해 바로 세운다(→ ISSUE-013).
@@ -76,7 +77,11 @@ JDK 17 이상. `android/` 에서:
 ./gradlew -PcoreOnly :core:test      # 안드로이드 도구 없이 됨
 ./gradlew :app:assembleDebug :app:lintDebug   # 안드로이드 SDK 필요(ANDROID_HOME)
 ```
-웹 작업자(claude.ai)는 Gradle 내려받기가 막혀 둘 다 못 돌린다 → PR 을 올리면 자동 검사(`.github/workflows/storybook-android.yml`)가 대신 돌린다.
+웹 작업자(claude.ai)는 Gradle 이 플러그인을 못 받아 둘 다 못 돌린다 → PR 을 올리면 자동 검사(`.github/workflows/storybook-android.yml`)가 대신 돌린다.
+PR 전에 `core` 시험만 먼저 보려면 kotlinc 로 바로 돌린다(123개 약 7분, 2026-12-28 확인):
+- `apt-get install libopencv-java junit5`, kotlinc 는 JetBrains/kotlin GitHub 릴리스.
+- `nu.pattern.OpenCV.loadLocally()` 자리를 `System.loadLibrary(Core.NATIVE_LIBRARY_NAME)` 를 부르는 가짜 `object` 로 함께 컴파일하고, 실행에 `-Djava.library.path=/usr/lib/jni`.
+- `LC_ALL=C.UTF-8` 이 없으면 한글 파일 이름 시험이 `InvalidPathException` 으로 실패한다.
 
 교사 PC 는 자바가 PATH 에 없다: `JAVA_HOME=C:/Program Files/Android/Android Studio/jbr`, `ANDROID_HOME=%LOCALAPPDATA%/Android/Sdk`. 끝나면 `./gradlew --stop` — 메모리를 2~3GB 잡고 있다.
 

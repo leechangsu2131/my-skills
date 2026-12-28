@@ -60,6 +60,22 @@ class CoverStore(private val dir: File) {
         return cover
     }
 
+    /**
+     * 아이가 든 사진에 어른(또는 집 PC)이 이름을 붙임. 어른 표지가 되지만 미리 넣은 좋은 표지는 지우지 않는다.
+     * 이미 어른 표지인 사진을 다른 책으로 옮길 때만 [add] 와 같다. 표지로 못 쓰는 사진이면 false.
+     */
+    @Synchronized fun addKeepingSeeds(title: String, jpeg: ByteArray): Boolean {
+        val id = idOf(jpeg)
+        val now = coverById(id)
+        val linked = title.isNotBlank() && when {
+            now != null && Titles.key(now.title) == Titles.key(title) -> true
+            now != null && !isAuto(id) -> add(title, jpeg) != null
+            else -> addAuto(title, jpeg) != null
+        }
+        if (linked) confirmAuto(id)
+        return linked
+    }
+
     @Synchronized fun isAuto(id: String): Boolean = id in autoIds()
 
     @Synchronized fun coverById(id: String): Cover? = covers().firstOrNull { it.id == id }

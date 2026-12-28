@@ -16,6 +16,7 @@ object TitleMatcher {
     private const val SHORT_KEY = 2      // 이 글자 수 이하 제목은 똑같아야 함
     private const val BIG = 0.5          // 가장 큰 글자의 절반 이상이어야 제목으로 봄
     private const val MAX_JOIN = 3       // 제목이 나뉘어 적힌 줄 수
+    private const val LEFT_OVER = 0.7    // 맞춘 글자 높이의 이 비율 이상인 줄이 남으면 다른 책 제목의 일부일 수 있음
 
     private class Piece(val key: String, val height: Int, val lines: List<Int>)
     private class Found(val title: String, val key: String, val score: Double, val piece: Piece)
@@ -46,6 +47,11 @@ object TitleMatcher {
 
         val rival = found.firstOrNull { it.key != top.key && it.key !in top.key }
         if (rival != null && top.score - rival.score < MIN_MARGIN) return null
+        // 녹음 없는 책의 긴 제목 가운데 한 줄만 맞은 것일 수 있다(숫자만인 줄은 전집 번호라 뺀다).
+        val leftOver = read.indices.any { at ->
+            at !in top.piece.lines && read[at].height >= top.piece.height * LEFT_OVER && !read[at].text.all(Char::isDigit)
+        }
+        if (leftOver) return null
         return top.title
     }
 

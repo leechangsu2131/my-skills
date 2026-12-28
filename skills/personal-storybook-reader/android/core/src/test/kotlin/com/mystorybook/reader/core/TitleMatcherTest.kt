@@ -60,4 +60,15 @@ class TitleMatcherTest {
         assertNull(TitleMatcher.match(emptyList(), titles))
         assertNull(read("!!" to 50))
     }
+
+    private fun only(title: String, vararg lines: Pair<String, Int>) =
+        TitleMatcher.match(lines.map { TitleMatcher.Line(it.first, it.second) }, listOf(title))
+
+    @Test fun bigLineLeftAfterTitleIsUnknown() = assertNull(only("달님 안녕", "달님 안녕" to 100, "친구들" to 100))
+
+    @Test fun shortTitleAsFirstLineOfAnotherBookIsUnknown() = assertNull(only("곰", "곰" to 100, "사냥을 떠나자" to 100))
+
+    @Test fun bigLineBeforeTitleIsUnknown() = assertNull(only("사과가 쿵", "커다란" to 100, "사과가 쿵" to 100))
+
+    @Test fun bigSeriesNumberAloneIsIgnored() = assertEquals("달님 안녕", only("달님 안녕", "62" to 100, "달님 안녕" to 100))
 }

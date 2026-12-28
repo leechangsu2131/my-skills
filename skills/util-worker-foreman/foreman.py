@@ -22,6 +22,7 @@
     python foreman.py report <그룹> [--last] [--answers]   바퀴 보고 양식(작전판 폴더 reports/) — 다음 brief 에 '남은 일'·'상위 답'이 나옴(ISSUE-010)
     python foreman.py knowhow [그룹]            그룹(저장소) 요령 — 작업반장이 고쳐 쓰는 노하우, brief 에 함께 나옴(ISSUE-018)
     python foreman.py inbox [--done]            총괄(Claude Code)이 남긴 안 읽은 메모 — brief 맨 위에도 나옴, 다 하면 --done(ISSUE-022)
+    python foreman.py done <계정…> <번호> [--why 글] [--only 이름] [--dry-run] [--undo] [--force] 총괄이 받아들인 웹 작업을 적음
     python foreman.py note "글"                 (총괄이) 작업반장에게 메모 남기기 — 여러 줄은 표준 입력으로
     python foreman.py pick <낱말 …> [--group 홈페이지]   해 본 계정 찾기 — 대화 기록 낱말 + 5시간 기준(ISSUE-044, handoff.py)
     python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분]   끝났는지 — 가지 커밋·MR·TASKS·작업자 사용량
@@ -468,6 +469,100 @@ NEW_CHAT = "새 채팅"   # 초안 '대화:' 칸이 이것이면 send 가 그룹
 def task_ids(text: str) -> set[str]:
     """글에서 작업 번호만 뽑는다(날짜·MR 번호·영어 낱말 제외)."""
     return set(re.findall(r"(?<![A-Za-z0-9])(?:ISSUE-\d+|U\d{4}-\d+|[A-Z]\d+)(?![A-Za-z0-9])", text or ""))
+
+
+
+def _shared_work_number(draft: dict, source: dict | None = None) -> str:
+    """맡긴 글의 일 번호를 매니저와 같은 코드로 읽는다. 앞 계정(source)의 일이 다른 갈래면 ""."""
+    try:
+        try:
+            import closed_work
+        except ImportError:
+            import importlib.util
+            path = Path(__file__).resolve().parents[1] / "util-chrome-profiles" / "closed_work.py"
+            spec = importlib.util.spec_from_file_location("_foreman_closed_work", path)
+            if not spec or not spec.loader:
+                return ""
+            closed_work = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(closed_work)
+        body = " ".join(str(draft.get(k) or "") for k in ("subject", "text", "why", "new_why"))
+        work = closed_work.last_work([{"who": "나", "text": body}])
+        number = str((work or {}).get("number") or "")
+        if source:
+            old = closed_work.task_ref(str(source.get("work_no") or ""))
+            if old and old != closed_work.task_ref(number):   # 창이 닫힌 카드는 번호가 비어 있다 — 그때는 매니저가 대화를 읽고 가린다
+                return ""
+        return number
+    except (ImportError, OSError):
+        return ""
+
+
+def _work_done_hint(who: str, number: str, *, recorded: bool = False) -> str:
+    return "" if recorded else f"↳ 결과를 받아들이면: python foreman.py done {who} {number}"
+
+
+def _auto_done_handover(source_name: str, number: str, taker: str) -> bool:
+    """보낸 사실이 확인된 이어받기만 앞 계정에 기록한다."""
+    if not source_name or not number:
+        return False
+    try:
+        cmd_done([source_name, number, "--why", f"{taker} 이 이어받음"])
+        return True
+    except (ManagerOff, SystemExit):
+        return False
+
+
+def cmd_done(args: list[str]) -> None:
+    opts, positional, i = {}, [], 0
+    while i < len(args):
+        if args[i] in ("--why", "--only") and i + 1 < len(args):
+            opts["why" if args[i] == "--why" else "only"] = args[i + 1]; i += 2
+        elif args[i] in ("--dry-run", "--undo", "--force"):
+            opts[args[i][2:].replace("-", "_")] = True; i += 1
+        elif args[i].startswith("-"):
+            sys.exit(f"알 수 없는 done 옵션: {args[i]}")
+        else:
+            positional.append(args[i]); i += 1
+    if len(positional) < 2:
+        sys.exit("사용법: done <계정…> <번호> [--why 글] [--only 이름] [--dry-run] [--undo] [--force]")
+    number, names = positional[-1], positional[:-1]
+    try:
+        state = call("GET", "/api/state")
+    except ManagerOff as exc:
+        print(f"적지 못함 — {exc}"); return
+    chosen = [(name, find_card(state, name)) for name in names]
+    missing = [name for name, card in chosen if not card]
+    groups = {c.get("group") for _, c in chosen if c}
+    if missing or len(groups) != 1 or None in groups:
+        for name in missing: print(f"안 닫음 — {name}: 그런 계정이 없음")
+        if not missing: print("안 닫음 — 계정이 없거나 그룹을 하나로 정할 수 없음")
+        return
+    group = next(iter(groups))
+    only = ",".join(str(c.get("sid") or c.get("name") or name) for name, c in chosen)
+    seq0 = max([r.get("seq", 0) for r in state.get("log", [])] or [0])
+    body = {"action": "work_done", "group": group, "number": number, "only": only, **opts}
+    try:
+        call("POST", "/api/action", body)
+    except ManagerOff as exc:
+        print(f"적지 못함 — {exc}"); return
+    if opts.get("dry_run"):
+        for _ in range(20):
+            time.sleep(1)
+            try: logs = call("GET", "/api/state").get("log") or []
+            except ManagerOff as exc: print(f"적지 못함 — {exc}"); return
+            rows = [r for r in logs if r.get("seq", 0) > seq0 and str(r.get("text") or "").startswith("미리보기 ")]
+            if rows: print(rows[-1]["text"]); return
+        print("적지 못함 — 20초 안에 매니저 미리보기 결과가 없습니다"); return
+    for _ in range(20):
+        time.sleep(1)
+        try: logs = call("GET", "/api/state").get("log") or []
+        except ManagerOff as exc: print(f"적지 못함 — {exc}"); return
+        rows = [r for r in logs if r.get("seq", 0) > seq0 and str(r.get("text") or "").startswith(("닫음 ", "다시 엶 "))]
+        if rows:
+            result = rows[-1]["text"]
+            print(result)
+            return
+    print("적지 못함 — 20초 안에 매니저 결과가 없습니다")
 
 
 def handover_source(new_why: str) -> str:
@@ -1065,18 +1160,28 @@ def settle_waiting(state: dict | None = None) -> set[str]:
         log = (state or call("GET", "/api/state")).get("log") or []
     except ManagerOff:
         log = []
+    confirmed_handoffs = []
     for path in (drafts, sent_log):
         if not path.is_file():
             continue
 
         def _rewrite(current: str) -> tuple[str, str]:
-            lines = []
+            lines, offset = [], 0
+            parsed = parse_drafts(current) if path == drafts else []
             for line in current.split("\n"):
                 m = _WAITING.search(line)
                 result = _waiting_result(m, log, now) if m else ""
+                if path == drafts and result.startswith("✉"):
+                    here = offset + m.start()
+                    starts = [d["start"] for d in parsed]
+                    index = next((i for i, begin in enumerate(starts) if begin <= here and (i + 1 == len(starts) or here < starts[i + 1])), None)
+                    if index is not None:
+                        confirmed_handoffs.append(parsed[index])
                 if result and line.startswith("- 보냄:") and not (result.startswith("✉") or "적어 둔 일" in result):
-                    continue   # 안 갔다 — 다시 보낼 수 있게
+                    offset += len(line) + 1
+                    continue   # 실패한 전송은 보냄 줄을 지워 다시 보낼 수 있게 한다.
                 lines.append(line[:m.start()] + result + line[m.end():] if result else line)
+                offset += len(line) + 1
             return "\n".join(lines), ""
 
         if path == drafts:
@@ -1089,6 +1194,14 @@ def settle_waiting(state: dict | None = None) -> set[str]:
                 if new_text != current:
                     _write_atomic(path, new_text)
                 texts[path] = new_text
+    if drafts.is_file():
+        for d in confirmed_handoffs:
+            src_name = handover_source(d.get("new_why", ""))
+            if src_name:
+                src = find_card(state or call("GET", "/api/state"), src_name)
+                number = _shared_work_number(d, src)
+                if number and not (src or {}).get("work_closed"):
+                    _auto_done_handover(src_name, number, d["title"])
     waiting = set()
     for m in _WAITING.finditer(texts.get(drafts, "")):
         if recent(m):
@@ -1150,6 +1263,13 @@ def cmd_brief(args: list[str]) -> None:
             reports[name] = (p, p.read_text(encoding="utf-8"))
     knowhow = {name: read_knowhow(name) for name in plans}
     text = make_brief(state, now, plans, reports, knowhow)
+    pending_done = []
+    for group in state.get("groups") or []:
+        for card in group.get("cards") or []:
+            if kind_of(card) == "done" and card.get("work_no") and not card.get("work_closed"):
+                pending_done.append(f"{card.get('name') or card.get('key') or '?'} {card['work_no']}")
+    if pending_done:
+        text += "\n\n## 끝난 일 적기\n\n" + f"끝난 답인데 '끝난 일'로 안 적은 것 {len(pending_done)}개 — " + " · ".join(pending_done)
     stuck_rows = state.get("stuck") or []
     if stuck_rows:
         lines = [f"- {r.get('name') or r.get('key') or '이름 모름'}: {r.get('kind') or '막힘'} — {r.get('why') or ''}"
@@ -1189,6 +1309,8 @@ def cmd_chat(args: list[str]) -> None:
     for m in (chat.get("messages") or [])[-n:]:
         print(f"\n--- {m.get('who', '')} {m.get('when', '')}")
         print(m.get("full") or m.get("text", ""))
+    if kind_of(card) == "done" and card.get("work_no") and not card.get("work_closed"):
+        print("\n" + _work_done_hint(str(card.get("name") or who), str(card["work_no"])))
 
 
 # 매니저가 적는 풀림 시각 — 오늘 '10:00', 내일 '내일 10:00', 그 뒤 '12/30 10:00'(주간 한도, util-chrome-profiles ISSUE-262)
@@ -2537,8 +2659,17 @@ def cmd_send(args: list[str]) -> None:
         text, marked = update_drafts(_mark_latest, path)
         if not marked:
             print(f"⏭ {d['title']}: 보냄 줄을 적지 않음 — 기다리는 사이 같은 칸이 지워졌거나 이미 보냄으로 바뀜")
+        task_number = _shared_work_number(d)
+        hint = _work_done_hint(d["title"], task_number) if task_number else ""
         print(f"⏳ {d['title']}: {result[2:]}. 다시 보내지 않는다 — 갔는지는 다음 명령(wait·brief 등)이 저절로 적음" if waiting
               else f"✉ {d['title']}: {result}")
+        if hint:
+            print(hint)
+        if src_who and not waiting:
+            source_card = find_card(state, src_who)
+            handover_number = _shared_work_number(d, source_card)
+            if handover_number and not (source_card or {}).get("work_closed"):
+                _auto_done_handover(src_who, handover_number, d["title"])
         if d["why"].startswith("선생님 판단") and card.get("group"):   # 승인해 보낸 판단은 그 그룹 작전판에 쌓음(ISSUE-004)
             plan = read_plan(card["group"])
             if plan:
@@ -2921,7 +3052,7 @@ def main(argv: list[str]) -> None:
         except (AttributeError, ValueError):
             pass
     load_env()
-    commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send,
+    commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send, "done": cmd_done,
                 "next": cmd_next, "after": cmd_after,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,

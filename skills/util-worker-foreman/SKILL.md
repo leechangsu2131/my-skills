@@ -61,7 +61,7 @@ claude.ai 작업자들의 답은 길고 복잡하다. 이 스킬은 그것을 �
 - **그룹 작전판**은 두 PC 가 함께 보게 `OneDrive\95. 개인\my-skills-data\util-worker-foreman\groups\<그룹>.md`(바꾸려면 중앙 .env `UTIL_WORKER_FOREMAN__PLANS_DIR`). 개인 투자 내용이 섞이니 저장소에 넣지 않는다. 같은 폴더 `knowhow\<그룹>.md` 가 그룹 요령, `reports\` 가 바퀴 보고.
 
 ## 사용법
-한 바퀴의 뼈대: `inbox` → `brief --group <그룹>` → `chat`·`drafts` → `send` → `wait`(답이 오면 되풀이) → `look` → `report <그룹> --check` → `questions`. 모두 `cd skills\util-worker-foreman` 에서 `python foreman.py <명령>`.
+한 바퀴의 뼈대: `inbox` → `brief --group <그룹>` → `chat`·`drafts` → `send` → `wait`(답이 오면 되풀이) → `chat`(결과를 받아들였으면 `done <계정> <번호>`) → `look` → `report <그룹> --check` → `questions`. 모두 `cd skills\util-worker-foreman` 에서 `python foreman.py <명령>`. 끝난 일 판정은 [util-chrome-profiles `work_done`](../util-chrome-profiles/SKILL.md) 을 그대로 쓴다.
 
 **지금 하는 일에 맞는 파일만 연다.**
 

@@ -65,7 +65,7 @@ def mgr(qapp, tmp_path, monkeypatch):  # noqa: F811
     m = _make_manager(tmp_path, monkeypatch, profiles=lambda browser, _edge: {
         key_of(n): {"name": n, "folder": key_of(n), "browser": browser, "sid": sid_of(n)} for n in NAMES})
     monkeypatch.setattr(m, "group_of_key", lambda k: "옵시디언" if k == key_of("191") else "투자")
-    monkeypatch.setattr(m, "short_name", lambda sid: sid[5:].split("@")[0])
+    m.cfg.setdefault("worker_names", {}).update({sid_of(n): n for n in NAMES})
     m.writer_role = True
     m.signals_seen = []
     monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **_kw: m.signals_seen.append((issue, text)))
@@ -254,6 +254,24 @@ def test_unreadable_store_keeps_it_closed(mgr, qapp, monkeypatch, tmp_path):  # 
 def test_reason_text(mgr):
     assert mgr._handoff_reason(cp.CLOSED_WORK) == "총괄이 끝냄"
     assert mgr._handoff_reason(sid_of("171")) == "171 이 이어받음"
+
+
+def test_dashboard_card_fields_follow_current_conversation(mgr, qapp):
+    key, url = key_of("1427"), url_of("1427")
+    number, closed = mgr._card_work_closed(key, url)
+    assert number == "T40-1가" and not closed
+    work_done(mgr, qapp, "T40-1", only="1427")
+    number, closed = mgr._card_work_closed(key, url)
+    assert number == "T40-1가" and closed
+
+
+def test_only_accepts_short_long_and_missing_name(mgr, qapp):
+    unlock(mgr, "1427", "171")
+    # 1427 is a configured worker name; 171 deliberately has no worker_names entry.
+    result = work_done(mgr, qapp, "T40-1", only=f"1427,claude-web-1427,262a171,{sid_of('171')},9999")
+    assert "1427 T40-1" in result
+    assert "171 T40-1" in result
+    assert "안 닫음 — 9999: 그런 계정이 없음" in result
 
 
 def test_numbers():

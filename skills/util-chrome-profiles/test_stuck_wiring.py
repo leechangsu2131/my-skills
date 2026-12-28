@@ -117,10 +117,9 @@ def test_reader_reads_front_page_only(monkeypatch):
     assert (row["url"], row["text"], row["buttons"], row["chat"]) == ("127.0.0.1:5000", "앞에 뜬 화면", ["Cancel"], None)
 
 
-def test_reader_result_arrives_through_signal(monkeypatch):
+def test_reader_result_arrives_through_signal(monkeypatch, qapp):
     """읽은 결과가 실제 Qt 신호를 지나도 창 번호째 그대로 온다 — Signal(dict) 는 빈 {} 로 바꿔 알림이 하나도 안 떴다."""
-    from PySide6.QtCore import QCoreApplication
-    app = QCoreApplication.instance() or QCoreApplication([])
+    app = qapp   # QCoreApplication 을 만들면 뒤 시험이 창을 만들 때 프로그램째 죽는다(종료 코드 127)
     reader, got = cp.StuckReader(), []
     monkeypatch.setattr(reader, "read", lambda hwnd: {"url": "127.0.0.1:5000", "buttons": DIALOG})
     reader.done.connect(lambda res: got.append(res))
@@ -130,6 +129,8 @@ def test_reader_result_arrives_through_signal(monkeypatch):
         app.processEvents()
         time.sleep(0.01)
     assert got == [{10554790: {"url": "127.0.0.1:5000", "buttons": DIALOG}}]
+    reader._thread.join(1)
+    assert not reader._thread.is_alive()
 
 
 def test_other_chat_in_same_window_is_ignored(monkeypatch, tmp_path):

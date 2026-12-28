@@ -49,6 +49,52 @@ class PageMarksTest {
         assertTrue(cue.reached(2_000))
     }
 
+    @Test fun `읽으며 누른 곳 3초 안의 표시는 옮긴다`() {
+        val fix = PageMarks(60_000, false, listOf(10_000, 30_000)).turned(12_300)
+        assertEquals(Fix.Kind.MOVED, fix.kind)
+        assertEquals(PageMarks(60_000, true, listOf(12_000, 30_000)), fix.marks)
+    }
+
+    @Test fun `가까운 표시가 없으면 넣고 둘이 가까우면 더 가까운 것만 옮긴다`() {
+        val added = PageMarks(60_000, true, listOf(10_000)).turned(20_300)
+        assertEquals(Fix.Kind.ADDED, added.kind)
+        assertEquals(listOf(10_000L, 20_000L), added.marks.times)
+        assertEquals(listOf(10_000L, 13_000L), PageMarks(60_000, true, listOf(10_000, 14_000)).turned(13_300).marks.times)
+    }
+
+    @Test fun `방금 소리를 지운다`() {
+        val marks = PageMarks(60_000, false, listOf(10_000, 30_000))
+        assertEquals(PageMarks(60_000, true, listOf(30_000)), marks.without(10_000)?.marks)
+        assertNull(marks.without(11_000))
+    }
+
+    @Test fun `울린 표시를 기억하고 다시 시작하면 잊는다`() {
+        val cue = PageCue(listOf(1_000L, 5_000L)).apply { start(0) }
+        assertNull(cue.lastHit)
+        rings(cue, 0, 6_000)
+        assertEquals(5_000L, cue.lastHit)
+        cue.start(0)
+        assertNull(cue.lastHit)
+    }
+
+    @Test fun `고치기 전 것으로 되돌린다`() {
+        store.save("가.m4a", PageMarks(10_000, false, listOf(1_000)))
+        store.backup("가.m4a", 10_000)
+        store.save("가.m4a", PageMarks(10_000, true, listOf(2_000)))
+        assertTrue(store.hasBackup("가.m4a", 10_000))
+        assertTrue(store.restore("가.m4a", 10_000))
+        assertEquals(PageMarks(10_000, false, listOf(1_000)), store.load("가.m4a", 10_000))
+        assertFalse(store.restore("가.m4a", 10_000))
+    }
+
+    @Test fun `표시가 없던 책은 되돌리면 다시 없어진다`() {
+        store.backup("나.m4a", 10_000)
+        store.save("나.m4a", PageMarks(10_000, true, listOf(2_000)))
+        assertFalse(store.hasBackup("나.m4a", 20_000))
+        assertTrue(store.restore("나.m4a", 10_000))
+        assertNull(store.load("나.m4a", 10_000))
+    }
+
     @Test fun `파일 모양대로 쓰고 읽는다`() {
         assertTrue(store.save("그림책 가.m4a", PageMarks(10_000, false, listOf(1_000, 2_000))))
         assertEquals("v1\t10000\t추정\n1000\n2000\n", File(dir, "그림책 가.tsv").readText())

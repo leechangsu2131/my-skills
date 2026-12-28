@@ -75,6 +75,7 @@ class ParentActivity : AppCompatActivity() {
             override fun complete() { if (!destroyed) load() }
         })
         ui.books.adapter = rows
+        ui.review.setOnClickListener { startActivity(Intent(this, ReviewActivity::class.java)) }
         ui.sheet.setOnClickListener { startActivity(Intent(this, SheetActivity::class.java)) }
         ui.pending.setOnClickListener { startActivity(Intent(this, SheetActivity::class.java).putExtra(SheetActivity.EXTRA_NAMING, true)) }
         ui.pickRecordings.setOnClickListener { chooseRecordings() }
@@ -93,7 +94,7 @@ class ParentActivity : AppCompatActivity() {
 
     override fun onDestroy() { destroyed = true; super.onDestroy() }
 
-    override fun onStart() { super.onStart(); load(); namePending() }
+    override fun onStart() { super.onStart(); load(); namePending(); countNewItems() }
 
     /** 집 PC 가 적어 준 이름을 등록하고, 아직 이름을 기다리는 표지 수를 보인다. */
     private fun namePending() = pendingWorker.execute {
@@ -109,6 +110,18 @@ class ParentActivity : AppCompatActivity() {
                 if (named > 0) load()
             }
         } catch (e: Exception) { Log.w(TAG, "기다리는 표지를 읽지 못함", e) }
+    }
+
+    /** [새로 들어온 것 N]. 없으면 단추를 숨긴다. */
+    private fun countNewItems() = pendingWorker.execute {
+        try {
+            val count = captureInbox().list().size
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                ui.review.text = getString(R.string.review_open, count)
+                ui.review.visibility = if (count > 0) View.VISIBLE else View.GONE
+            }
+        } catch (e: Exception) { Log.w(TAG, "새로 들어온 것을 읽지 못함", e) }
     }
 
     private fun load() = thread(name = "library") {

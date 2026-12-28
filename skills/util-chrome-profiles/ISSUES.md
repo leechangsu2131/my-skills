@@ -2,7 +2,9 @@
 
 ### ISSUE-286: 총괄이 문서로 끝낸 일을 '이어서'가 다시 시킴 (2026-12-29)
 - **종류**: 이어서·소진
-- **상태**: 🟡 코드·대역 시험 — 실제 매니저 신호 확인 전
+- **1차 검토에서 찾은 것**: 마지막 내 글의 번호·맡아 표현만 찾으면 번호 없는 새 일이 닫힌 표시를 풀지 못하고, 이어가기 말의 날짜·시각과 접힘 시각 차이도 표시를 갈랐다.
+- **1차 고침**: 마지막 실제 내 글을 새 일 표시로 삼고 거기서 번호를 거슬러 찾는다. 이어가기·총괄 닫는 글과 끝의 접힘 날짜·시각을 건너뛴다. DB 변화에 따라 캐시를 다시 판정하고 닫기 경로를 묶어 비동기화했다.
+- **1차 시험**: 진짜 DB 2,477행·191대화 재현에서 표시 1개로 합쳐지고 세 새 글 모두 새 일로 판정됐다(전체 훑기 399ms). 임시 SQLite·Manager 및 묶음 시험: `test_auto_resume_manager.py test_closed_but_left.py test_done_elsewhere.py test_closed_work.py` 73 passed; `test_memory_wait_resume.py test_one_by_one.py test_side_bar.py test_undefined_names.py` 161 passed; 설정·확인·현황판 72 passed; UI 157 passed. 각 묶음 종료 코드 0.
 - **확인 신호**: `총괄이 끝낸 일이라 이어서 뺌: .+` (ISSUE-286)
 - **고친 것**: `work_closed` 에 계정·대화 주소·번호·맡긴 글 앞부분·시각·까닭을 기록하고 `config_merge` 에서 두 PC 기록을 병합한다. `dashboard.py work_done` 으로 매니저에 요청하며 새 맡김 글은 시각과 무관하게 기록을 풀고, 총괄 확인 글은 유지한다. 판정은 저절로·일괄·시각 예약·재시작·띠·하나씩·여러 창 계속에서 같이 쓰고 실제로 뺄 때만 닫힌 기록과 신호를 남긴다. 답하는 중인 창·번호가 다른 계정은 뺀다.
 - **시험**: `test_auto_resume_manager.py test_closed_but_left.py test_done_elsewhere.py test_closed_work.py` 63 passed; `test_memory_wait_resume.py test_one_by_one.py test_side_bar.py test_undefined_names.py` 161 passed; `test_config_merge.py test_confirm_check.py test_dashboard.py test_permission_issue157.py` 72 passed; `test_chrome_profiles_ui.py` 157 passed.

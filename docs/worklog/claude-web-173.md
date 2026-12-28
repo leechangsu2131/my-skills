@@ -73,3 +73,5 @@
 - 2026-11-30 07:28 S8 (teacherlesson-assistant) 그만둠 — 열린 이슈를 다시 훑음: 남은 것은 모두 교사 결정(ISSUE-038 이름 가리기 규칙 등)·교사 PC 확인·P 등급(T79 등)뿐이라 R 이 코드로 할 일 없음
 - 2026-11-30 07:41 T79 시작 (브랜치 task/T79-push-later)
 - 2026-11-30 07:46 T79 PR 올림 — 따라잡기 '뒤 차시 밀기'(push_rest, 화면 체크 기본 켜짐). CatchUpTest +9·변이 10 잡음·크롬 점검. 다음: 교사 PC 에서 실제 진도표로 따라잡기 한 번 해 보고 시간표 확인
+- 2026-12-28 13:40 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-todo-gear-hold)
+- 2026-12-28 13:40 S8(personal-storybook-reader) PR 올림 — 선생님 할 일의 ⚙ '짧게' 안내를 1초 누르기로 바로잡는 줄 추가(GearHold 코드 1000·3000ms 확인), 얕은 복제 도구 문제 한 줄. 문서만, build_catalog --check 통과

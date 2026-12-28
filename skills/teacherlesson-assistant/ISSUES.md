@@ -122,7 +122,8 @@
   - 나이스 봉사 기록(1/4 소양교육, 1/6 서가 정리)과 주간학습 동아리 내용의 날짜가 서로 다르다 → 기록대로 하도록 계획에 적음.
 - **한 것**: `term_replan.py`(grid·show·apply·undo), `day_schedule` 의 `plan_note` 와 화면 `📌 계획:`, `tests/test_term_replan.py` 13개.
 - **남은 것**: ① 수업 비서를 다시 켜서 `📌 계획:` 보기 ② 홈페이지 「오늘 수업」 날짜별 자동 바꾸기 = HomePage T190(작업자 167 에게 맡김) ③ 1/8 뒤 계획과 실제를 견준 반성. 되돌리기: 데이터 폴더 `schedule_backups/before_replan_20261224_164320.json` 으로 `undo`.
-- **관련 파일**: `term_replan.py`, `supabase_schedule.py`(`day_schedule`), `web/index.html`, `tests/test_term_replan.py`
+- **화면에서 빠진 칸 고침(2026-12-28, 교사 "새로 짠것 같은데 수업비서 화면에 안바뀐것 같다")**: 진도표 56개는 계획 그대로였는데, 차시가 없는 칸(체육·자율·동아리·진로·전담)은 계획 파일에만 있어 화면에서 통째로 빠졌다(12/28 은 3·4교시). `with_plan_cells` 가 진도표가 비운 교시만 계획 파일로 채운다(하루 화면·주간 시간표, 읽기만, 진도표가 먼저). 위 '남은 것 ①'에서 `📌 계획:` 만 보기로 하고 빈 교시는 안 본 것이 놓친 까닭. 시험 3개 더함, 전체 1130 통과.
+- **관련 파일**: `term_replan.py`(`with_plan_cells`), `assistant_server.py`(`state`), `workspace_schedule.py`, `supabase_schedule.py`(`day_schedule`), `web/index.html`, `tests/test_term_replan.py`
 - → 노하우: `SKILL.md` A-1b
 
 ### ISSUE-새: 수업 비서에도 '신고·제안' — 크롬프로필 '문제 신고'처럼 (2026-12-22, 교사 요청 "수업비서에도 크롬프로필처럼 신고하기나 제안 같은걸 추가하면 좋겠다")

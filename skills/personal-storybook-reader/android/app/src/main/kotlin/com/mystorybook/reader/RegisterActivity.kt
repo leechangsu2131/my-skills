@@ -17,12 +17,12 @@ import com.mystorybook.reader.core.matching
 import com.mystorybook.reader.core.shelf
 import com.mystorybook.reader.databinding.ActivityRegisterBinding
 import org.opencv.android.OpenCVLoader
-import java.io.ByteArrayOutputStream
 import kotlin.concurrent.thread
 import kotlin.math.min
 
 /**
- * 표지 한 장 찍기. 네모 안만 잘라 쓴다 — 뒤에 보이는 방까지 등록하면 다른 책을 들어도 같은 방이라 이 책으로 잘못 안다.
+ * 표지 한 장 찍기. 뒤의 바닥을 잘라 내고 쓴다 — 뒤에 보이는 방까지 등록하면 다른 책을 들어도 같은 방이라 이 책으로 잘못 안다.
+ * 잘못 잘렸으면 사진을 눌러 네모 안 그대로로 바꾼다.
  * 읽을 때와 같은 카메라로 찍는다. 저장하면 목록으로 돌아가지 않고 여기서 다음 책을 고른다.
  */
 class RegisterActivity : AppCompatActivity() {
@@ -31,7 +31,8 @@ class RegisterActivity : AppCompatActivity() {
     private lateinit var title: String
     private var camera: CameraFeed? = null
     @Volatile private var wanted = false
-    private var jpeg: ByteArray? = null
+    private var taken: CoverShot? = null
+    private var chosen: Bitmap? = null
     private var catalog: Catalog? = null
     private var todo = emptyList<Book>()
     private var shown = emptyList<Book>()
@@ -47,7 +48,8 @@ class RegisterActivity : AppCompatActivity() {
         @Suppress("DEPRECATION") window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         ui.title.text = title
         ui.preview.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ -> v.post { placeGuide(r - l, b - t) } }
-        ui.take.setOnClickListener { wanted = true }
+        ui.take.setOnClickListener { ui.take.isEnabled = false; ui.hint.setText(R.string.cutting); wanted = true }
+        ui.shot.setOnClickListener { swapShot() }
         ui.retake.setOnClickListener { showShot(null) }
         ui.use.setOnClickListener { save() }
         ui.nextSearch.doAfterTextChanged { filter() }
@@ -68,10 +70,10 @@ class RegisterActivity : AppCompatActivity() {
 
     override fun onStop() { super.onStop(); camera?.stop(); camera = null }
 
-    /** 카메라 그림은 3:4 로 가운데에 놓인다. 그 안에서 [GUIDE] 만큼이 네모. */
+    /** 카메라 그림은 3:4 로 가운데에 놓인다. 그 안에서 [CoverShot.GUIDE] 만큼이 네모. */
     private fun placeGuide(width: Int, height: Int) {
         val imageWidth = min(width.toFloat(), height * 3f / 4)
-        val w = (imageWidth * GUIDE).toInt(); val h = (imageWidth * 4 / 3 * GUIDE).toInt()
+        val w = (imageWidth * CoverShot.GUIDE).toInt(); val h = (imageWidth * 4 / 3 * CoverShot.GUIDE).toInt()
         val params = ui.guide.layoutParams
         if (params.width == w && params.height == h) return
         params.width = w; params.height = h
@@ -81,29 +83,41 @@ class RegisterActivity : AppCompatActivity() {
     private fun onFrame(frame: Frame) {
         if (!wanted) return
         wanted = false
-        val whole = frame.color()
-        val w = (whole.width * GUIDE).toInt(); val h = (whole.height * GUIDE).toInt()
-        val crop = Bitmap.createBitmap(whole, (whole.width - w) / 2, (whole.height - h) / 2, w, h)
-        val bytes = ByteArrayOutputStream().also { crop.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
-        runOnUiThread { jpeg = bytes; showShot(crop) }
+        val shot = try { CoverShot.of(frame) } catch (e: Exception) { Log.e(TAG, "사진을 만들지 못함", e); null }
+        runOnUiThread { showShot(shot) }   // null 이면 다시 찍게 돌아간다
     }
 
-    private fun showShot(bitmap: Bitmap?) {
+    private fun showShot(shot: CoverShot?) {
+        taken = shot
+        chosen = shot?.best
+        val bitmap = chosen
         ui.shot.setImageBitmap(bitmap)
+        ui.take.isEnabled = true
         ui.shot.visibility = if (bitmap == null) View.GONE else View.VISIBLE
         ui.confirm.visibility = ui.shot.visibility
         ui.take.visibility = if (bitmap == null) View.VISIBLE else View.GONE
-        ui.hint.setText(R.string.fit_cover)
+        ui.hint.setText(when { shot == null -> R.string.fit_cover; shot.cover == null -> R.string.not_cut; else -> R.string.cut_done })
+    }
+
+    /** 잘라 낸 것 ↔ 네모 안 그대로. */
+    private fun swapShot() {
+        val shot = taken ?: return
+        if (shot.cover == null || !ui.use.isEnabled) return
+        val whole = chosen !== shot.box
+        chosen = if (whole) shot.box else shot.cover
+        ui.shot.setImageBitmap(chosen)
+        ui.hint.setText(if (whole) R.string.cut_undone else R.string.cut_done)
     }
 
     private fun save() {
-        val bytes = jpeg ?: return
+        val picture = chosen ?: return
+        val how = if (picture === taken?.cover) "배경 자름" else "네모 그대로"
         val saving = title
         ui.use.isEnabled = false
         ui.retake.isEnabled = false
         thread(name = "register") {
-            val saved = library.covers.add(saving, bytes) != null
-            Log.i(TAG, "표지 등록: $saving · ${if (saved) "됨" else "흐림"}")
+            val saved = library.covers.add(saving, CoverShot.jpeg(picture)) != null
+            Log.i(TAG, "표지 등록: $saving · ${if (saved) "됨" else "흐림"} · $how")
             val shelf = if (!saved) null else (catalog ?: library.catalog().also { catalog = it })
                 ?.shelf(library.covers.covers().map { it.title }, notBooks().titles())
             runOnUiThread {
@@ -144,13 +158,10 @@ class RegisterActivity : AppCompatActivity() {
         keyboard().hideSoftInputFromWindow(ui.nextSearch.windowToken, 0)
         title = book.title
         ui.title.text = title
-        jpeg = null
         showShot(null)
         ui.next.visibility = View.GONE
         ui.shooting.visibility = View.VISIBLE
     }
 
     private fun keyboard() = getSystemService(InputMethodManager::class.java)
-
-    private companion object { const val GUIDE = .8f }
 }

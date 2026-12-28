@@ -21,10 +21,12 @@
 | | `RecordingSession.kt` | 새 녹음의 상태·화면 단추 규칙 |
 | | `ReaderSession.kt` | 언제 틀고 멈출지. 시간과 결과만 받아 시험하기 쉬움 |
 | | `SheetSplitter.kt`·`PendingCovers.kt`·`SheetPhotos.kt` | 사진에서 표지 여럿 찾기(후속 PC 작업) · 이름을 기다리는 표지(`files/pending`) · 원본 사진(`files/sheets`) 안전 저장 |
+| | `CoverCutter.kt` | 한 권을 찍은 사진에서 뒤의 바닥을 잘라 냄. 못 찾으면 null → 네모 그대로(→ ISSUE-018) |
 | | `PageMarks.kt` | 넘김 표시(`files/marks/*.tsv`, 모양은 ISSUE-014)와 한 번만 울리는 규칙, 넘김 소리 |
 | | `ReadingPlaces.kt` | 읽던 곳. 하루 안에 돌아오면 3초 앞부터 |
 | `app` (폰 화면) | `MainActivity` | 아기 화면 |
 | | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 꾹 누르기) · 표지 찍기 |
+| | `CoverShot` | 카메라 사진 → 표지로 기억할 사진. 표지를 저장하는 화면은 모두 이것을 쓴다 |
 | | `RecordActivity`·`SeedCovers` | 새 책 녹음 · 앱 시작 때 표지 미리 넣기(화면 밖 단일 작업) |
 | | `SheetActivity`·`MarkActivity` | 여러 권 원본 사진 찍기·이름 붙이기 · 들으며 넘김 표시 |
 | | `CameraFeed`·`Narrator`·`Library` | 뒤 카메라 기본 · 소리 · `filesDir/recordings` 에 녹음 복사 · 폰 폴더 읽기 |
@@ -87,4 +89,4 @@ PR 전에 `core` 시험만 먼저 보려면 kotlinc 로 바로 돌린다(123개 
 
 설치 파일: `app/build/outputs/apk/debug/app-debug.apk`. 저장소에 넣지 않는다. 서명은 만든 PC 것이라 **다른 곳에서 만든 파일로는 덮어 설치가 안 된다** — 노트9 용은 늘 교사 집 PC 에서 만든다.
 
-기록 보기: `adb logcat -s Storybook` — `준비: 책 N권, 표지 N장` · `봄: <제목|모름> · 일치 N · Nms` · `읽기: <제목> · 시작` · `표지 등록: <제목> · 됨`
+기록 보기: `adb logcat -s Storybook` — `준비: 책 N권, 표지 N장` · `봄: <제목|모름> · 일치 N · Nms` · `읽기: <제목> · 시작` · `표지 등록: <제목> · 됨` · `배경 자르기: 가로×세로 · Nms`

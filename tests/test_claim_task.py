@@ -675,6 +675,8 @@ def test_skill_in_a_running_bundle_is_left_out_of_s8(repos, monkeypatch):
 
 def test_bundle_rescues_a_stopped_pr_with_changes_requested(repos, peer, monkeypatch, capsys):
     state, call, now = peer
+    for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.setenv(k, ENV[k])                                  # CI 에는 git 사용자 이름이 없음
     put_bundle(repos)
     assert bundle(repos["a"], "w1").returncode == 0                    # w1 이 T201 을 잡고 PR 뒤 사용량이 끝남
     monkeypatch.chdir(repos["b"])

@@ -2793,6 +2793,7 @@ def cmd_wait(args: list[str]) -> None:
     unsent = settle_waiting(state)   # 아직 매니저가 들고 있는 글 — 앞 대화의 답을 '끝남'으로 보지 않게(ISSUE-068)
     last_git_check: dict[str, tuple[float, bool | None]] = {}
     stuck_notes: dict[str, str] = {}
+    blocked_notes: dict[str, str] = {}   # 로그인 풀림·사람 확인처럼 매니저가 까닭까지 아는 막힘 — 못 가리는 '멈춤' 과 다름
     still_notes: dict[str, str] = {}
 
     def _classify_stuck(cur_state: dict) -> dict[str, str]:
@@ -2810,6 +2811,11 @@ def cmd_wait(args: list[str]) -> None:
             looks_still = bool(row) or is_still_note(c.get("kind_note"))
             if not looks_still:
                 continue
+            if row and str(row.get("kind") or "멈춤") != "멈춤":
+                blocked_notes[w] = f"{row['kind']} — {row.get('why') or ''}"
+                found[w] = blocked_notes[w]
+                continue
+            blocked_notes.pop(w, None)
             if card_streaming_busy(c):
                 still_notes[w] = f"{label(c)}: {raw_note or STILL_PLAIN} (답하는 중 신호 있어 계속 기다림)"
                 continue
@@ -2864,10 +2870,12 @@ def cmd_wait(args: list[str]) -> None:
               f"(기다리는 동안 사용량은 거의 안 듦), 넘으면 바퀴 보고(report)에 '일하는 중'으로 적고 마무리.")
     if working:
         print("아직 일하는 중: " + ", ".join(label(targets[w]) for w in working) + " — 이들만 남으면 다시 `wait`")
-    if stuck_notes:
-        print(f"\n## 🧱 {STILL_PLAIN} — 기다리던 작업자")
-        for w, msg in stuck_notes.items():
-            print(f"- {label(targets[w])}: {msg}")
+    for title, rows in (("막힘 — 기다리던 작업자", {w: m for w, m in stuck_notes.items() if w in blocked_notes}),
+                        (f"{STILL_PLAIN} — 기다리던 작업자", {w: m for w, m in stuck_notes.items() if w not in blocked_notes})):
+        if rows:
+            print(f"\n## 🧱 {title}")
+            for w, msg in rows.items():
+                print(f"- {label(targets[w])}: {msg}")
     for w, msg in still_notes.items():
         if w not in done and w not in stuck_notes:
             print(f"- 참고: {msg}")

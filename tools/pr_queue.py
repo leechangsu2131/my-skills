@@ -49,7 +49,7 @@ NOT_WORKERS = {"README", "orchestrator"}
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 TEACHER_MARK = "🛑"
 
-CLAIM_HOURS = 2      # '검토중' 표시가 이 시간 안이면 다른 작업자는 그 PR 을 건너뜀
+CLAIM_MINUTES = 30   # '검토중' 표시가 이 시간 안이면 다른 작업자는 그 PR 을 건너뜀(12-28 표시만 하고 멈춰 2시간 막힘 → 줄임)
 EASY_MAX_FILES = 6   # 쉬운 일(쓴 사람이 바로 합침) 상한 — 일지 파일은 세지 않음
 EASY_MAX_LINES = 80
 EASY_RE = re.compile(r"\[쉬운 일\]|^[ \t]*쉬운 일[ \t]*(?:$|[—–:：-])", re.M)   # '쉬운 일 — …'·'쉬운 일:' 만, '쉬운 일 아님'은 아님
@@ -60,7 +60,7 @@ PEER_BRANCHES = ("task/", "fix/", "docs/", "feature/", "refactor/")
 
 # 합치는 규칙·도구·CI 를 바꾸는 PR 은 작업자끼리 합치지 않는다(스스로 규칙을 바꾸지 못하게)
 RULE_FILES = (".github/", ".claude/", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTRIBUTING.md", ".gitignore",
-              "docs/WORKER_GUIDE.md", "docs/worker/", "docs/ORCHESTRATION.md", "docs/WORKER_INSTRUCTIONS.md", "WORKER_START.md",
+              "docs/WORKER_GUIDE.md", "docs/worker/", "docs/bundles/README.md", "docs/ORCHESTRATION.md", "docs/WORKER_INSTRUCTIONS.md", "WORKER_START.md",
               "tools/claim_task.py", "tools/pr_queue.py", "tools/merge_ready.py", "tools/check_privacy.py",
               "tools/sync_work.py", "tools/start_worker.ps1", "tools/resolve_conflicts.py",
               "tools/build_catalog.py")  # build_catalog 는 CI 와 --review 가 실행함
@@ -68,6 +68,7 @@ RULE_NAMES = ("conftest.py", "pytest.ini", "pyproject.toml", "setup.cfg", "tox.i
 RISKY_EXT = (".pdf", ".hwp", ".hwpx", ".xlsx", ".xls", ".xlsm", ".docx", ".doc", ".pptx", ".zip", ".7z", ".sqlite", ".db",
              ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp3", ".wav", ".m4a", ".mp4", ".mov")
 ENV_FILE = re.compile(r"(^|/)\.env($|\.(?!example$))")
+BUNDLE_FILE = re.compile(r"^docs/bundles/(?!readme\.md$)[^/]+\.md$", re.I)   # 묶음 쪽지 — 계획도 검토를 거쳐 작업자끼리 합침
 TASKS_ROW = re.compile(r"^[+-]\|\s*[A-Z]\d+\s*\|")
 
 
@@ -136,7 +137,9 @@ def detect_repo(cwd: Path | str | None = None) -> str | None:
 
 def tasks_text(cwd: Path | str | None = None) -> str:
     run(["git", "fetch", "--quiet", "origin", "main"], cwd=cwd)
-    return run(["git", "show", "origin/main:docs/TASKS.md"], cwd=cwd).stdout
+    names = run(["git", "ls-tree", "--name-only", "origin/main", "docs/bundles/"], cwd=cwd).stdout.splitlines()
+    return "\n".join(run(["git", "show", f"origin/main:{n}"], cwd=cwd).stdout   # 묶음 쪽지의 P·결정 대기도 지키게
+                     for n in ["docs/TASKS.md", *(n for n in names if BUNDLE_FILE.match(n))])
 
 
 # ───────────────────────── 모양 ─────────────────────────
@@ -284,9 +287,9 @@ def approvals(pr: Pr) -> list[Review]:
 
 
 def review_claimed_by(pr: Pr, me: str | None, now: datetime) -> str | None:
-    """다른 작업자가 CLAIM_HOURS 안에 '검토중' 이라고 표시했으면 그 이름."""
+    """다른 작업자가 CLAIM_MINUTES 안에 '검토중' 이라고 표시했으면 그 이름."""
     for who, when in sorted(pr.claims, key=lambda c: c[1], reverse=True):
-        if who != me and who not in pr.authors and now - when < timedelta(hours=CLAIM_HOURS):
+        if who != me and who not in pr.authors and now - when < timedelta(minutes=CLAIM_MINUTES):
             return who
     return None
 
@@ -331,6 +334,19 @@ def tasks_patch_only_status_rows(patch: str) -> bool:
     return True
 
 
+def bundle_loosened(patch: str) -> bool:
+    """묶음 쪽지에서 이미 있던 교사 몫(P 등급·결정 대기)을 풀거나 지웠는지."""
+    rows = [(l[0], _row_cells(l)) for l in patch.splitlines() if TASKS_ROW.match(l)]
+    new = {c[0]: c[-1] for sign, c in rows if sign == "+"}
+    for sign, c in rows:
+        if sign != "-":
+            continue
+        after = new.get(c[0], "")
+        if ("결정" in c[-1] and "결정" not in after) or (_grade(c[-1]) == "P" and _grade(after) != "P"):
+            return True
+    return False
+
+
 def is_rule_file(name: str) -> bool:
     low = name.lower()
     if low.rsplit("/", 1)[-1] in RULE_NAMES:
@@ -350,6 +366,11 @@ def path_blockers(files: list[dict]) -> list[str]:
             if n.lower() == "docs/tasks.md":
                 if n != name or f.get("status") != "modified" or not tasks_patch_only_status_rows(f.get("patch") or ""):
                     out.append("docs/TASKS.md 에서 상태 칸 말고 다른 곳을 바꿈 — 교사 PC 가 합쳐요")
+            elif BUNDLE_FILE.match(n):
+                if n != name or f.get("status") not in ("added", "modified"):
+                    out.append(f"묶음 쪽지({n})를 지우거나 옮김 — 교사 PC 가 합쳐요")
+                elif f.get("status") == "modified" and bundle_loosened(f.get("patch") or ""):
+                    out.append(f"묶음 쪽지({n})에서 교사 몫(P·결정 대기)을 풂 — 교사 PC 가 합쳐요")
             elif is_rule_file(n):
                 out.append(f"규칙·도구·CI 파일({n}) 을 바꿈 — 교사 PC 가 합쳐요")
             if ENV_FILE.search(n):
@@ -389,6 +410,8 @@ def easy_blockers(pr: Pr) -> list[str]:
                 skills.add(parts[1])
             elif not name.lower().endswith(".md"):
                 why.append(f"스킬 폴더 밖 코드({name})")
+            if BUNDLE_FILE.match(name) and not tasks_patch_only_status_rows(f.get("patch") or ""):
+                why.append(f"묶음 계획({name}) — 쓴 사람 말고 다른 사람이 검토")
         if TEST_FILE_RE.search(f.get("previous_filename") or f["filename"]) and f.get("status") in ("removed", "renamed"):
             why.append(f"시험 파일을 지우거나 이름을 바꿈({f.get('previous_filename') or f['filename']})")
         added_skip = [ln for ln in (f.get("patch") or "").splitlines()
@@ -599,7 +622,7 @@ def review(api, pr: Pr, me: str, tasks: str, now: datetime, repo_dir: Path = ROO
         return 2
     other = review_claimed_by(pr, me, now)
     if other and not force:
-        print(f"❌ #{pr.number} 은 {other} 가 {CLAIM_HOURS}시간 안에 검토 중이라고 표시했어요. 다른 PR 을 보세요(--next). 그래도 하려면 --force.")
+        print(f"❌ #{pr.number} 은 {other} 가 {CLAIM_MINUTES}분 안에 검토 중이라고 표시했어요. 다른 PR 을 보세요(--next). 그래도 하려면 --force.")
         return 1
     if claim:
         try:

@@ -573,3 +573,152 @@ def test_next_accepts_no_peer_flag_and_goes_on(repos):
     r = claim(repos["a"], "--next", "--check", "--no-peer", "--name", "bizcoder-1")
     assert r.returncode == 0, r.stdout
     assert "다음 일" in r.stdout
+
+
+# ───────── 묶음(--bundle, docs/bundles/<이름>.md — 교사 2026-12-28) ─────────
+
+BUNDLE = """# 그림책
+
+- 부르는 말: 그림책, 책 읽어주기
+- 스킬: personal-storybook-reader
+
+| 번호 | 할 일 | 고칠 파일 | 먼저 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|---|
+| T201 | 제목 | 새 `core/…/TitleMatcher.kt`, `ISSUES.md` | | 시험 | R · 열림 |
+| T202 | 아기 화면 | `app/…/MainActivity.kt`·`a.xml` | | 시험 | R · 열림 |
+| T203 | 넘김 | `MainActivity.kt`, `ISSUES.md` | | 시험 | R · 열림 |
+| T204 | 잇기 | `Link.kt` | T201, T202 | 시험 | R · 열림 |
+| T205 | 폰 | `Phone.kt` | | 폰 | P · 열림 |
+"""
+
+
+def put_bundle(repos, text=BUNDLE):
+    a = repos["a"]
+    (a / "docs" / "bundles").mkdir(exist_ok=True)
+    (a / "docs" / "bundles" / "storybook.md").write_text(text, encoding="utf-8")
+    g(a, "add", ".")
+    g(a, "commit", "-q", "-m", "plan")
+    g(a, "push", "-q", "origin", "HEAD:main")
+
+
+def bundle(cwd, name, *more, word="그림책"):
+    return claim(cwd, "--next", "--bundle", word, "--no-peer", "--name", name, *more)
+
+
+def land(cwd, branch):
+    """PR 이 합쳐진 것처럼: 합치기 커밋을 main 에."""
+    g(cwd, "fetch", "-q", "origin")
+    g(cwd, "switch", "-q", "--detach", "origin/main")
+    g(cwd, "merge", "-q", "--no-ff", f"origin/{branch}", "-m", f"merge: {branch} (PR #1)")
+    g(cwd, "push", "-q", "origin", "HEAD:main")
+
+
+def test_bundle_gives_different_files_then_waits_then_unlocks_after_merge(repos):
+    put_bundle(repos)
+    r = bundle(repos["a"], "w1")
+    assert r.returncode == 0 and "T201 를 잡았어요" in r.stdout, r.stdout + r.stderr
+    r = bundle(repos["b"], "w2", word="책읽어주기")                    # 띄어쓰기가 달라도 같은 묶음
+    assert r.returncode == 0 and "T202 를 잡았어요" in r.stdout, r.stdout + r.stderr
+    r = bundle(repos["a2"], "w3")                                     # 남은 것은 모두 기다릴 까닭이 있음
+    assert r.returncode == 1, r.stdout
+    assert "T203 같은 파일을 T202 가 고치는 중" in r.stdout
+    assert "T204 먼저 T201·T202 가 합쳐져야 함" in r.stdout
+    assert "T205 교사 PC 몫" in r.stdout
+    assert "5개 중 끝 0 · 진행 중 2 · 남음 3" in r.stdout
+    assert "T205" in bundle(repos["a2"], "pc", "--grade", "P", "--check").stdout.split("다음 일")[1]
+    land(repos["a2"], "task/T202-work")                               # 상태 칸을 안 고쳐도 합친 줄 안다
+    r = bundle(repos["a2"], "w3")
+    assert r.returncode == 0 and "T203 를 잡았어요" in r.stdout, r.stdout + r.stderr
+
+
+def test_bundle_returns_my_work_first_and_takes_over_stopped_work(repos):
+    put_bundle(repos)
+    assert bundle(repos["a"], "w1").returncode == 0
+    assert "이미 w1 가 잡은 일" in bundle(repos["a"], "w1").stdout
+    r = bundle(repos["b"], "w2", "--stale-hours", "0")
+    assert r.returncode == 0 and "T201 를 이어받았어요" in r.stdout, r.stdout + r.stderr
+
+
+def test_rescue_flag_does_not_take_work_that_is_going_on(repos):
+    put_bundle(repos)
+    assert bundle(repos["a"], "w1").returncode == 0
+    r = bundle(repos["b"], "w2", "--rescue", "--check")
+    assert "T202" in r.stdout and "이어받" not in r.stdout, r.stdout
+
+
+def test_bundle_tasks_never_come_from_plain_next_and_unknown_bundle_asks_for_a_plan(repos):
+    put_bundle(repos)
+    assert "T98" in claim(repos["b"], "--next", "--check", "--no-peer", "--name", "w").stdout
+    r = bundle(repos["b"], "w", word="없는것")
+    assert r.returncode == 1 and "계획부터" in r.stdout and "README.md" in r.stdout
+
+
+def test_bundle_all_done_and_broken_row_are_said_out_loud(repos):
+    put_bundle(repos, BUNDLE.replace("R · 열림", "완료").replace("P · 열림", "완료") + "| T206 | 칸 | 모자람 |\n")
+    r = bundle(repos["b"], "w")
+    assert r.returncode == 1 and "모두 끝났어요" in r.stdout and "T206" in r.stdout
+
+
+def test_skill_in_a_running_bundle_is_left_out_of_s8(repos, monkeypatch):
+    put_bundle(repos)
+    monkeypatch.chdir(repos["a"])
+    for f in (ct.bundle_files, ct.merged_numbers):
+        f.cache_clear()
+    assert ct.active_bundle_skills() == {"personal-storybook-reader"}
+    put_bundle(repos, BUNDLE.replace("R · 열림", "완료").replace("P · 열림", "완료"))
+    ct.git("fetch", "--quiet", "origin")
+    for f in (ct.bundle_files, ct.merged_numbers):
+        f.cache_clear()
+    assert ct.active_bundle_skills() == set()
+    ct.bundle_files.cache_clear()
+
+
+def test_bundle_rescues_a_stopped_pr_with_changes_requested(repos, peer, monkeypatch, capsys):
+    state, call, now = peer
+    for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.setenv(k, ENV[k])                                  # CI 에는 git 사용자 이름이 없음
+    put_bundle(repos)
+    assert bundle(repos["a"], "w1").returncode == 0                    # w1 이 T201 을 잡고 PR 뒤 사용량이 끝남
+    monkeypatch.chdir(repos["b"])
+    g(repos["b"], "fetch", "-q", "origin")
+    red = _fake_pr(7, ["w1"], False, now)
+    red.branch = "task/T201-work"
+    red.reviews = [pq.Review("rev", "고칠 것", "시험 셋을 더해 주세요", now - timedelta(hours=3))]
+    state["prs"] = [red]
+    ns = argparse.Namespace(name="w2", grade="R", stale_hours=2.0, check=False, desc=None, no_peer=False, bundle="그림책")
+
+    def go():
+        for f in (ct.bundle_files, ct.merged_numbers, ct.remote_task_heads):
+            f.cache_clear()
+        return ct.run_bundle(ns)
+    red.reviews[0].time = now - timedelta(minutes=10)                  # 방금 달린 것은 쓴 사람 몫 → 다른 일
+    ns.check = True
+    assert go() == 0
+    assert "T202" in capsys.readouterr().out
+    ns.rescue = True                                                   # 책임자가 소진된 것을 알면 바로
+    assert go() == 0
+    assert "PR #7 이어받아 고치기" in capsys.readouterr().out
+    ns.rescue = False
+    ns.check, red.reviews[0].time = False, now - timedelta(hours=3)
+    assert go() == 0
+    out = capsys.readouterr().out
+    assert "T201 를 이어받았어요" in out and "시험 셋을 더해 주세요" in out
+    ct.remote_task_heads.cache_clear()
+    red.authors = {"w1", "w2"}
+    assert ct.handed_over(red, "w1") and not ct.handed_over(red, "w2")   # 돌아온 w1 에게는 고치라고 하지 않음
+    ct.remote_task_heads.cache_clear()
+    ct.bundle_files.cache_clear()
+
+
+def test_bundle_includes_only_the_open_prs_named_in_the_note(repos, peer, monkeypatch, capsys):
+    state, call, now = peer
+    put_bundle(repos, BUNDLE.replace("- 스킬:", "- 열린 PR: #9\n- 스킬:"))
+    monkeypatch.chdir(repos["b"])
+    g(repos["b"], "fetch", "-q", "origin")
+    for f in (ct.bundle_files, ct.merged_numbers, ct.remote_task_heads):
+        f.cache_clear()
+    state["prs"] = [_fake_pr(8, ["bob"], False, now), _fake_pr(9, ["bob"], False, now)]
+    ns = argparse.Namespace(name="w2", grade="R", stale_hours=2.0, check=True, desc=None, no_peer=False, bundle="그림책")
+    assert ct.run_bundle(ns) == 0
+    assert "PR #9 검토하기" in capsys.readouterr().out
+    ct.bundle_files.cache_clear()

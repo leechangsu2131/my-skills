@@ -722,3 +722,56 @@ def test_bundle_includes_only_the_open_prs_named_in_the_note(repos, peer, monkey
     assert ct.run_bundle(ns) == 0
     assert "PR #9 검토하기" in capsys.readouterr().out
     ct.bundle_files.cache_clear()
+
+
+def test_shallow_clone_unshallows_and_refuses_when_still_shallow(tmp_path, monkeypatch, capsys):
+    """얕은 복제본(--depth 1)이면 먼저 --unshallow 하고, 그래도 얕으면 새 일을 주지 않고 안내한다."""
+    origin = tmp_path / "origin.git"
+    g(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    seed = tmp_path / "seed"
+    g(tmp_path, "clone", "-q", str(origin), str(seed))
+    (seed / "docs" / "bundles").mkdir(parents=True)
+    (seed / "docs" / "bundles" / "book.md").write_text(
+        "# 그림책\n- 부르는 말: 그림책\n- 스킬: storybook\n\n| 번호 | 할 일 | 고칠 파일 | 먼저 | 끝난 기준 | 등급·상태 |\n"
+        "|---|---|---|---|---|---|\n| T272 | 첫 일 | `a.py` | | 됨 | R · 열림 |\n",
+        encoding="utf-8",
+    )
+    g(seed, "add", ".")
+    g(seed, "commit", "-q", "-m", "init")
+    # T272 가 이미 합쳐진 merge 커밋(--no-ff)을 만든 뒤, 그 위에 커밋을 더 쌓아 depth 1 이 못 보게 한다.
+    g(seed, "checkout", "-q", "-b", "task/T272-first")
+    (seed / "a.py").write_text("x = 1\n", encoding="utf-8")
+    g(seed, "add", "a.py")
+    g(seed, "commit", "-q", "-m", "T272 work")
+    g(seed, "checkout", "-q", "main")
+    g(seed, "merge", "-q", "--no-ff", "task/T272-first", "-m", "merge: task/T272-first (PR #10)")
+    for i in range(3):
+        (seed / f"f{i}.txt").write_text(f"{i}\n", encoding="utf-8")
+        g(seed, "add", f"f{i}.txt")
+        g(seed, "commit", "-q", "-m", f"later {i}")
+    g(seed, "push", "-q", "origin", "HEAD:main")
+
+    shallow = tmp_path / "shallow"
+    g(tmp_path, "clone", "-q", "--depth", "1", origin.as_uri(), str(shallow))
+    assert g(shallow, "rev-parse", "--is-shallow-repository") == "true"
+
+    r = claim(shallow, "--next", "--bundle", "그림책", "--check")
+    out = r.stdout
+    assert "얕은 복제본이라" in out
+    assert g(shallow, "rev-parse", "--is-shallow-repository") == "false"
+    assert "끝 1" in out
+
+    # 여전히 얕으면(--unshallow·--deepen 모두 실패) 새 일을 주지 않고 할 일을 알린다.
+    monkeypatch.chdir(shallow)
+    monkeypatch.setattr(ct, "is_shallow", lambda: True)
+    real_run = subprocess.run
+
+    def fail_fetch(cmd, *args, **kwargs):
+        if "fetch" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "fatal: dumb http")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(ct.subprocess, "run", fail_fetch)
+    assert ct.main(["--next", "--bundle", "그림책", "--name", "w1"]) == 2
+    err = capsys.readouterr().out
+    assert "아직 얕은 복제본" in err and "git fetch --unshallow origin" in err

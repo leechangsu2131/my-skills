@@ -18,7 +18,15 @@ from playwright.sync_api import sync_playwright
 sys.stdout.reconfigure(encoding="utf-8")
 WEB = Path(__file__).resolve().parents[1] / "web"
 TITLE = "REALKEYTEST"
-LEFT, RIGHT = 0x2A, 0x36   # 스캔 코드
+PROBE, LEFT, RIGHT = 0x1E, 0x2A, 0x36   # 스캔 코드 (A, 왼쪽 Shift, 오른쪽 Shift)
+CASES = (
+    ("왼쪽 → 오른쪽 함께", (LEFT, RIGHT), False, True),
+    ("왼쪽 하나만", (LEFT,), False, False),
+    ("오른쪽 → 왼쪽 함께", (RIGHT, LEFT), False, True),
+    ("오른쪽 하나만", (RIGHT,), False, False),
+    ("왼쪽 → 뗌 → 오른쪽", (LEFT, RIGHT), True, True),
+    ("오른쪽 → 뗌 → 왼쪽", (RIGHT, LEFT), True, True),
+)
 u, k = ctypes.windll.user32, ctypes.windll.kernel32
 
 
@@ -45,37 +53,101 @@ def to_front(h: int) -> None:
     u.AttachThreadInput(me, other, False); time.sleep(.4)
 
 
+def fg_desc() -> str:
+    fh = u.GetForegroundWindow()
+    if not fh:
+        return "(없음)"
+    cls_buf = ctypes.create_unicode_buffer(128)
+    title_buf = ctypes.create_unicode_buffer(128)
+    u.GetClassNameW(fh, cls_buf, 128)
+    u.GetWindowTextW(fh, title_buf, 128)
+    return f"{cls_buf.value}:{title_buf.value!r}"
+
+
+def fmt_events(events: list[dict]) -> str:
+    parts = []
+    for ev in events:
+        if ev.get("t") == "blur":
+            parts.append("blur")
+        else:
+            rep = "반복" if ev.get("repeat") else "처음"
+            parts.append(f"{ev.get('t')}:{ev.get('code')!r}(loc={ev.get('loc')},{rep})")
+    return "[" + ", ".join(parts) + "]"
+
+
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 
 
 t0 = time.time()
 while idle() < 12:
-    if time.time() - t0 > 40: sys.exit("손이 안 쉬어 시험 못 함 — 나중에 다시")
+    if time.time() - t0 > 40:
+        print("시험 못 함 — 손이 안 쉬어 나중에 다시")
+        sys.exit(2)
     time.sleep(.5)
 before = u.GetForegroundWindow()
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(WEB)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 res = []
+untested = False
 try:
     with tempfile.TemporaryDirectory(prefix="shiftkey-", ignore_cleanup_errors=True) as prof, sync_playwright() as p:
         b = p.chromium.launch_persistent_context(prof, channel="chrome", headless=False, no_viewport=True, args=[
             f"--app=http://127.0.0.1:{srv.server_port}/", "--window-size=500,400", "--window-position=40,40"])
         pg = b.pages[0]; pg.wait_for_timeout(1500)
-        pg.evaluate("t=>{window.L=[];window.addEventListener('keydown',e=>L.push(e.code+(e.repeat?' 반복':'')),true);document.title=t}", TITLE)
+        pg.evaluate("""t=>{
+            window.L=[];
+            const rec=(k,e)=>window.L.push(k==='blur'?{t:k}:{t:k,code:e.code,loc:e.location,repeat:!!e.repeat});
+            window.addEventListener('keydown',e=>rec('down',e),true);
+            window.addEventListener('keyup',e=>rec('up',e),true);
+            window.addEventListener('blur',()=>rec('blur'));
+            document.title=t;
+        }""", TITLE)
         pg.wait_for_timeout(400)
         h = u.FindWindowW(None, TITLE); to_front(h)
-        is_open = lambda: pg.evaluate("!!document.querySelector('#keyMenu[open]')")
-        for name, keys, want in (("왼쪽 → 오른쪽 함께", (LEFT, RIGHT), True), ("왼쪽 하나만", (LEFT,), False),
-                                 ("오른쪽 → 왼쪽 함께", (RIGHT, LEFT), True), ("오른쪽 하나만", (RIGHT,), False)):
-            if u.GetForegroundWindow() != h: res.append(False); print("✘ 시험 창이 맨 앞이 아니라 키를 안 보냄"); break
-            pg.evaluate("L.length=0")
-            for sc in keys: key(sc)
-            time.sleep(.1); got = is_open()
-            for sc in (*reversed(keys), LEFT, RIGHT): key(sc, True)
-            res.append(got == want); print("✔" if got == want else "✘", name, "열림" if got else "안 열림", pg.evaluate("L"))
-            pg.evaluate("document.querySelector('#keyMenu')?.close()")
+        if u.GetForegroundWindow() != h:
+            print(f"시험 못 함 — 시험 창이 맨 앞이 아님 (앞 창: {fg_desc()})")
+            untested = True
+        else:
+            # 먼저 글자 키(A) 하나로 진짜 키 신호가 페이지에 들어오는지 확인한다
+            pg.evaluate("document.activeElement?.blur(); L.length=0")
+            key(PROBE); key(PROBE, True); time.sleep(.1)
+            probe_evs = pg.evaluate("L")
+            if not any(ev.get("t") == "down" and ev.get("code") == "KeyA" for ev in probe_evs):
+                print(f"시험 못 함 — 글자 키(A) 신호가 안 들어옴 (받은 신호: {fmt_events(probe_evs)}, 앞 창: {fg_desc()})")
+                untested = True
+            else:
+                print("신호 확인(A):", fmt_events(probe_evs))
+                is_open = lambda: pg.evaluate("!!document.querySelector('#keyMenu[open]')")
+                for name, keys, seq, want in CASES:
+                    if u.GetForegroundWindow() != h:
+                        print(f"시험 못 함 — {name} 전에 시험 창이 맨 앞이 아님 (앞 창: {fg_desc()})")
+                        untested = True
+                        break
+                    pg.evaluate("L.length=0")
+                    if seq:
+                        for sc in keys:
+                            key(sc); key(sc, True)
+                    else:
+                        for sc in keys:
+                            key(sc)
+                    time.sleep(.1); got = is_open()
+                    for sc in (*reversed(keys), LEFT, RIGHT): key(sc, True)
+                    evs = pg.evaluate("L")
+                    if not evs:
+                        print(f"시험 못 함 — {name} 신호가 0개 (앞 창: {fg_desc()})")
+                        untested = True
+                        break
+                    res.append(got == want)
+                    print("✔" if got == want else "✘", name, "열림" if got else "안 열림", fmt_events(evs))
+                    pg.evaluate("document.querySelector('#keyMenu')?.close()")
         b.close()
 finally:
-    srv.shutdown(); u.SetForegroundWindow(before)
-print(f"{sum(res)}/4"); sys.exit(0 if res == [True] * 4 else 1)
+    srv.shutdown()
+    if before:
+        u.SetForegroundWindow(before)
+if untested:
+    print(f"시험 못 함 ({len(res)}/{len(CASES)} 측정됨)")
+    sys.exit(2)
+print(f"{sum(res)}/{len(CASES)}")
+sys.exit(0 if len(res) == len(CASES) and all(res) else 1)

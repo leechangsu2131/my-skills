@@ -679,3 +679,159 @@ def test_easy_review_followups_87b380f5():
     assert q.is_author(pr(), "AUTH") and q.same_name("Codex", "codex")
     # pytest 설정 파일은 규칙 파일
     assert "pyproject.toml" in q.RULE_NAMES
+
+
+def _setup_conflict_repo(tmp_path: Path, monkeypatch, *, base_files: dict[str, str],
+                         main_files: dict[str, str], branch_files: dict[str, str], branch: str = "task/S8-wl"):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    for k, v in GIT_ENV.items():
+        monkeypatch.setenv(k, v)
+    origin, repo = tmp_path / "origin.git", tmp_path / "repo"
+    git(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(repo))
+    for rel, txt in base_files.items():
+        write(repo, rel, txt)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "push", "-q", "-u", "origin", "main")
+    git(repo, "checkout", "-q", "-b", branch)
+    for rel, txt in branch_files.items():
+        write(repo, rel, txt)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "branch")
+    old_sha = git(repo, "rev-parse", "HEAD")
+    git(repo, "push", "-q", "origin", branch)
+    git(repo, "checkout", "-q", "main")
+    for rel, txt in main_files.items():
+        write(repo, rel, txt)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "main ahead")
+    git(repo, "push", "-q", "origin", "main")
+    return repo, branch, old_sha
+
+
+class _DynamicCommitApi(FakeApi):
+    def __init__(self, branch: str, files: list[dict], *, ci_status: str = "completed", ci_conclusion: str = "success",
+                 repo: Path | None = None):
+        super().__init__()
+        self.repo = repo
+        self.branch = branch
+        self.files = files
+        self.ci_status = ci_status
+        self.ci_conclusion = ci_conclusion
+        self.head_sha = "initsha"
+
+    def get(self, path):
+        if path == "pulls/20":
+            if self.repo:   # 푸시한 새 커밋을 바로 알려 주는 GitHub
+                self.head_sha = git(self.repo, "ls-remote", "origin", self.branch).split()[0]
+            return {"number": 20, "title": "wl", "body": "", "draft": False, "mergeable": True,
+                    "head": {"sha": self.head_sha, "ref": self.branch, "repo": {"full_name": "o/r"}},
+                    "base": {"repo": {"full_name": "o/r"}}}
+        if path.startswith("commits/") and path.endswith("/check-runs?per_page=100"):
+            run_item = {"name": "ci", "status": self.ci_status}
+            if self.ci_status == "completed":
+                run_item["conclusion"] = self.ci_conclusion
+            return {"check_runs": [run_item]}
+        if path.startswith("commits/"):
+            return {"commit": {"committer": {"date": "2026-11-30T10:00:00Z"}}}
+        return super().get(path)
+
+    def list(self, path):
+        if path == "pulls/20/files":
+            return self.files
+        if path == "issues/20/comments":
+            return [comment("[검토:rev] 통과 — 확인함", when="2026-11-30T08:00:00Z")]
+        return super().list(path)
+
+
+def test_merge_auto_resolves_worklog_append_only_conflict(tmp_path, monkeypatch, capsys):
+    """072 ⑤: 충돌이 docs/worklog/*.md 줄 더하기뿐이면 시각 순으로 풀고 푸시하며, CI 대기 시 알려 준다."""
+    base_log = "# auth 일지\n\n- 2026-12-28 09:00 T0 시작\n"
+    main_log = base_log + "- 2026-12-28 10:00 T1 시작\n"
+    pr_log = base_log + "- 2026-12-28 11:00 T2 시작\n"
+    repo, branch, old_sha = _setup_conflict_repo(
+        tmp_path, monkeypatch,
+        base_files={"docs/worklog/auth.md": base_log, "code.py": "a = 1\n"},
+        main_files={"docs/worklog/auth.md": main_log},
+        branch_files={"docs/worklog/auth.md": pr_log},
+    )
+    p = pr(number=20, branch=branch, head_sha=old_sha, mergeable=False)
+
+    # --check 는 푸시도 merge 도 하지 않는다.
+    api = _DynamicCommitApi(branch, p.files, ci_status="completed", ci_conclusion="success")
+    assert q.merge(api, p, "merger", TASKS, NOW, check_only=True, repo_dir=repo) == 0
+    assert "자동으로 풀고 합칠 수 있어요" in capsys.readouterr().out
+    assert git(repo, "ls-remote", "origin", branch).split()[0] == old_sha and not api.puts
+
+    # 실제 merge(CI 가 새 커밋을 기다리는 경우): 푸시만 하고 기다리라는 사실을 알린다.
+    api_pending = _DynamicCommitApi(branch, p.files, ci_status="in_progress")
+    assert q.merge(api_pending, p, "merger", TASKS, NOW, repo_dir=repo) == 1
+    out = capsys.readouterr().out
+    new_sha = git(repo, "ls-remote", "origin", branch).split()[0]
+    assert new_sha != old_sha and "자동 검사(CI)가 새 커밋" in out and not api_pending.puts
+    git(repo, "fetch", "-q", "origin", branch)
+    merged_log = git(repo, "show", f"origin/{branch}:docs/worklog/auth.md")
+    assert not api_pending.posts   # 검토하지 않은 사람이 합치면 검토를 이어 적지 않는다
+    assert "<<<<<<<" not in merged_log and merged_log.index("10:00 T1") < merged_log.index("11:00 T2")
+
+    # CI 가 즉시 통과한 경우: 새 커밋으로 합치기까지 완료(검토자 이름도 유지).
+    repo2, branch2, old_sha2 = _setup_conflict_repo(
+        tmp_path / "case2", monkeypatch,
+        base_files={"docs/worklog/auth.md": base_log, "code.py": "a = 1\n"},
+        main_files={"docs/worklog/auth.md": main_log},
+        branch_files={"docs/worklog/auth.md": pr_log},
+    )
+    p2 = pr(number=20, branch=branch2, head_sha=old_sha2, mergeable=False)
+    # main 만 받는 복제본(웹 작업자)에서도 PR 가지를 받아 와 푼다.
+    git(repo2, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+    git(repo2, "update-ref", "-d", f"refs/remotes/origin/{branch2}")
+    # GitHub 가 앞 커밋의 '통과'를 주는 동안에는 합치지 않는다. 검토한 사람이면 검토가 새 커밋에 이어진다.
+    api_late = _DynamicCommitApi(branch2, p2.files)
+    assert q.merge(api_late, p2, "rev", TASKS, NOW, repo_dir=repo2) == 1 and not api_late.puts
+    new_sha2 = git(repo2, "ls-remote", "origin", branch2).split()[0]
+    note = api_late.posts[0][1]["body"]
+    again = pr(number=20, head_sha=new_sha2, head_time=NOW, reviews=q.parse_reviews(
+        [comment(note, when=(NOW + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))])[0])
+    assert q.review_state(again)[0] == "approved"
+
+    git(repo2, "push", "-q", "-f", "origin", f"{old_sha2}:refs/heads/{branch2}")
+    api_ok = _DynamicCommitApi(branch2, p2.files, ci_status="completed", ci_conclusion="success", repo=repo2)
+    assert q.merge(api_ok, p2, "merger", TASKS, NOW, repo_dir=repo2) == 0
+    new_sha2 = git(repo2, "ls-remote", "origin", branch2).split()[0]
+    assert len(api_ok.puts) == 1 and api_ok.puts[0][1]["sha"] == new_sha2
+    assert "검토 rev" in api_ok.puts[0][1]["commit_title"] and "일지 충돌 자동 해결" in api_ok.puts[0][1]["commit_title"]
+
+
+def test_merge_refuses_when_code_also_conflicts(tmp_path, monkeypatch, capsys):
+    """072 ⑤: 코드 파일이 함께 충돌하면 자동으로 풀지 않고 거절한다."""
+    base_log = "# auth 일지\n\n- 2026-12-28 09:00 T0 시작\n"
+    repo, branch, old_sha = _setup_conflict_repo(
+        tmp_path, monkeypatch,
+        base_files={"docs/worklog/auth.md": base_log, "code.py": "x = 1\n"},
+        main_files={"docs/worklog/auth.md": base_log + "- 2026-12-28 10:00 T1 시작\n", "code.py": "x = 2\n"},
+        branch_files={"docs/worklog/auth.md": base_log + "- 2026-12-28 11:00 T2 시작\n", "code.py": "x = 3\n"},
+    )
+    p = pr(number=20, branch=branch, head_sha=old_sha, mergeable=False)
+    api = _DynamicCommitApi(branch, p.files)
+    assert q.merge(api, p, "merger", TASKS, NOW, repo_dir=repo) == 1
+    out = capsys.readouterr().out
+    assert "다른 파일도 충돌함" in out and "code.py" in out
+    assert git(repo, "ls-remote", "origin", branch).split()[0] == old_sha and not api.puts
+
+
+def test_merge_refuses_when_worklog_line_modified(tmp_path, monkeypatch, capsys):
+    """072 ⑤: 일지의 기존 줄을 고치거나 지운 충돌이면 자동으로 풀지 않고 거절한다."""
+    base_log = "# auth 일지\n\n- 2026-12-28 09:00 T0 시작\n"
+    repo, branch, old_sha = _setup_conflict_repo(
+        tmp_path, monkeypatch,
+        base_files={"docs/worklog/auth.md": base_log},
+        main_files={"docs/worklog/auth.md": "# auth 일지\n\n- 2026-12-28 09:00 T0 고침A\n"},
+        branch_files={"docs/worklog/auth.md": "# auth 일지\n\n- 2026-12-28 09:00 T0 고침B\n"},
+    )
+    p = pr(number=20, branch=branch, head_sha=old_sha, mergeable=False)
+    api = _DynamicCommitApi(branch, p.files)
+    assert q.merge(api, p, "merger", TASKS, NOW, repo_dir=repo) == 1
+    out = capsys.readouterr().out
+    assert "고치거나 지운 충돌" in out and "docs/worklog/auth.md" in out
+    assert git(repo, "ls-remote", "origin", branch).split()[0] == old_sha and not api.puts

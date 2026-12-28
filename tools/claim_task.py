@@ -76,6 +76,28 @@ def git(*args: str, check: bool = True) -> str:
     return res.stdout.strip()
 
 
+def is_shallow() -> bool:
+    return git("rev-parse", "--is-shallow-repository", check=False) == "true"
+
+
+def ensure_full_history(deepen: int = 500) -> bool:
+    """얕은 복제본이면 합친 기록을 못 봐 끝난 일을 다시 줄 수 있으므로 전체 기록을 받는다."""
+    if not is_shallow():
+        return True
+    print("ℹ 얕은 복제본이라 합친 기록을 다 보려고 전체 기록을 받아요(git fetch --unshallow origin)…")
+    r = subprocess.run(["git", "-c", "core.quotepath=false", "fetch", "--quiet", "--unshallow", "origin"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0 or is_shallow():
+        print(f"ℹ --unshallow 가 안 돼 --deepen={deepen} 으로 더 받아요…")
+        subprocess.run(["git", "-c", "core.quotepath=false", "fetch", "--quiet", f"--deepen={deepen}", "origin"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if is_shallow():
+        print("❌ 아직 얕은 복제본이라 합친 기록을 다 볼 수 없어요 — 끝난 일을 다시 주지 않게 여기서 멈춥니다.")
+        print("   직접 전체 기록을 받은 뒤 다시 실행하세요: git fetch --unshallow origin")
+        return False
+    return True
+
+
 def main_tasks_text() -> str:
     return git("show", "origin/main:docs/TASKS.md", check=False)
 
@@ -812,6 +834,8 @@ def main(argv: list[str] | None = None) -> int:
             print("--next 로 잡으려면 --name 이 필요해요. 보기만 하려면 --check.")
             return 2
         try:
+            if not ensure_full_history():
+                return 2
             git("fetch", "--quiet", "--prune", "origin")
             return run_bundle(a) if a.bundle else run_next(a)
         except GitError as e:
@@ -833,6 +857,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        if not ensure_full_history():
+            return 2
         git("fetch", "--quiet", "--prune", "origin")
         ev = evaluate(number, a.skill, a.name, a.stale_hours)
         scope = f" ({a.skill})" if a.skill else ""

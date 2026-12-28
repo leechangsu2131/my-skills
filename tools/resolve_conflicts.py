@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import re
 import subprocess
 import sys
@@ -32,6 +33,35 @@ def git(*args: str, check: bool = True) -> str:
 
 def conflicted() -> list[str]:
     return [f for f in git("diff", "--name-only", "--diff-filter=U").splitlines() if f]
+
+
+def is_worklog_append_only(base: str | None, ours: str, theirs: str) -> bool:
+    """두 쪽 다 줄 더하기뿐인지(기존 줄을 고치거나 지우지 않았는지) 엄격히 본다."""
+    if base is not None:
+        base_lines = base.splitlines()
+        for side in (ours, theirs):
+            ops = difflib.SequenceMatcher(None, base_lines, side.splitlines(), autojunk=False).get_opcodes()
+            if any(tag in ("replace", "delete") for tag, *_ in ops):
+                return False
+        return True
+    # base 가 없으면(양쪽이 같은 새 일지를 만듦) 머리말이 같고 뒤는 항목 추가뿐일 때만 허용한다.
+    heads: list[list[str]] = []
+    for side in (ours, theirs):
+        head: list[str] = []
+        in_items = False
+        for line in side.splitlines():
+            if ITEM.match(line):
+                in_items = True
+            elif not in_items:
+                head.append(line)
+            elif line.strip() and line.startswith("#"):
+                return False
+        heads.append(head)
+    while heads[0] and not heads[0][-1].strip():
+        heads[0].pop()
+    while heads[1] and not heads[1][-1].strip():
+        heads[1].pop()
+    return heads[0] == heads[1]
 
 
 def merge_worklog(ours: str, theirs: str) -> str:

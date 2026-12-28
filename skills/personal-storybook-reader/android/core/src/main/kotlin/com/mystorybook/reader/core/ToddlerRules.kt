@@ -15,6 +15,22 @@ class TapGuard(private val quietMs: Long = 800) {
     }
 }
 
+/** ⚙ 를 누른 결과. */
+enum class GearPress { NOTHING, TOGGLE_FIX, OPEN_PARENT }
+
+/** 아이가 스치듯 누른 ⚙ 는 무시한다. [FIX_MS] 이상 누르면 '고치며 읽기'를 켜고 끄고, [PARENT_MS] 에 닿으면 어른 화면. */
+object GearHold {
+    const val FIX_MS = 1000L
+    const val PARENT_MS = 3000L
+
+    /** [cancelled] 는 밖으로 끌었거나 누르기가 끊긴 것. */
+    fun decide(heldMs: Long, cancelled: Boolean): GearPress = when {
+        cancelled || heldMs < FIX_MS -> GearPress.NOTHING
+        heldMs < PARENT_MS -> GearPress.TOGGLE_FIX
+        else -> GearPress.OPEN_PARENT
+    }
+}
+
 /** 글을 못 읽는 아이에게 지금 상태를 알리는 짧은 소리. 파일 없이 만든다(16비트, 한 채널). */
 enum class ToddlerSound(private val notes: List<Double>) {
     /** 쉼: 내려가는 두 음. */

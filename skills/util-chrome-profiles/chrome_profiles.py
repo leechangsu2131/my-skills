@@ -2261,8 +2261,7 @@ _PERM_EN = re.compile(r"wants to use\s+(.{1,80}?)\s+from\s+(\S{1,40}?)[.?!\s]", 
 _PERM_KO3 = re.compile(r"Claude가\s+(.{1,40}?)\s*에서\s*([^가-힣]{1,80}?)(?:\s*,\s*(?:설명|description))?\s*"
                        r"(?:을\(를\)|를\(을\)|을|를)\s*사용하려고", re.I)
 # 도구 이름이 없는 꼴: 'Claude가 커넥터 리소스를 나열하려고 합니다'·'저장소 목록을 조회하려고 합니다' — 읽기뿐인 말만 안다(ISSUE-281)
-_PERM_READ_KO = re.compile(r"Claude가\s+([가-힣A-Za-z][^.?!]{0,40}?)(?:을|를)\s*(?:나열|조회|검색|확인|읽으)려고\s*합니다|"
-                           r"Claude가\s+([가-힣A-Za-z][^.?!]{0,40}?)(?:을|를)\s*(?:나열|조회|검색|확인)하려고\s*합니다")
+_PERM_READ_KO = re.compile(r"Claude가\s+([가-힣A-Za-z][^.?!]{0,40}?)(?:을|를)\s*(?:(?:나열|조회|검색|확인)하|읽으)려고\s*합니다")
 READ_TOOL_WORDS = ("list", "get", "search", "read", "fetch", "find", "view", "query", "show", "describe", "retrieve",
                    "lookup", "browse", "check", "count", "inspect", "preview", "whoami")
 RISKY_TOOL_WORDS = ("delete", "remove", "destroy", "drop", "purge", "trash", "revoke", "send", "email", "mail",
@@ -2285,29 +2284,36 @@ def permission_prompt(text: str | None) -> tuple[str, str] | None:
     return _permission_parse(text)[0]
 
 
-def _permission_parse(text: str | None) -> tuple[tuple[str, str] | None, bool]:
-    """((커넥터, 도구) 또는 None, 새 문구라서 읽었나). 새 문구 = 옛 꼴로는 못 읽거나 다르게 읽히던 글(ISSUE-249)."""
+def _permission_parse_kind(text: str | None) -> tuple[tuple[str, str] | None, str]:
+    """((커넥터, 도구) 또는 None, 새로 읽은 문구 종류: '', 'ko3', 'read_ko')."""
     flat = " ".join((text or "").split())
     m = _REPO_ADD.search(flat)
     if m:
-        return (REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()), False
+        return (REPO_ADD, f"{m.group(1)}/{m.group(2)} {(m.group(3) or '').lower()}".strip()), ""
     m = _PERM_KO2.search(flat)
     if m:
-        return (m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()), False
+        return (m.group(1).removeprefix("Claude가").strip(), m.group(2).strip()), ""
     old = _PERM_KO.search(flat)
     new = _PERM_KO3.search(flat)
     if new:
         got = (new.group(1).strip(), new.group(2).strip())
-        return got, not old or (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()) != got
+        is_new = not old or (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()) != got
+        return got, ("ko3" if is_new else "")
     if old:
-        return (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()), False
+        return (old.group(1).removeprefix("Claude가").strip(), old.group(2).strip()), ""
     m = _PERM_EN.search(flat + " ")
     if m:
-        return (m.group(2).strip(), m.group(1).strip()), False
+        return (m.group(2).strip(), m.group(1).strip()), ""
     for m in _PERM_READ_KO.finditer(flat):   # 답 글에 나온 말이 아니라 단추가 바로 뒤에 있는 것만
         if re.match(r"\s*(?:거부|항상 허용|한 번 허용)", flat[m.end():]):
-            return ("커넥터", f"read {(m.group(1) or m.group(2)).strip()}"), True
-    return None, False
+            return ("커넥터", f"read {m.group(1).strip()}"), "read_ko"
+    return None, ""
+
+
+def _permission_parse(text: str | None) -> tuple[tuple[str, str] | None, bool]:
+    """((커넥터, 도구) 또는 None, 새 문구라서 읽었나). 새 문구 = 옛 꼴로는 못 읽거나 다르게 읽히던 글(ISSUE-249)."""
+    prompt, kind = _permission_parse_kind(text)
+    return prompt, bool(kind)
 
 
 def permission_choice(connector: str, tool: str) -> str:
@@ -4684,20 +4690,29 @@ def group_repo_path(text: str) -> Path:
     return next((p for p in paths if (p / ".git").exists()), paths[0])
 
 
+DONE_ELSEWHERE = "다른 창이 끝냄"   # 손뗌 까닭 — 앞에 번호가 붙는다(ISSUE-285)
 SHELL_HOTKEYS = 9   # 단축키는 Ctrl+Alt+1~9 까지. 폴더는 더 많아도 되고, 10번째부터는 메뉴에서만 연다
+
+
+def _read_shell_folders_here() -> dict[str, str]:
+    try:
+        data = json.loads(SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_shell_folders_here(data: dict[str, str]) -> None:
+    write_json_atomic(SHELL_FOLDERS_HERE, data)
 
 
 def resolve_shell_folder(text: str) -> str:
     """명령 창 폴더를 이 PC 의 실제 폴더로(없으면 ''). 설정은 두 PC 가 같이 쓰므로 이름만·%USERPROFILE%·다른 PC 의
     사용자 폴더(C:/Users/<다른 이름>/…)로 적힌 것도 이 PC 자리로 바꿔 찾는다. ';' 로 후보 여러 개(ISSUE-189)."""
-    try:
-        local = json.loads(SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        local = {}
-    if isinstance(local, dict):
-        here = local.get(str(text or "").strip())
-        if isinstance(here, str) and Path(here).is_dir():
-            return here
+    local = _read_shell_folders_here()
+    here = local.get(str(text or "").strip())
+    if isinstance(here, str) and Path(here).is_dir():
+        return here
     for part in str(text or "").split(";"):
         part = part.strip().strip('"')
         if not part:
@@ -4758,15 +4773,29 @@ class ShellFolderEditor(QWidget):
         box = QWidget()
         line = QHBoxLayout(box)
         line.setContentsMargins(0, 0, 0, 0)
-        no, key, edit = QLabel(), QLineEdit(), QLineEdit(str(folder or ""))
+        original = str(folder or "")
+        local = _read_shell_folders_here()
+        mapped = local.get(original.strip())
+        in_local = bool(original.strip() and original.strip() in local)
+        shown = (portable_shell_folder(mapped)
+                 if in_local and isinstance(mapped, str) and Path(mapped).is_dir() else original)
+        no, key, edit = QLabel(), QLineEdit(), QLineEdit(shown)
         key.setFixedWidth(110)
         key.setPlaceholderText("(끔)")
         edit.setMinimumWidth(300)
         find, drop = QPushButton("찾아보기…"), QPushButton("빼기")
         for w in (no, key, edit, find, drop):
             line.addWidget(w)
-        row = {"box": box, "no": no, "key": key, "edit": edit,
-               "original": str(folder or ""), "was_missing": bool(str(folder or "").strip() and not resolve_shell_folder(folder))}
+        row = {
+            "box": box,
+            "no": no,
+            "key": key,
+            "edit": edit,
+            "original": original,
+            "shown": shown,
+            "in_local": in_local,
+            "was_missing": bool(shown.strip() and not resolve_shell_folder(original)),
+        }
         find.clicked.connect(lambda: self.browse(row))
         drop.clicked.connect(lambda: self.remove_row(row))
         edit.textChanged.connect(lambda: self.mark(row))
@@ -5016,7 +5045,8 @@ class TextScanner(QObject):
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
         """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
         '직접 확인'은 누르지 않고 (창, 도구)마다 한 번만 알린다. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룬다."""
-        prompt, new_phrase = _permission_parse(text)
+        prompt, perm_kind = _permission_parse_kind(text)
+        new_phrase = bool(perm_kind)
         forced = ""   # 문구를 못 읽어도 권한 요청이 분명하고 '모두 허용'이면 단추 이름으로 고른 것(ISSUE-249)
         if not prompt:
             tail = (text or "")[-600:]
@@ -5088,7 +5118,7 @@ class TextScanner(QObject):
             keep_foreground(previous)
         if new_phrase or forced:   # 성공한 뒤에만(ISSUE-249)
             confirm_signal(249, f"새 문구 권한 허용: {connector} · {tool}")
-        if new_phrase or forced:
+        if perm_kind == "read_ko":
             confirm_signal(281, "읽기 권한 요청 읽고 허용")
         return choice, connector, tool
 
@@ -8790,6 +8820,7 @@ class Manager(QMainWindow):
         self.tray.show()
         self._report_jobs: set[BackgroundCall] = set()
 
+        self._auto_restarting = False
         self.build_tree()
         self._first_monitor()
         self.on_thumb_selection()
@@ -13571,11 +13602,20 @@ class Manager(QMainWindow):
                 if c.get("task_now") and Manager._task_now_is_other_chat(self, c, board):
                     old_task = c["task_now"]
                     c["task_now"] = c["task_now_label"] = ""
-                    entry = (self.cfg.get("chat_history", {}).get(self.sid(c["key"]), {}) or {}).get(c["chat_url"])
+                    chat_url = c.get("chat_url") or ""
+                    sid = self.sid(c["key"])
+                    entry = (self.cfg.get("chat_history", {}).get(sid, {}) or {}).get(chat_url)
                     if isinstance(entry, dict):
-                        entry["tasks"] = [tag for tag in entry.get("tasks", []) if tag != f"{group}:{old_task}"]
-                        self.save()
-                    confirm_signal(284, f"다른 대화로 작업표시 분리: {old_task}")
+                        old_tags = list(entry.get("tasks") or [])
+                        new_tags = [tag for tag in old_tags if tag != f"{group}:{old_task}"]
+                        if new_tags != old_tags:
+                            entry["tasks"] = new_tags
+                            self.save()
+                    sep_seen = self.__dict__.setdefault("_separated_task_now", set())
+                    sep_key = (group, sid, chat_url, old_task)
+                    if sep_key not in sep_seen:
+                        sep_seen.add(sep_key)
+                        confirm_signal(284, f"다른 대화로 작업표시 분리: {old_task}")
                 if c["task_now"]:   # 작업표에서 잡고 있는 일이 있으면 끝난 계정이 아니다(ISSUE-229)
                     c["fresh"] = False
         if not items:
@@ -16892,6 +16932,20 @@ class Manager(QMainWindow):
         rows = [(k, r) for k, _u, r in targets] + [(k, r) for k, _h, _u, r in opened]
         return sum(not self._button_resume_handoff(k, r) for k, r in rows)
 
+    def _handoff_reason(self, who: str, *, particle: str = "이") -> str:
+        """손뗌 사유 글 — 다른 창이 합쳐 끝낸 일은 판정이 준 글(번호 포함) 그대로(ISSUE-285)."""
+        return who if who.endswith(DONE_ELSEWHERE) else f"{self.short_name(who)} {particle} 이어받음"
+
+    def _close_handed(self, key: str, record: dict, who: str) -> None:
+        """손뗀 기록을 닫는다. 다른 창이 끝낸 일이면 기록과 그 대화를 '끝남'으로 — 판정만 할 때는 부르지 않는다(ISSUE-285)."""
+        if who.endswith(DONE_ELSEWHERE):
+            record["state"] = "done"
+            chat = (self.cfg.get("chat_history", {}).get(self.sid(key), {}) or {}).get(record.get("url"))
+            if isinstance(chat, dict):
+                chat["status"] = "끝남"
+            confirm_signal(285, f"다른 창이 합친 일 끝남 처리: {who}")
+        self.mark_close_record_opened(key)
+
     def _button_resume_handoff(self, key: str, record: dict) -> str:
         """모두 이어서에서만 저절로 이어서와 같은 손뗌 판정을 쓴다(ISSUE-161)."""
         return self._auto_resume_handoff(key, record)
@@ -16935,7 +16989,7 @@ class Manager(QMainWindow):
             opened = kept_opened
         if not targets and not opened:
             if handed:
-                details = [f"{self.short_name(self.sid(key))} — {self.short_name(who)} 이 이어받음"
+                details = [f"{self.short_name(self.sid(key))} — {self._handoff_reason(who)}"
                            for key, _record, who in handed]
                 if confirm:
                     answer = QMessageBox.question(
@@ -16945,8 +16999,8 @@ class Manager(QMainWindow):
                     )
                     if answer != QMessageBox.StandardButton.Yes:
                         return 0
-                for key, _record, _who in handed:
-                    self.mark_close_record_opened(key)
+                for key, record, who in handed:
+                    self._close_handed(key, record, who)
                 self.save()
                 automation_log("손뗌 (ISSUE-161)", details)
                 detail = f"손뗌 {len(handed)}개"
@@ -16966,7 +17020,7 @@ class Manager(QMainWindow):
                 lines.append(f"… 외 {len(rows) - 14}개")
             if handed:
                 lines.append(f"손뗌 {len(handed)}개 — " + "; ".join(
-                    f"{self.short_name(self.sid(key))} ({self.short_name(who)} 이 이어받음)"
+                    f"{self.short_name(self.sid(key))} ({self._handoff_reason(who)})"
                     for key, _record, who in handed))
             n_int = sum(1 for _k, r, _w in rows if r["state"] == "interrupted")
             answer = QMessageBox.question(
@@ -16979,11 +17033,11 @@ class Manager(QMainWindow):
                    else " 단추가 없으면 입력하지 않고 '직접 이어서 필요'로 알립니다."))
             if answer != QMessageBox.StandardButton.Yes:
                 return 0
-        for key, _record, _who in handed:
-            self.mark_close_record_opened(key)
+        for key, record, who in handed:
+            self._close_handed(key, record, who)
         if handed:
             self.save()
-            details = [f"{self.short_name(self.sid(key))} — {self.short_name(who)} 이 이어받음"
+            details = [f"{self.short_name(self.sid(key))} — {self._handoff_reason(who)}"
                        for key, _record, who in handed]
             automation_log("손뗌 (ISSUE-161)", details)
             confirm_signal(161, "손뗌: " + "; ".join(details))
@@ -17427,14 +17481,8 @@ class Manager(QMainWindow):
             return ""
         refs_done = self._done_elsewhere_refs(key, record, group)
         if refs_done:
-            record["state"] = "done"
-            record["done_elsewhere"] = "·".join(f"{kind}{no}" for kind, no in refs_done)
-            sid = self.sid(key)
-            for url, chat in (self.cfg.get("chat_history", {}).get(sid, {}) or {}).items():
-                if url == record.get("url") and isinstance(chat, dict):
-                    chat["status"] = "끝남"
-            confirm_signal(285, "다른 창이 합친 일 끝남 처리")
-            return "다른 창이 끝냄"
+            import done_elsewhere
+            return f"{done_elsewhere.format_refs(refs_done)} {DONE_ELSEWHERE}"   # 판정만 — 숫자를 셀 때도 불린다
         status = self.cfg.get("work_status") or {}
         own = status.get(self.sid(key)) if isinstance(status, dict) else None
         texts = []
@@ -17471,17 +17519,27 @@ class Manager(QMainWindow):
         return auto_resume.handed_off(task_key, self.sid(key), spent_ts, claims)
 
     def _done_elsewhere_refs(self, key: str, record: dict, group: str) -> list[tuple[str, str]]:
-        """멈춘 뒤 합쳐진 작업 번호를 읽는다. 읽지 못하면 기존 이어서 흐름을 둔다."""
+        """멈춘 뒤 합쳐진 작업 번호를 읽는다. 같은 (주소, 합친 목록)이면 DB 를 다시 읽지 않는다."""
         try:
             import done_elsewhere
             url = extract_chat_url(record.get("url") or "")
             if not url:
                 return []
-            messages = done_elsewhere.read_messages(chat_text.DB_PATH, self.sid(key), url)
+            sid = self.sid(key)
+            stopped_at = str(record.get("closed") or record.get("at") or "")
             board = (self.task_boards or {}).get(group) or {}
-            return done_elsewhere.done_after(messages, board.get("merges") or (),
-                                              str(record.get("closed") or record.get("at") or ""))
-        except Exception:
+            merges = board.get("merges") or ()
+            merges_sig = tuple((str((r or {}).get("at") or ""), str((r or {}).get("subject") or "")) for r in merges)
+            cache = self.__dict__.setdefault("_done_elsewhere_cache", {})
+            cache_key = (str(chat_text.DB_PATH), sid, url, stopped_at, merges_sig)
+            if cache_key in cache:
+                return list(cache[cache_key])
+            messages = done_elsewhere.read_messages(chat_text.DB_PATH, sid, url)
+            got = done_elsewhere.done_after(messages, merges, stopped_at)
+            cache[cache_key] = tuple(got)
+            return got
+        except Exception as exc:
+            diag_log.record_event("done_elsewhere_error", component="manager", error_type=type(exc).__name__)
             return []
 
     def _run_auto_resume(self, now: float) -> int:
@@ -17532,21 +17590,19 @@ class Manager(QMainWindow):
                     continue
                 who = self._auto_resume_handoff(key, record)
                 if who:
-                    self.mark_close_record_opened(key)
-                    handed.append((key, who))
+                    self._close_handed(key, record, who)
+                    handed.append((key, self._handoff_reason(who, particle="가")))
                     continue
                 targets.append((key, record))
             if handed:
                 waits = getattr(self, "_auto_resume_memory_wait", {})
-                for key, _who in handed:
+                for key, _reason in handed:
                     waits.pop(key, None)
                 if not waits:
                     self._auto_resume_memory_wait_signature = None
                 self.save()
-                automation_log("손뗌 (ISSUE-187)", [f"{self.short_name(self.sid(key))} — " +
-                                                   (f"다른 창이 {(self.closed_state(key) or {}).get('done_elsewhere', '')} 끝냄" if sid == "다른 창이 끝냄"
-                                                    else f"{self.short_name(sid)} 가 이어받음")
-                                                   for key, sid in handed])
+                automation_log("손뗌 (ISSUE-187)", [f"{self.short_name(self.sid(key))} — {reason}"
+                                                   for key, reason in handed])
             if not targets:
                 return 0
             shut = {row[0] for row in candidates if len(row) == 3}
@@ -18971,7 +19027,8 @@ class Manager(QMainWindow):
             automation_log("소진으로 연 창 근처 단추 (ISSUE-156)", [line])
         if typed:
             group = self.group_of(key) or UNGROUPED
-            sent_text = (self.cfg.get("group_prompts", {}).get(group, {}).get("continue") or "다음")
+            default_text = (self.cfg.get("group_prompts", {}).get(group, {}).get("continue") or "다음")
+            sent_text = (getattr(self, "_last_sent_text", {}) or {}).pop(hwnd, "") or default_text
             self._last_continue_result[key] = ("clicked", time.time())
             self.note_watch_result(hwnd, "'계속' 보냄")
             self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
@@ -19096,7 +19153,8 @@ class Manager(QMainWindow):
             typed = bool(done and any(" 보냄" in row for row in done))
             if typed and force_interrupted_typing:
                 group = self.group_of(key) or UNGROUPED
-                sent_text = (self.cfg.get("group_prompts", {}).get(group, {}).get("continue") or "다음")
+                default_text = (self.cfg.get("group_prompts", {}).get(group, {}).get("continue") or "다음")
+                sent_text = (getattr(self, "_last_sent_text", {}) or {}).pop(hwnd, "") or default_text
                 self._last_continue_result[key] = ("clicked", time.time())
                 self.note_watch_result(hwnd, "'계속' 보냄")
                 self.notify(f"▶ {label}", f"중단됐던 작업을 이어서 시켰습니다: {done[0]}")
@@ -23289,34 +23347,32 @@ class Manager(QMainWindow):
 
     def save_shell_folders(self, editor: ShellFolderEditor, hotkeys: dict[str, str] | None = None) -> list[str]:
         """폴더 목록과 단축키를 함께 저장하고 다시 잡는다 → 문제 줄(있으면 아무것도 안 바꿈, ISSUE-189)."""
-        before, folders = list(self.cfg.get("shell_folders") or []), editor.folders()
-        local = {}
-        try:
-            saved_local = json.loads(SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))
-            if isinstance(saved_local, dict): local.update(saved_local)
-        except (OSError, ValueError):
-            pass
+        before = list(self.cfg.get("shell_folders") or [])
+        saved_local = _read_shell_folders_here()
+        new_local = dict(saved_local)
+        shared_folders: list[str] = []
         for row in editor.rows:
-            original, value = row.get("original", ""), portable_shell_folder(row["edit"].text())
-            if row.get("was_missing") and original and value and original != value:
-                local[original] = resolve_shell_folder(value) or str(Path(value))
-                row["keep_local"] = True
-        shared_folders = list(folders)
-        for i, row in enumerate(editor.rows[:len(shared_folders)]):
-            if row.get("keep_local") and i < len(before):
-                shared_folders[i] = before[i]
-        if len(editor.rows) != len(before):
-            shared_folders = folders
+            raw = row["edit"].text().strip()
+            if not raw:
+                continue
+            value = portable_shell_folder(raw)
+            original = row.get("original", "")
+            shown = row.get("shown", original)
+            if original and (row.get("was_missing") or row.get("in_local")):
+                if raw != shown.strip():
+                    new_local[original.strip()] = resolve_shell_folder(value) or str(Path(value))
+                shared_folders.append(original)
+            else:
+                shared_folders.append(value)
         self.cfg["shell_folders"] = shared_folders   # 단축키를 다시 잡을 때 공유된 칸 수를 본다
         problems = self.apply_hotkeys({**(hotkeys or {}), **editor.hotkey_values()})
         if problems:
             self.cfg["shell_folders"] = before
             return problems
-        if folders != before:
-            automation_log("명령 창 폴더 정함", [f"{i}={p}" for i, p in enumerate(folders, start=1)] or ["(없음)"])
-        if local:
-            SHELL_FOLDERS_HERE.parent.mkdir(parents=True, exist_ok=True)
-            SHELL_FOLDERS_HERE.write_text(json.dumps(local, ensure_ascii=False, indent=2), encoding="utf-8")
+        if shared_folders != before:
+            automation_log("명령 창 폴더 정함", [f"{i}={p}" for i, p in enumerate(shared_folders, start=1)] or ["(없음)"])
+        if new_local != saved_local:
+            _write_shell_folders_here(new_local)
             confirm_signal(283, "이 PC 폴더 따로 저장")
         return []
 
@@ -23358,12 +23414,12 @@ class Manager(QMainWindow):
             if not folder:
                 return
             if folders[index]:
-                try: local = json.loads(SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))
-                except (OSError, ValueError): local = {}
-                if not isinstance(local, dict): local = {}
-                local[folders[index]] = str(Path(folder))
-                SHELL_FOLDERS_HERE.parent.mkdir(parents=True, exist_ok=True)
-                SHELL_FOLDERS_HERE.write_text(json.dumps(local, ensure_ascii=False, indent=2), encoding="utf-8")
+                local = _read_shell_folders_here()
+                picked = str(Path(folder))
+                if local.get(folders[index].strip()) != picked:
+                    local[folders[index].strip()] = picked
+                    _write_shell_folders_here(local)
+                    confirm_signal(283, "이 PC 폴더 따로 저장")
             else:
                 folders[index] = portable_shell_folder(folder)
                 self.cfg["shell_folders"] = folders
@@ -24957,20 +25013,26 @@ class Manager(QMainWindow):
             project_of[h] = values.get("project_name", "")
             if mode == "continue":
                 text_of[h] = values.get("continue") or "다음"
-                try:
-                    import done_elsewhere
-                    key = self.windows[h]["key"]
-                    record = self.closed_state(key) or {}
-                    url = page_url(h) or record.get("url") or ""
-                    messages = done_elsewhere.read_messages(chat_text.DB_PATH, self.sid(key), extract_chat_url(url))
-                    merged = done_elsewhere.merged_subset_after(messages, (self.task_boards.get(group_of[h]) or {}).get("merges", []),
-                                                                str(record.get("closed") or record.get("at") or ""))
-                    if merged:
-                        between_note[h] = (" (그 사이 " + "·".join(f"{kind}{no}" for kind, no in merged)
-                                           + " 은 다른 창이 합쳤습니다. 남은 것만 이어서 해 주세요.)")
-                        text_of[h] += between_note[h]
-                except Exception:
-                    pass
+                if not buttons_only:
+                    try:
+                        import done_elsewhere
+                        key = self.windows[h]["key"]
+                        record = self.closed_state(key) or {}
+                        url = page_url(h) or record.get("url") or ""
+                        messages = done_elsewhere.read_messages(chat_text.DB_PATH, self.sid(key), extract_chat_url(url))
+                        merged = done_elsewhere.merged_subset_after(
+                            messages,
+                            (self.task_boards.get(group_of[h]) or {}).get("merges", []),
+                            str(record.get("closed") or record.get("at") or ""),
+                        )
+                        if merged:
+                            between_note[h] = (
+                                f" (그 사이 {done_elsewhere.format_refs(merged)} 은 다른 창이 합쳤습니다."
+                                " 남은 것만 이어서 해 주세요.)"
+                            )
+                            text_of[h] += between_note[h]
+                    except Exception as exc:
+                        diag_log.record_event("done_elsewhere_error", component="manager", error_type=type(exc).__name__)
             elif mode == "recommend":
                 text_of[h] = values.get("recommend") or "추천하는 방식으로 진행해 주세요"
             elif mode in DEFAULT_NEW_PRESETS:
@@ -25060,6 +25122,7 @@ class Manager(QMainWindow):
                             continue
                         hit = find_input(hwnd)
                         if hit and off_ui.run(lambda h=hwnd, c=hit[0]: send_text(h, c, text_of[h])):
+                            self.__dict__.setdefault("_last_sent_text", {})[hwnd] = text_of[hwnd]
                             self.clear_manual_continue(hwnd)
                             self.mark_chat_active_for_title(cur_url, hwnd)
                             done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄")
@@ -25110,6 +25173,7 @@ class Manager(QMainWindow):
                     hit = find_input(hwnd)
                     if hit and off_ui.run(lambda h=hwnd, c=hit[0]: send_text(h, c, text_of[h])):
                         if mode == "continue":
+                            self.__dict__.setdefault("_last_sent_text", {})[hwnd] = text_of[hwnd]
                             self.clear_manual_continue(hwnd)
                         self.mark_chat_active_for_title(chat[0], hwnd)
                         done.append(f"{label} — '{text_of[hwnd][:20]}' 보냄 ({chat[1][:20]})")

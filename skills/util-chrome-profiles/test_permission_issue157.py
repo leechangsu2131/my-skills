@@ -119,6 +119,19 @@ def test_new_phrase_is_allowed_and_leaves_confirm_signal_after_pressing(monkeypa
     assert scanner.try_allow(172, NEW249) == ("always", "Google Sheets", "Append values to a spreadsheet")
     assert pressed == ["항상 허용"]
     assert any(t == "확인 신호 — 새 문구 권한 허용: Google Sheets · Append values to a spreadsheet (ISSUE-249)" for t, _ in logs)
+    assert not any("ISSUE-281" in t for t, _ in logs)
+
+
+def test_issue_281_signal_only_on_read_ko_and_once_fallback(monkeypatch):
+    text = "Claude가 커넥터 리소스를 나열하려고 합니다 거부 한 번 허용"
+    scanner, logs, pressed = _scanner(monkeypatch, "all", ["거부", "한 번 허용"])
+    assert cp.permission_choice("커넥터", "read 커넥터 리소스") == "always"
+    # '항상 허용' 이 없으면 '한 번 허용'으로 넘어간다
+    monkeypatch.setattr(cp, "auto_click_once",
+                        lambda _h, names, **_kw: pressed.append(names[0]) or (names[0] if "한 번 허용" in names else None))
+    assert scanner.try_allow(172, text) == ("always", "커넥터", "read 커넥터 리소스")
+    assert pressed == ["항상 허용", "한 번 허용"]
+    assert any("ISSUE-281" in t for t, _ in logs)
 
 
 def test_unread_phrase_presses_only_when_level_all_and_deny_and_allow_buttons_and_request_words(monkeypatch):

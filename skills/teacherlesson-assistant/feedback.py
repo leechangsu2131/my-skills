@@ -36,6 +36,8 @@ FOLDER = "feedback"
 KINDS = {"report": "🐞 문제 신고", "idea": "💡 제안"}
 MAX_TEXT = 2000          # 글 길이(글자)
 MAX_PAGE_ERRORS = 20     # 화면 오류 개수
+MAX_SHIFT_LOG = 12       # 최근 Shift/blur 신호 개수(글자 키는 없음)
+MAX_SHIFT_GAP_MS = 3_600_000
 MAX_ERR_LEN = 300        # 오류 한 줄 길이
 MAX_DETAIL_LEN = 1500    # 서버 오류의 호출 기록 길이
 ERROR_MINUTES = 30       # 문제 신고에 붙일 서버 오류 범위
@@ -125,6 +127,26 @@ def clean_client(raw) -> dict:
     errs = raw.get("page_errors")
     if isinstance(errs, list):
         out["page_errors"] = [e for e in (_one_line(x, MAX_ERR_LEN) for x in errs[-MAX_PAGE_ERRORS:] if isinstance(x, str)) if e]
+    if isinstance(raw.get("key_menu_opened"), bool):
+        out["key_menu_opened"] = raw["key_menu_opened"]
+    slog = raw.get("shift_log")
+    if isinstance(slog, list):
+        cleaned_log = []
+        for ev in slog[-MAX_SHIFT_LOG:]:
+            if not isinstance(ev, dict):
+                continue
+            et = ev.get("t")
+            gap = ev.get("gap")
+            if not (isinstance(gap, int) and not isinstance(gap, bool) and 0 <= gap <= MAX_SHIFT_GAP_MS):
+                continue
+            if et == "blur":
+                cleaned_log.append({"t": "blur", "gap": gap})
+            elif et in ("down", "up"):
+                side = ev.get("side")
+                rep = ev.get("repeat")
+                if side in ("L", "R", "?") and isinstance(rep, bool):
+                    cleaned_log.append({"t": et, "side": side, "repeat": rep, "gap": gap})
+        out["shift_log"] = cleaned_log
     return out
 
 

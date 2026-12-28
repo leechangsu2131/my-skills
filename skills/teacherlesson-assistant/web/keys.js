@@ -1,10 +1,17 @@
-// ⌨ 단축키 묶음 — 왼쪽 Shift + 오른쪽 Shift 를 함께 누르면 목록이 열리고, 이어서 글자 하나를 누른다.
+// ⌨ 단축키 묶음 — 왼쪽 Shift + 오른쪽 Shift 를 함께(또는 0.6초 안에 이어서) 누르면 목록이 열리고, 이어서 글자 하나를 누른다.
 // Ctrl·Alt 조합은 크롬과 PC 전역 단축키가 많이 써서 쓰지 않는다(교사 요청 2026-12-25).
 // 새 단축키: addShortcut('KeyX', '이름', 함수) 한 줄. 글자는 e.code 로 가려서 한글 입력 상태에서도 된다.
 // 목록에는 크롬 매니저처럼 '그냥 누르면 되는 키'도 함께 보여 준다(INFO). 화면의 키 동작을 바꾸면 여기도 고친다.
 (function () {
-  const items = new Map();   // e.code → { label, run }
-  const shifts = new Set();  // 지금 눌려 있는 Shift
+  const SEQ_MS = 600;         // 서로 다른 쪽 Shift 를 이어서 누를 때 허용 간격(ms)
+  const MAX_SHIFT_LOG = 12;   // 신고에 붙일 최근 Shift/blur 기록 개수(글자 키는 절대 기록하지 않음)
+  const MAX_GAP_MS = 3600000;
+  const items = new Map();    // e.code → { label, run }
+  const shifts = new Set();   // 지금 눌려 있는 Shift ('ShiftLeft' | 'ShiftRight')
+  const shiftLog = [];        // [{ t: 'down'|'up', side: 'L'|'R'|'?', repeat, gap } | { t: 'blur', gap }]
+  let lastShift = null;       // { side, at } — 바로 앞 Shift down
+  let lastLogAt = null;
+  let menuOpened = false;
   let menu = null;
   const INFO = [   // index.html 에 이미 있는 키 — 안내만
     ['← →  PageUp·PageDown', '이전·다음 단계 (발표용 리모컨도)'],
@@ -13,7 +20,32 @@
     ['Esc', '메모 칸에서 지우기'],
   ];
 
+  const shiftSide = e => {
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') return e.code;
+    if (!e.code) {
+      if (e.location === 1) return 'ShiftLeft';
+      if (e.location === 2) return 'ShiftRight';
+    }
+    return '';
+  };
+
+  const logGap = () => {
+    const now = Date.now();
+    const gap = lastLogAt == null ? 0 : Math.max(0, Math.min(MAX_GAP_MS, Math.round(now - lastLogAt)));
+    lastLogAt = now;
+    return gap;
+  };
+
+  const pushLog = entry => {
+    if (entry.t === 'blur' && shiftLog.length && shiftLog[shiftLog.length - 1].t === 'blur') return;
+    shiftLog.push({ ...entry, gap: logGap() });
+    while (shiftLog.length > MAX_SHIFT_LOG) shiftLog.shift();
+  };
+
+  const clearShiftState = () => { shifts.clear(); lastShift = null; };
+
   window.addShortcut = (code, label, run) => { items.set(code, { label, run }); };
+  window.getKeyDebug = () => ({ key_menu_opened: menuOpened, shift_log: shiftLog.map(x => ({ ...x })) });
 
   const pick = code => { menu.close(); items.get(code).run(); };
 
@@ -41,7 +73,8 @@
     info.style.cssText += ';white-space:pre-line';
     menu.appendChild(info);
     if (!menu.open) menu.showModal();
-    shifts.clear();   // 윈도우는 양쪽을 함께 누르면 한쪽 뗌을 안 보낼 때가 있다 — 남겨 두면 다음에 Shift 하나만 눌러도 열린다
+    menuOpened = true;
+    clearShiftState();   // 윈도우는 양쪽을 함께 누르면 한쪽 뗌을 안 보낼 때가 있다 — 남겨 두면 다음에 Shift 하나만 눌러도 열린다
     menu.focus();   // 글칸에 커서를 두지 않아 누른 글자가 적히지 않는다
   };
 
@@ -51,11 +84,29 @@
       if (items.has(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); if (!e.repeat) pick(e.code); }
       return;
     }
-    if (e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') { if (!e.shiftKey) shifts.clear(); return; }
-    shifts.add(e.code);
+    const side = shiftSide(e);
+    if (!side) {
+      if (e.key === 'Shift') pushLog({ t: 'down', side: '?', repeat: !!e.repeat });
+      else clearShiftState();   // 다른 키(글자 등)가 사이에 오면 이어 누름·겹침 기억을 비운다(ㅆ·ㄲ 치다 열리지 않게)
+      return;
+    }
+    pushLog({ t: 'down', side: side === 'ShiftLeft' ? 'L' : 'R', repeat: !!e.repeat });
+    if (e.ctrlKey || e.altKey || e.metaKey) { clearShiftState(); return; }
+    const now = Date.now();
+    shifts.add(side);
+    const seqOk = lastShift !== null && lastShift.side !== side && now - lastShift.at <= SEQ_MS;
     // e.repeat 로 거르지 않는다 — 윈도우 진짜 키보드는 두 번째 Shift 를 늘 '반복'(repeat: true)으로 알린다(ISSUE-063)
-    if (shifts.size === 2 && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); openMenu(); }
+    if (shifts.size === 2 || seqOk) { e.preventDefault(); openMenu(); return; }
+    if (!e.repeat || !lastShift) lastShift = { side, at: now };
   }, true);
-  window.addEventListener('keyup', e => shifts.delete(e.code), true);
-  window.addEventListener('blur', () => shifts.clear());   // 창을 벗어나면 뗌을 못 받으므로 비운다
+  window.addEventListener('keyup', e => {
+    const side = shiftSide(e);
+    if (side) {
+      pushLog({ t: 'up', side: side === 'ShiftLeft' ? 'L' : 'R', repeat: !!e.repeat });
+      shifts.delete(side);
+    } else if (e.key === 'Shift') {
+      pushLog({ t: 'up', side: '?', repeat: !!e.repeat });
+    }
+  }, true);
+  window.addEventListener('blur', () => { clearShiftState(); pushLog({ t: 'blur' }); });   // 창을 벗어나면 뗌을 못 받으므로 비운다
 })();

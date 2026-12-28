@@ -79,13 +79,18 @@
 - → 노하우: `KNOWHOW.md`
 
 ### ISSUE-063: 양쪽 Shift 를 눌러도 단축키 목록이 안 뜸 (2026-12-26, 교사 "시프트 두개 눌렀는데 단축키 설명 안뜨는데")
-- **상태**: ✅ 고침 — 진짜 키 신호 4/4, 선생님 키보드에서도 뜸(12-26 "이제 뜬다")
+- **상태**: 🟡 다시 남(학교 PC) — 까닭 모름(선생님 사용 중이라 진짜 키 시험 못 함). 이어 누름 완화·Shift 신호 기록·`shift_real_keys.py` 신호 확인 추가.
 - **종류**: 가짜 시험만 통과
 - **증상**: 새 판 서버·새 화면인데도 목록이 안 뜸. 오류도 없음. 안 보이는 크롬의 시험은 줄곧 통과.
-- **원인**: 윈도우는 한쪽 Shift 를 누른 채 다른 쪽을 누르면 `keydown` 을 `repeat: true` 로 준다(왼쪽·오른쪽을 같은 키로 셈). `keys.js` 가 `!e.repeat` 로 걸러 **진짜 키보드에서는 처음부터 한 번도 안 열렸다**. Playwright 의 가짜 키는 `repeat: false` 라 못 잡았다. ISSUE-061 에서 '옛 서버 탓(404)'이라 한 것도 맞지만 그것만 고쳐서는 안 됐다.
-- **해결**: `!e.repeat` 를 뺌(하나만 꾹 누르면 여전히 안 열림). Shift 없이 다른 키가 오면 남은 Shift 기억을 비움.
-- **시험**: `checks/shift_real_keys.py`(새로 만듦, `SendInput` 으로 진짜 키) 4/4, `feedback_click` 15/15, `tests/test_feedback_ui.js` 13개(새 시험은 옛 코드에서 실패함을 확인).
-- **관련 파일**: `web/keys.js`, `checks/shift_real_keys.py`, `tests/test_feedback_ui.js`
+- **원인(12-26 집 PC)**: 윈도우는 한쪽 Shift 를 누른 채 다른 쪽을 누르면 `keydown` 을 `repeat: true` 로 준다(왼쪽·오른쪽을 같은 키로 셈). `keys.js` 가 `!e.repeat` 로 걸러 **진짜 키보드에서는 처음부터 한 번도 안 열렸다**. Playwright 의 가짜 키는 `repeat: false` 라 못 잡았다. ISSUE-061 에서 '옛 서버 탓(404)'이라 한 것도 맞지만 그것만 고쳐서는 안 됐다.
+- **해결(12-26)**: `!e.repeat` 를 뺌(하나만 꾹 누르면 여전히 안 열림). Shift 없이 다른 키가 오면 남은 Shift 기억을 비움.
+- **다시 남(2026-12-28 13:53, 학교 PC DESKTOP-75CHOPF, 신고 `20261228-135358-report`)**: "시프트 2개로 단축키 하는게 안먹는다." `/keys.js` 는 저장소와 같고 `no-store` 인데 실제 창(9233 포트)에서 `#keyMenu` 가 한 번도 만들어지지 않음. 학교 PC 에서 `checks/shift_real_keys.py` 를 돌렸을 때 페이지가 받은 신호가 `[]` 인데도 한쪽만 누른 두 경우가 '✔'로 통과해 버려 믿을 수 없었다. **재발 까닭 모름** — 선생님 사용 중(유휴 시간 3분 미만)이라 진짜 키 시험은 못 함.
+- **고친 것(2026-12-28)**:
+  - `checks/shift_real_keys.py`: 먼저 글자 키(`A`) 신호가 들어오는지 확인, 신호가 안 들어오거나 0개이거나 창이 맨 앞이 아니면 '시험 못 함'(종료 코드 2). 받은 신호(`code`·`location`·`repeat`·`blur`)를 함께 출력하고 이어 누름 2건도 추가(6건).
+  - `web/keys.js`: 겹쳐 누름에 더해 서로 다른 쪽 Shift 를 0.6초 안에 이어서 눌러도 열림(사이에 다른 키·`blur` 가 오면 취소, 같은 쪽 두 번·꾹 누름은 계속 안 열림). `e.code` 가 비면 `e.location`(1/2) 사용. 최근 Shift·`blur` 신호만 최대 12개(`down`/`up`·`L`/`R`/`?`·`repeat`·간격 ms·`blur`, 글자 키 제외)와 목록 열림 여부(`key_menu_opened`)를 기억.
+  - `web/feedback.js`·`feedback.py`: `clean_client` 허용 목록에 `key_menu_opened`·`shift_log` 를 좁게 검사해 저장(추가 칸·글자 키 버림).
+- **시험(2026-12-28)**: 새 시험(`test_feedback_ui.js`·`test_feedback.py`)이 옛 코드에서 실패함을 먼저 확인. 수정 뒤 JS 시험 20개 모두 통과(`test_feedback_ui.js` 22개), `pytest tests -q` 1133 passed·3 xfailed, `keys.js → feedback.js → clean_client` 넘김 확인 통과. `checks/feedback_click.py` 는 이 PC 크롬 오류(`DevTools remote debugging requires a non-default data directory`)로 못 돌림. `checks/shift_real_keys.py` 는 선생님 사용 중이라 못 돌림.
+- **관련 파일**: `web/keys.js`, `web/feedback.js`, `feedback.py`, `checks/shift_real_keys.py`, `tests/test_feedback_ui.js`, `tests/test_feedback.py`
 - → 노하우: `KNOWHOW.md`
 
 ### ISSUE-062: 화면을 선생님 취향에 맞추기 (2026-12-26, 교사 "크롬프로필과 작업하며 내 취향이 드러났을 것 같으니 반영되서 고쳐지면 좋겠고")

@@ -5,10 +5,10 @@
 ## 🔵 진행 중
 
 ### ISSUE-124: 총괄의 직접 코드 수정을 세션별로 알림 (2026-12-28, 교사 승인)
-- **상태**: 해결
-- **증상**: Claude Code 총괄이 코드 변경을 도구로 직접 작성해 맡은 일을 처리하는 경우가 있었고, Edit·Write 외에 Bash heredoc과 Python 파일 쓰기도 사용되어 별도 집계가 필요했다.
-- **해결**: 성공한 PostToolUse 입력의 변경 줄을 세고 20줄 초과 시, 이후 100줄마다 총괄에게 추가 문맥으로 알린다. 하위 에이전트 입력과 저장소 밖, 비코드 파일은 제외한다. 오류는 조용히 무시한다.
-- **시험**: `C:/Python313/python.exe -m unittest -v test_direct_work_hook.py` — 14개 통과.
+- **상태**: 시험 통과 — main 폴더 반영 및 Claude 실기 확인 대기
+- **증상**: Bash·PowerShell 명령을 해석해 파일 경로를 알아내려던 방법은 셸 변수·`cd`·Python에서 이어 붙인 이름에 실패하거나 임시 파일을 셌다.
+- **해결**: 명령 속 코드 파일 이름을 찾고 저장소 git 변경 파일 중 이름이 같으며 명령 실행 중 수정된 파일만 센다. 줄 수는 세션 상태의 파일별 git 줄 차이 증가분을 사용한다. `duration_ms`가 없으면 최근 10초를 쓴다. git 호출은 1초 제한, Windows에서는 창을 띄우지 않는다. 빌드·읽기·git checkout/pull/merge/rebase/stash는 세지 않는다. 오류는 조용히 무시한다.
+- **시험**: `C:/Python313/python.exe -m unittest -v test_direct_work_hook.py` — 10개 통과. Bash heredoc 30줄·Python `write_bytes`·임시 스크립트·읽기 전용·리다이렉션·실제 빌드·실제 로컬 `git pull`·다른 파일·반복 수정·한글 경로·20/100줄 경계·깨진 입력·PowerShell 실제 실행·Edit/Write/NotebookEdit 및 하위 에이전트. 코드 이름 없는 명령 0.3초 안, 이름 있는 훅 처리 1초 안.
 - → 노하우: `SKILL.md` §총괄의 직접 코드 수정 알림.
 - **관련 파일**: `direct_work_hook.py`, `test_direct_work_hook.py`, `SKILL.md`.
 

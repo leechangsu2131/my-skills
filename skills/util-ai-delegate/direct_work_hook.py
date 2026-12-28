@@ -222,4 +222,4 @@ def main(raw: str | None = None, state_dir: Path | None = None) -> str:
 if __name__ == "__main__":
     output = main()
     if output:
-        print(output)
+        sys.stdout.buffer.write((output + "\n").encode("utf-8"))

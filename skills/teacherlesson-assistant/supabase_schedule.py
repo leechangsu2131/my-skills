@@ -220,7 +220,9 @@ def schedule_range(start: date, end: date) -> dict[str, list[dict]]:
             "unit": unit.get("name", ""), "lesson": label.get("lesson", str(lesson.get("lesson_number") or "")),
             "lesson_part": label.get("lesson_part", ""), "title": lesson.get("title") or "",
             "record_key": lesson.get("legacy_lesson_id") or "", "slot_id": slot.get("id"),
-            "status": slot.get("status", "planned"), "_lesson_sort": int(lesson.get("sort_order") or 0),
+            "status": slot.get("status", "planned"),
+            "plan_note": (slot.get("memo") or "") if slot.get("source") == "replan" else "",
+            "_lesson_sort": int(lesson.get("sort_order") or 0),
             "_slot_order": slot.get("slot_order") or 0,
             "_manual_catch_up": slot.get("source") == "manual_catch_up" and slot.get("status", "planned") == "planned",
         }

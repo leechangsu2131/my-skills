@@ -816,7 +816,7 @@ def _letters(text: str) -> str:
 def is_sent_text(body: str, sent: list[str]) -> bool:
     """화면의 '나' 글이 작업반장이 보낸 글인가(ISSUE-067). 긴 글은 화면에서 첫 문장이 두 번 읽히고 끝에 '메시지 접힘'이
     붙어 앞부분만 견주면 틀린다 → 보낸 글을 12자씩 잘라 열에 일곱 넘게 들어 있고 길이도 비슷하면 같은 글.
-    백틱 안 글은 화면에서 통째로 빠지기도 해 그 글로도 모자란다 → 화면의 낱말(15개 넘을 때)이 거의 다 보낸 글에 있어도 같은 글(ISSUE-072)."""
+    백틱 안 글은 화면에서 통째로 빠지기도 해 그 글로도 모자란다 → 화면의 낱말이 거의 다(15개부터), 또는 모두(8개부터) 보낸 글에 있어도 같은 글(ISSUE-072)."""
     flat = _letters(body)
     words = [w for w in re.findall(r"[^\W_]+", (body or "").replace("메시지 접힘", "")) if len(w) > 1]
     for text in sent:
@@ -830,7 +830,7 @@ def is_sent_text(body: str, sent: list[str]) -> bool:
             continue
         if len(parts) >= 3 and sum(p in flat for p in parts) >= len(parts) * 0.7:
             return True
-        if len(words) >= 15 and sum(w in want for w in words) >= len(words) * 0.95:
+        if len(words) >= 8 and sum(w in want for w in words) >= len(words) * (0.95 if len(words) >= 15 else 1):
             return True
     return False
 

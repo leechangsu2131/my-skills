@@ -982,17 +982,17 @@ def _teacher_check_note(body: str) -> tuple[bool, str]:
 
 
 def cmd_finish(args: list[str]) -> None:
-    vals = ("--worker", "--site", "--page")
+    vals = ("--worker", "--site", "--page", "--tid")
     pos = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in vals)]
     if len(pos) < 2:
-        sys.exit("사용법: python foreman.py finish <그룹> <MR번호> [--worker 이름] [--site 주소] [--page 파일 …] [--no-merge] [--no-record]")
+        sys.exit("사용법: python foreman.py finish <그룹> <MR번호> [--worker 이름] [--site 주소] [--page 파일 …] [--tid T번호(가지 이름의 번호가 틀릴 때)] [--no-merge] [--no-record]")
     group, iid = pos[0], int(pos[1].lstrip("!#"))
     pages_opt = [args[i + 1] for i, a in enumerate(args) if a == "--page" and i + 1 < len(args)]
     opt = lambda k: args[args.index(k) + 1] if k in args and args.index(k) + 1 < len(args) else ""   # noqa: E731
     repo = group_repo(group)
     kind, path = parse_remote(git(repo, "remote", "get-url", "origin"))
     mr = get_mr(kind, path, iid)
-    tid = (re.search(r"task/(T\d+)", mr.get("branch") or "") or re.search(r"\b(T\d+)\b", mr["title"]) or [None, ""])[1]
+    tid = opt("--tid") or (re.search(r"task/(T\d+)", mr.get("branch") or "") or re.search(r"\b(T\d+)\b", mr["title"]) or [None, ""])[1]
     print(f"## finish — {group} MR !{iid} {mr['state']} · {mr['title']} · {tid or '번호 모름'}\n{mr['url']}")
     git(repo, "fetch", "-q", "origin", "main")
     detail = ""

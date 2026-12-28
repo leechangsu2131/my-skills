@@ -28,8 +28,26 @@ function loungeMessageMarkup(items, currentUserId) {
   }).join('');
 }
 
+const LOUNGE_UNKNOWN = '라운지에 연결하지 못했어요 — 잠시 뒤 다시 확인해 주세요';
+
+// 콘솔에 남길 원문에서 메일·토큰·열쇠를 지운다
+function loungeRedact(value) {
+  return String(value ?? '')
+    .replace(/[^\s@"'<>=]+@[^\s@"'<>]+/g, '[메일]')
+    .replace(/(Bearer\s+|(?:token|code|apikey|key|verifier)["']?\s*[=:]\s*["']?)[^\s&"',}]+/gi, '$1[토큰]')
+    .replace(/eyJ[\w.-]+|[\w-]{32,}/g, '[토큰]');
+}
+
+// 모르는 오류는 원문 대신 우리말 한 줄. 우리가 쓴 우리말 까닭은 그대로.
+function loungeFriendly(error) {
+  const text = String(error?.message ?? error ?? '');
+  if (/[가-힣]/.test(text)) return text;
+  console.warn('[라운지]', loungeRedact(text));
+  return LOUNGE_UNKNOWN;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { loungeEscape, loungeMessageText, loungeOAuthUrl, loungeMessageMarkup };
+  module.exports = { loungeEscape, loungeMessageText, loungeOAuthUrl, loungeMessageMarkup, loungeRedact, loungeFriendly };
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -44,6 +62,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     let pollBusy = false;
     let sendBusy = false;
     let messagesCache = [];
+    let draft = '';   // 쓰던 글 — 이 창 안에서만 들고 있다(저장소·서버에 안 남김)
 
     function setSession(value) {
       session = value;
@@ -85,7 +104,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (raw.includes('lounge_membership_required')) return '라운지 참여 자격을 확인하지 못했어요. 다시 로그인해 주세요.';
       if (raw.includes('message_rate_limited')) return '메시지는 2초에 한 번 보낼 수 있어요.';
       if (raw.includes('message_length_invalid')) return '메시지는 1~500자로 입력해 주세요.';
-      return raw || '라운지 요청을 처리하지 못했어요.';
+      return loungeFriendly(raw);
     }
 
     async function loadConfig() {
@@ -152,7 +171,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       const code = params.get('code');
       if (providerError) {
         cleanCallbackUrl();
-        return `Google 로그인을 마치지 못했어요: ${providerError}`;
+        console.warn('[라운지]', loungeRedact(providerError));
+        return 'Google 로그인을 마치지 못했어요 — 다시 눌러 주세요';
       }
       if (!code) return '';
       let verifier = '';
@@ -171,7 +191,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return '';
       } catch (error) {
         cleanCallbackUrl();
-        return error.message;
+        return loungeFriendly(error);
       }
     }
 
@@ -195,19 +215,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function renderSetup(panel) {
-      panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">TEACHER LOUNGE</span><h1>라운지</h1><p>교사끼리 나누는 짧은 대화 공간이에요.</p></div></div>
-        <section class="workspace-card lounge-setup"><h2>연결 설정이 필요해요</h2><p>${loungeEscape(config?.message || 'Supabase 주소와 공개용 익명 키를 찾지 못했어요.')}</p><p>Google OAuth 제공자를 Supabase Auth에서 켜고, 설정 안내에 따라 채팅 표를 준비해 주세요.</p><a class="workspace-secondary lounge-setup-link" href="/lounge-setup" target="_blank" rel="noopener">설정 안내</a></section>`;
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>라운지</h1><p>교사끼리 나누는 짧은 대화 공간이에요.</p></div></div>
+        <section class="workspace-card lounge-setup"><h2>연결 설정이 필요해요</h2><p>${loungeEscape(config?.message || "총괄(Claude)에게 '라운지 연결'이라고 말해 주세요.")}</p><a class="workspace-secondary lounge-setup-link" href="/lounge-setup" target="_blank" rel="noopener">설정 안내</a></section>`;
     }
 
     function renderLogin(panel, message = '') {
       stopPolling();
-      panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">TEACHER LOUNGE</span><h1>라운지</h1><p>Google 계정으로 로그인한 선생님 중 먼저 들어온 30명이 함께해요.</p></div></div>
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>라운지</h1><p>Google 계정으로 로그인한 선생님 중 먼저 들어온 30명이 함께해요.</p></div></div>
         <section class="workspace-card lounge-login"><div class="lounge-login-icon" aria-hidden="true">☕</div><h2>선생님들과 이야기 나누기</h2><p>메시지는 최대 7일 보관되고, 이후 자동으로 정리돼요. 채팅에 학생 개인정보를 적지 마세요.</p><button type="button" class="workspace-primary" data-lounge-login>Google 계정으로 로그인</button><p class="lounge-status" role="status">${loungeEscape(message)}</p></section>`;
     }
 
     function renderConnectionError(panel, message) {
       stopPolling();
-      panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">TEACHER LOUNGE</span><h1>라운지 연결</h1><p>로그인과 채팅 표 설정을 확인해 주세요.</p></div></div>
+      panel.innerHTML = `<div class="workspace-heading"><div><h1>라운지 연결</h1><p>로그인과 채팅 표 설정을 확인해 주세요.</p></div></div>
         <section class="workspace-card lounge-setup"><h2>연결을 마치지 못했어요</h2><p class="lounge-status is-error">${loungeEscape(message)}</p><div class="lounge-error-actions"><button type="button" class="workspace-primary" data-lounge-retry>다시 확인</button>${readSession() ? '<button type="button" class="workspace-secondary" data-lounge-logout>로그아웃</button>' : ''}</div><a class="lounge-setup-link" href="/lounge-setup" target="_blank" rel="noopener">설정 안내</a></section>`;
     }
 
@@ -242,7 +262,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         renderMessages(messagesCache, session?.user_id);
         showStatus('연결됨 · 15초마다 새 글을 확인해요.');
       } catch (error) {
-        showStatus(error.message || '메시지를 불러오지 못했어요.', true);
+        showStatus(loungeFriendly(error), true);
       } finally {
         pollBusy = false;
       }
@@ -271,8 +291,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       button.disabled = true;
       try {
         const inserted = await apiRequest('/rest/v1/rpc/send_teacher_lounge_message', { method: 'POST', body: { message_text: message } });
-        input.value = '';
-        panel.querySelector('[data-lounge-count]').textContent = '0 / 500';
+        // 보낸 글만 지운다 — 다른 탭에 갔다 와 새로 그려진 칸도
+        if (draft.trim() === message) draft = '';
+        for (const box of [input, panel.querySelector('[data-lounge-input]')]) {
+          if (box && box.value.trim() === message) box.value = '';
+        }
+        const counter = panel.querySelector('[data-lounge-count]');
+        if (counter) counter.textContent = `${draft.length} / 500`;
         const sent = Array.isArray(inserted) ? inserted[0] : inserted;
         if (sent?.id) {
           messagesCache = [sent, ...messagesCache].slice(0, 50);
@@ -281,7 +306,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         sendBusy = false;
         showStatus('메시지를 보냈어요.');
       } catch (error) {
-        showStatus(error.message || '메시지를 보내지 못했어요.', true);
+        showStatus(loungeFriendly(error), true);
       } finally {
         sendBusy = false;
         if (button.isConnected) button.disabled = false;
@@ -305,7 +330,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         setSession(session);
         const joined = await joinLounge();
         const count = Number(joined?.member_count) || 0;
-        panel.innerHTML = `<div class="workspace-heading"><div><span class="workspace-eyebrow">TEACHER LOUNGE</span><h1>라운지</h1><p>안녕하세요, ${loungeEscape(user.display_name)} 선생님.</p></div><div class="lounge-heading-actions"><span class="workspace-count">${count} / ${config.capacity}명</span><button type="button" class="workspace-secondary" data-lounge-logout>로그아웃</button></div></div>
+        panel.innerHTML = `<div class="workspace-heading"><div><h1>라운지</h1><p>안녕하세요, ${loungeEscape(user.display_name)} 선생님.</p></div><div class="lounge-heading-actions"><span class="workspace-count">${count} / ${config.capacity}명</span><button type="button" class="workspace-secondary" data-lounge-logout>로그아웃</button></div></div>
           <section class="workspace-card lounge-chat-card"><div class="workspace-card-head"><div><h2>선생님 라운지</h2><span class="lounge-retention">메시지는 7일 후 자동 정리 · 학생 개인정보를 쓰지 마세요</span></div><button type="button" class="workspace-secondary" data-lounge-refresh>새로 읽기</button></div>
             <div class="lounge-messages" data-lounge-messages aria-live="polite"><p class="workspace-loading">최근 대화를 불러오고 있어요…</p></div>
             <form class="lounge-compose" data-lounge-form><label class="sr-only" for="loungeMessageInput">메시지</label><textarea id="loungeMessageInput" data-lounge-input maxlength="500" rows="2" placeholder="선생님들과 나눌 말을 적어 주세요" required></textarea><div class="lounge-compose-footer"><span data-lounge-status class="lounge-status" role="status">연결 중…</span><span data-lounge-count>0 / 500</span><button type="submit" class="workspace-primary" data-lounge-send>보내기</button></div></form>
@@ -316,12 +341,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           sendMessage(panel);
         });
         panel.querySelector('[data-lounge-input]')?.addEventListener('input', event => {
-          panel.querySelector('[data-lounge-count]').textContent = `${event.target.value.length} / 500`;
+          draft = event.target.value;
+          panel.querySelector('[data-lounge-count]').textContent = `${draft.length} / 500`;
         });
+        const box = panel.querySelector('[data-lounge-input]');
+        if (box && draft) {
+          box.value = draft;
+          panel.querySelector('[data-lounge-count]').textContent = `${draft.length} / 500`;
+        }
         startPolling();
         await refreshMessages();
       } catch (error) {
-        if (config?.configured) renderConnectionError(panel, error.message || '라운지 연결을 확인하지 못했어요.');
+        if (config?.configured) renderConnectionError(panel, loungeFriendly(error));
         else renderSetup(panel);
       }
     }
@@ -334,13 +365,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       setSession(null);
       membership = null;
+      draft = '';   // 함께 쓰는 PC — 다음 사람에게 안 보이게
       await renderLogin(panel);
     }
 
     async function handleClick(event, panel) {
       if (event.target.closest('[data-lounge-login]')) {
         try { await startGoogleLogin(); }
-        catch (error) { renderLogin(panel, error.message || 'Google 로그인을 시작하지 못했어요.'); }
+        catch (error) { renderLogin(panel, loungeFriendly(error)); }
         return true;
       }
       if (event.target.closest('[data-lounge-logout]')) {
@@ -359,6 +391,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return false;
     }
 
-    window.WorkspaceLounge = { render, handleClick, stop: stopPolling };
+    window.WorkspaceLounge = { render, handleClick, stop: stopPolling, hasDraft: () => draft.trim() !== '' };   // 새 판이 저절로 바뀌며 잃지 않게
   })();
 }

@@ -103,7 +103,8 @@ def main(argv: list[str]) -> int:
         if not (ROOT / argv[1]).is_dir():
             print(f"없는 계정입니다: {argv[1]}")
             return 1
-        return subprocess.run([exe(), "run", *argv[2:]], env=env_for(argv[1])).returncode
+        below = 0x00004000 if os.name == "nt" else 0   # 작업자는 한 단계 뒤(ISSUE-252)
+        return subprocess.run([exe(), "run", *argv[2:]], env=env_for(argv[1]), creationflags=below).returncode
     print(__doc__)
     return 2
 

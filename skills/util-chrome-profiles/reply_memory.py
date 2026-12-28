@@ -17,17 +17,23 @@ SAVED_MAX_SEC = 180   # 이보다 오래전에 적은 것은 다시 켜기가 �
 SHOW_MAX_SEC = 300    # 켜고 이만큼 지나도 새로 못 읽은 창은 '못 읽음'으로 되돌린다
 
 
-def save(path: Path, rows: dict[int, dict], now: float | None = None) -> None:
-    """rows: {창 번호: {key, title, url, reply}}. 없으면 앞의 것을 지운다."""
-    if not rows:
+def save(path: Path, rows: dict[int, dict], now: float | None = None, seen: dict | None = None) -> None:
+    """rows: {창 번호: {key, title, url, reply}}, seen: {대화 주소: 본 답의 끝 글}(ISSUE-250). 둘 다 없으면 앞의 것을 지운다."""
+    if not rows and not seen:
         Path(path).unlink(missing_ok=True)
         return
     atomic_file.write_text(Path(path), json.dumps({"at": time.time() if now is None else now,
-                                                   "rows": {str(h): r for h, r in rows.items()}}, ensure_ascii=False, default=str))
+                                                   "rows": {str(h): r for h, r in rows.items()}, "seen": seen or {}},
+                                                  ensure_ascii=False, default=str))
 
 
 def take(path: Path, now: float | None = None) -> dict[int, dict]:
     """적어 둔 것을 읽고 지운다. 오래됐거나 깨졌으면 {}."""
+    return take_all(path, now)[0]
+
+
+def take_all(path: Path, now: float | None = None) -> tuple[dict[int, dict], dict[str, str]]:
+    """(답, 본 답 표시)를 읽고 지운다. 오래됐거나 깨졌으면 ({}, {})."""
     path = Path(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -40,7 +46,8 @@ def take(path: Path, now: float | None = None) -> dict[int, dict]:
     now = time.time() if now is None else now
     try:
         if not 0 <= now - float(data.get("at", 0)) <= SAVED_MAX_SEC:
-            return {}
-        return {int(h): r for h, r in data["rows"].items() if isinstance(r, dict) and isinstance(r.get("reply"), dict)}
+            return {}, {}
+        rows = {int(h): r for h, r in data["rows"].items() if isinstance(r, dict) and isinstance(r.get("reply"), dict)}
+        return rows, {str(u): str(m) for u, m in (data.get("seen") or {}).items()}
     except (AttributeError, KeyError, TypeError, ValueError):
-        return {}
+        return {}, {}

@@ -13,7 +13,7 @@
 찾는 곳
 - 녹음: 카톡 받은 파일 폴더(.env PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR, 기본 <내 문서>/카카오톡 받은 파일)
   + .env PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR(휴대폰이 녹음을 자동으로 올리는 구글 드라이브 폴더, ; 로 여럿).
-  '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
+  '통화 녹음…'·'그림책 …'(아기 책 읽어 준 녹음) 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
   건너뛴다(휴대폰 동기화가 옛 녹음을 한꺼번에 올려도 클로바 한도를 쓰지 않게). 같은 이름·크기 녹음은 한 번만.
   AUDIO_DIR 폴더 안 `_처리됨.txt`(이름|크기 줄)를 여러 PC 가 함께 써서, 다른 PC 가 이미 맡은 녹음은 건너뛴다.
 - Windows 녹음기: <내 문서>/소리 녹음(영어 윈도우는 Sound Recordings, 다르면 .env PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR).
@@ -48,7 +48,8 @@ from skill_env import data_dir, documents_dir, env_values, load_env  # noqa: E40
 
 AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac"}
 TEXT_EXT = {".txt", ".docx"}
-SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording")
+SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording",
+                     "그림책 ")   # 아기에게 읽어 준 책 — personal-storybook-reader 가 쓴다
 SPEAKER_LINE = re.compile(r"^\S.{0,24}?\s\d{1,2}:\d{2}(?::\d{2})?\s*$")   # 클로바 노트: '참석자 1 00:15'
 
 NOTE_PROMPT = """너는 교사의 옵시디언 볼트에 넣을 노트 초안을 만든다. 파일 @{file} 은 녹음을 받아쓴 글이다(받아쓰기 오류가 있을 수 있다). 원래 녹음 파일 이름: {name}
@@ -505,6 +506,11 @@ def strip_title_tag(title: str) -> str:
     return rest if len(rest) >= 8 else title
 
 
+def blank_my_thought(md: str) -> str:
+    """'내 생각'은 선생님 자리 — AI 가 채워 와도 비운다(ISSUE-015)."""
+    return re.sub(r"^## 내 생각[^\n]*\n.*?(?=^## |\Z)", "## 내 생각\n-\n", md, flags=re.M | re.S)
+
+
 def draft_title(md: str) -> str:
     _fm, body = split_frontmatter(md)
     m = re.search(r"^#\s+(.+)$", body, re.M)
@@ -527,7 +533,7 @@ def summarize(transcript: Path, it: dict, ask=None) -> None:
     draft = data_dir() / "drafts" / f"{it['no']:04d}.md"
     draft.parent.mkdir(parents=True, exist_ok=True)
     md = re.sub(r"^#\s+(.+)$", lambda m: "# " + strip_title_tag(m.group(1).strip()), md, count=1, flags=re.M)
-    draft.write_text(md, encoding="utf-8")
+    draft.write_text(blank_my_thought(md), encoding="utf-8")
     it.update(draft=str(draft), title=draft_title(md), domain=fm.get("domain", ""), note_kind=fm.get("kind", ""),
               sensitive=fm.get("민감", "").lower() == "true", status="대기")
 
@@ -620,7 +626,12 @@ def whisper_text(audio: Path) -> Path:
 def open_clova(log=print, account: int = 1):
     import clova as clova_mod  # 크롬·websockets 는 필요할 때만
     profile = data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
-    return clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1]).open()
+    c = clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1])
+    try:
+        return c.open()
+    except clova_mod.NeedLogin as e:
+        e.clova = c
+        raise
 
 
 def naver_login(account: int = 1) -> tuple[str, str] | None:
@@ -982,7 +993,7 @@ def note_md(it: dict) -> str:
     return "---\n" + "\n".join(lines) + "\n---\n" + rest
 
 
-HANDOFF = """옵시디언 볼트(GitLab changsu4231/obsidian-vault)에 녹음 요약 노트 {n}개를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
+HANDOFF = """옵시디언 볼트(GitLab home-group5760246/obsidian-vault)에 녹음 요약 노트 {n}개를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
 
 붙인 파일은 선생님이 녹음한 것을 받아써 AI 가 요약한 노트 초안입니다: {names}
 받아쓰기라 틀린 낱말이 있을 수 있습니다 — 뜻이 의심되면 지어내 고치지 말고 '선생님 확인'에 적어 주세요.
@@ -1124,8 +1135,10 @@ def main(argv=None) -> int:
             c = open_clova(account=args.account)
             left, refill = c.remaining()
             print(f"계정{args.account} 로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개, 남은 받아쓰기 {left:.0f}분({refill} 다시 채워짐).")
-        except clova_mod.NeedLogin:
-            print("열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
+            c.close()
+        except clova_mod.NeedLogin as e:
+            e.clova.reveal()
+            print(f"{e}\n열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
         return 0
 
     st = load_state()

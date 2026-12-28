@@ -171,6 +171,7 @@ def test_numbers_csv_once_per_day(tmp_path, monkeypatch):
     )
     mgr._write_daily_numbers_bg = lambda target_date: cp.Manager._write_daily_numbers_bg(mgr, target_date)
     mgr._on_daily_numbers_written = lambda outcome: cp.Manager._on_daily_numbers_written(mgr, outcome)
+    mgr._on_state_log_written = lambda outcome: cp.Manager._on_state_log_written(mgr, outcome)   # 상태 쓰기도 뒤에서(ISSUE-252)
 
     t1 = time.mktime((2026, 12, 23, 0, 0, 30, 0, 0, -1))
     cp.Manager.log_state(mgr, t1)

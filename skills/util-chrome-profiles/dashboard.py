@@ -122,18 +122,38 @@ class DashboardServer:
         return f"http://127.0.0.1:{self.port}/?t={self.token}"
 
     def set_state(self, state: dict) -> None:
+        started = time.perf_counter()
+        cpu = time.thread_time()
         data = json.dumps(state, ensure_ascii=False).encode("utf-8")
+        encode = ((time.perf_counter() - started) * 1000.0, (time.thread_time() - cpu) * 1000.0)
+        started = time.perf_counter()
+        cpu = time.thread_time()
         with self._lock:
             self._state = data
+        self._last_state_parts = (encode, ((time.perf_counter() - started) * 1000.0,
+                                           (time.thread_time() - cpu) * 1000.0))
 
     def state_bytes(self) -> bytes:
         with self._lock:
             return self._state
 
     def set_chats(self, chats: dict[int, dict]) -> None:
-        data = {int(h): json.dumps(c, ensure_ascii=False).encode("utf-8") for h, c in chats.items()}
+        started = time.perf_counter()
+        cpu = time.thread_time()
+        before = self.__dict__.get("_chats_made") or {}   # hwnd → (대화, 바이트). 대화가 같을 때만 다시 씀(ISSUE-252)
+        made = {}
+        for h, c in chats.items():
+            old = before.get(int(h))
+            made[int(h)] = old if old and old[0] == c else (c, json.dumps(c, ensure_ascii=False).encode("utf-8"))
+        self._chats_made = made
+        data = {h: row[1] for h, row in made.items()}
+        encode = ((time.perf_counter() - started) * 1000.0, (time.thread_time() - cpu) * 1000.0)
+        started = time.perf_counter()
+        cpu = time.thread_time()
         with self._lock:
             self._chats = data
+        self._last_chats_parts = (encode, ((time.perf_counter() - started) * 1000.0,
+                                           (time.thread_time() - cpu) * 1000.0))
 
     def chat_bytes(self, hwnd: int) -> bytes | None:
         with self._lock:
@@ -747,6 +767,7 @@ function taskHistory(s) {   // 저장소 작업별 이력(ISSUE-119 1단계)
         tr.append(el("td", "hstatus", r.status || ""));
         const tdWho = el("td", "who" + (r.open && r.hwnd ? " link" : ""), r.worker || "");
         if (r.open && r.hwnd) { tdWho.title = "누르면 창 앞으로"; tdWho.onclick = () => act("focus", r.key, r.hwnd); }
+        if (r.chat_url) { tdWho.className = "who link"; tdWho.textContent = (r.worker || "") + " ↗대화"; tdWho.title = "누르면 그 일을 한 대화로"; tdWho.onclick = () => act("open_chat", r.chat_key, 0, undefined, {url: r.chat_url}); }
         tr.append(tdWho);
         tr.append(el("td", "trail", (r.trail || []).join(" → ")));
         tr.append(el("td", "hmerge", formatMerge(r.merge)));

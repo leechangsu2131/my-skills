@@ -4,6 +4,7 @@ import time
 import pytest
 
 import chrome_profiles as cp
+import idle_windows
 from test_auto_resume_slots import (ASKING_TEXT, CHAT_1, CHAT_2, CHAT_3, FINISHED_TEXT, _add_win, _setup_mgr)
 from test_chrome_profiles_ui import qapp  # noqa: F401
 
@@ -32,14 +33,29 @@ def _fill(m, monkeypatch):
     monkeypatch.setattr(m, "paused_windows", lambda *_: [h for h in (5,) if h in m.windows])
 
 
+def _press(m, monkeypatch, how="pick"):
+    """묻는 창 대역 — 처음 체크된 것('pick') / 모두('all') / 물음도('asks') / 취소('')."""
+    seen = []
+
+    def choose(rows, every):
+        seen.append((rows, every))
+        picked = [h for h, _n, close, why in rows if close or (how == "asks" and idle_windows.is_ask(why))]
+        return ("pick" if how == "asks" else how), picked if how in ("pick", "asks") else []
+    monkeypatch.setattr(m, "_ask_close_choice", choose)
+    return seen
+
+
+def _why(seen):
+    return {h: why for h, _n, _c, why in seen[0][0]}
+
+
 def test_one_press_closes_paused_and_finished_only(mgr, monkeypatch):
     _fill(mgr, monkeypatch)
-    asked = []
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, every, kept, _idle: asked.append((spare, every, kept)) or "spare")
+    seen = _press(mgr, monkeypatch)
     mgr.close_spare_windows()
     assert sorted(mgr.closed) == [1, 5]
-    assert sorted(asked[0][1]) == [1, 2, 3, 5]   # 개인 창은 '모두'에도 없음
-    assert asked[0][2] == {"질문": 1, "일하는 중": 1}
+    assert sorted(seen[0][1]) == [1, 2, 3, 5]   # 개인 창은 '모두'에도 없음
+    assert _why(seen)[3] == "일하는 중" and idle_windows.is_ask(_why(seen)[2])
     assert mgr.cfg["closed_states"]   # 일시 중지 창은 풀리면 이어 갈 수 있게 적음
     assert mgr._spare_busy is False
 
@@ -47,50 +63,37 @@ def test_one_press_closes_paused_and_finished_only(mgr, monkeypatch):
 def test_draft_or_unreadable_kept_and_cancel_closes_nothing(mgr, monkeypatch):
     _fill(mgr, monkeypatch)
     _add_win(mgr, 6, "Profile 6", FINISHED_TEXT, time.time() - 300, url=CHAT_3)
-    mgr.drafts = {1: "쓰던 글", 6: None, 5: None}
-    seen = []
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, every, kept, _idle: seen.append((spare, kept)) or "")
+    mgr.drafts = {1: "쓰던 글", 6: None}
+    seen = _press(mgr, monkeypatch, "")
     mgr.close_spare_windows()
-    assert seen[0][0] == [5] and seen[0][1]["쓰던 글 있음"] == 1 and seen[0][1]["못 읽음"] == 1
+    assert [h for h, _n, close, _w in seen[0][0] if close] == [5]
+    assert _why(seen)[1] == "쓰던 글 있음" and _why(seen)[6] == "못 읽음"
     assert mgr.closed == []
+    assert mgr.spare_count() == 1   # 방금 읽은 쓰던 글·못 읽은 창은 단추의 수에서도 빠짐
 
 
 def test_all_choice_closes_every_work_window(mgr, monkeypatch):
     _fill(mgr, monkeypatch)
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda *_a: "all")
+    _press(mgr, monkeypatch, "all")
     mgr.close_spare_windows()
     assert sorted(mgr.closed) == [1, 2, 3, 5]
 
 
-def test_idle_choice_keeps_only_working(mgr, monkeypatch):
+def test_checking_asks_keeps_working_draft_unreadable(mgr, monkeypatch):
     _fill(mgr, monkeypatch)
-    _add_win(mgr, 6, "Profile 6", ASKING_TEXT, time.time() - 300, url=CHAT_3, status="내 답 필요")
-    _add_win(mgr, 7, "Profile 7", ASKING_TEXT, time.time() - 300, url=CHAT_3, status="내 답 필요")
+    for h in (6, 7):
+        _add_win(mgr, h, f"Profile {h}", ASKING_TEXT, time.time() - 300, url=CHAT_3, status="내 답 필요")
     mgr.drafts = {6: "쓰던 답", 7: None}
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda *_a: "idle")
+    _press(mgr, monkeypatch, "asks")
     mgr.close_spare_windows()
     assert sorted(mgr.closed) == [1, 2, 5]   # 일하는 3, 개인 4, 쓰던 답 6, 못 읽은 7 은 남음
 
 
-def test_choice_box_idle_button(mgr, monkeypatch):
+def test_button_count_is_checked_count(mgr, monkeypatch):
     _fill(mgr, monkeypatch)
-
-    def press(box):
-        box.show()
-        next(b for b in box.buttons() if "일하는 창만" in b.text()).click()
-
-    monkeypatch.setattr(cp.QMessageBox, "exec", press)
-    assert mgr._ask_close_choice([1, 5], [1, 2, 3, 5], {"일하는 중": 1}, [1, 5, 2]) == "idle"
-
-
-def test_choice_box_enter_means_spare(mgr, monkeypatch):
-    _fill(mgr, monkeypatch)
-    def press_enter(box):
-        box.show()
-        box.defaultButton().click()
-    monkeypatch.setattr(cp.QMessageBox, "exec", press_enter)
-    assert mgr._ask_close_choice([1, 5], [1, 2, 3, 5], {"질문": 1}) == "spare"
-    assert mgr._ask_close_choice([], [2], {}) == ""   # 다 쓴 창이 없으면 Enter 는 취소
+    count, seen = mgr.spare_count(), _press(mgr, monkeypatch, "")
+    mgr.close_spare_windows()
+    assert count == sum(close for _h, _n, close, _w in seen[0][0]) == 2
 
 
 def _waiting(m, monkeypatch, n=2, auto=False):
@@ -157,3 +160,10 @@ def test_waiting_for_room_is_not_expired(mgr, monkeypatch):
 
 def test_memory_reading_is_a_percent():
     assert 0 < cp.memory_used_percent() <= 100
+
+
+def test_window_being_resumed_is_never_checked(mgr, monkeypatch):
+    """이어서 하는 중인 소진 창은 '토큰 끝남'으로 닫히지 않는다(ISSUE-257)."""
+    _fill(mgr, monkeypatch)
+    mgr.pending_continue["Profile 5"] = time.time() + 60
+    assert {h: close for h, close, _why in mgr.judge_windows()}[5] is False

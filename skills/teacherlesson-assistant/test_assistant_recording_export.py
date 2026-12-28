@@ -7,7 +7,6 @@
 import http.client
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -149,7 +148,7 @@ class RecordingExportTest(RecordingExportTestBase):
         with mock.patch.object(app.audio_export, "find_ffmpeg", return_value=None):
             res, body = self.export()
         self.assertEqual(res.status, 501)
-        self.assertIn("winget install Gyan.FFmpeg", body.decode("utf-8"))
+        self.assertIn("스스로 깔아요", body.decode("utf-8"))
         self.assertFalse((self.src.parent / "export").exists())
 
     def test_conversion_failure_is_500_with_the_reason(self):
@@ -170,10 +169,10 @@ class RecordingExportTest(RecordingExportTestBase):
         files = [item["file"] for item in app.recordings_for_day(DAY)]
         self.assertEqual(files, [NAME])
 
-    @unittest.skipIf(shutil.which("ffmpeg") is None, "ffmpeg 가 PATH 에 없음")
+    @unittest.skipIf(app.audio_export.find_ffmpeg({}) is None, "ffmpeg 가 없음")
     def test_end_to_end_with_real_ffmpeg(self):
         self.src.unlink()
-        made = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+        made = subprocess.run([app.audio_export.find_ffmpeg({}), "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
                                "-c:a", "libopus", str(self.src)], capture_output=True)
         self.assertEqual(made.returncode, 0, made.stderr)
         self.age(3600)

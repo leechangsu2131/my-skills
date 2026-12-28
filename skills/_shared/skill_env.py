@@ -58,7 +58,10 @@ def central_env_path() -> Path | None:
 
 
 def documents_dir() -> Path:
-    """현재 윈도우 계정의 '내 문서' 폴더 (OneDrive 리디렉션도 반영)."""
+    """현재 윈도우 계정의 '내 문서' 폴더 (OneDrive 리디렉션도 반영).
+    MY_SKILLS_DOCUMENTS 가 있으면 그것 — 홈 폴더를 바꿔 돌리는 프로그램(util-ai-delegate 의 agy 계정)이 진짜 위치를 넘겨 준다."""
+    if os.environ.get("MY_SKILLS_DOCUMENTS"):
+        return Path(os.environ["MY_SKILLS_DOCUMENTS"])
     if sys.platform == "win32":
         try:
             import ctypes

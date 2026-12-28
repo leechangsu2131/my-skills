@@ -77,7 +77,7 @@ function loadEnv(skill, { override = false } = {}) {
 
 function dataDir(skill, ...sub) {
   const base = process.env.MY_SKILLS_DATA_DIR || envValues(skill).MY_SKILLS_DATA_DIR;
-  const root = base ? expand(base) : path.join(os.homedir(), 'Documents', DATA_FOLDER_NAME);
+  const root = base ? expand(base) : path.join(process.env.MY_SKILLS_DOCUMENTS || path.join(os.homedir(), 'Documents'), DATA_FOLDER_NAME);
   const p = path.join(root, skill || '_misc', ...sub);
   fs.mkdirSync(p, { recursive: true });
   return p;

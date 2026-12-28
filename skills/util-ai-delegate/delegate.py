@@ -580,6 +580,10 @@ AGY_MISSING_WAIT = 5    # agy.exe 는 돌던 중에 사라졌다 돌아온다(�
 AGY_MISSING_TRIES = 8
 
 
+# 작업자는 한 단계 뒤(BELOW_NORMAL, 자식 pytest 도 물려받음) — PC 가 바빠도 매니저 화면이 먼저(ISSUE-252)
+BELOW_NORMAL = 0x00004000 if os.name == "nt" else 0
+
+
 def _run_process(engine, cmd, env, cwd, timeout, input_data=None):
     for _ in range(AGY_MISSING_TRIES if engine == "agy" else 0):
         if not os.path.isabs(str(cmd[0])) or os.path.exists(cmd[0]):
@@ -590,6 +594,8 @@ def _run_process(engine, cmd, env, cwd, timeout, input_data=None):
         extra = {"input": input_data} if input_data is not None else {"stdin": subprocess.DEVNULL}
         if os.name == "nt":   # 검은 창이 잠깐씩 떴다 꺼지지 않게(12-12 교사: '뭐가 자꾸 떴다 꺼짐')
             extra["creationflags"] = 0x08000000   # CREATE_NO_WINDOW
+            if cmd[1:2] not in (["usage"], ["update"], ["login"]):   # 작업자를 돌리는 것만
+                extra["creationflags"] |= BELOW_NORMAL
         result = subprocess.run(cmd, **extra, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=timeout, cwd=str(cwd) if cwd else None, env=env)
         return result.returncode, result.stdout or "", result.stderr or ""
@@ -728,6 +734,9 @@ def _agy_home_env(name, env):
         return env
     home = _account_dir("agy", name) / "home"
     home.mkdir(parents=True, exist_ok=True)
+    # USERPROFILE 을 바꾸면 '내 문서'도 따라 바뀐다 — 진짜 위치를 넘겨 기록이 가짜 홈에 남지 않게(ISSUE-122)
+    from skill_env import documents_dir
+    env.setdefault("MY_SKILLS_DOCUMENTS", str(documents_dir()))
     env.update(USERPROFILE=str(home), HOME=str(home), AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1")
     return env
 

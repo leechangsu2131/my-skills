@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import delegate as d
@@ -351,7 +355,7 @@ def test_mail_code_reads_openai_code_and_keys():
     assert m.code_in(other) is None
     assert m.key("yi2131@nate.com") == "YI2131_NATE_COM"
     vals = {"MAIL_YI2131_HOTMAIL_COM": "box@naver.com", "MAILPW_BOX_NAVER_COM": "s"}
-    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", "imap.naver.com", "s")
+    assert m.mailbox_for("yi2131@hotmail.com", vals) == ("box@naver.com", None, "s"), "네이버에는 IMAP 으로 비밀번호를 보내지 않는다(ISSUE-123)"
     assert m.mailbox_for("lee@gyo6.net", {})[1] is None
 
 
@@ -938,6 +942,56 @@ def test_protected_naver_id_asks_person_once(monkeypatch, capsys):
     assert "보호조치" in capsys.readouterr().out
 
 
+def test_naver_login_presses_once_then_rests(monkeypatch, tmp_path, capsys):
+    """ISSUE-123: 자동 로그인은 한 번만 누른다. 막히면 창을 꺼내 사람에게 넘기고, 다시 돌려도 24시간은 안 누른다."""
+    import pytest
+    pytest.importorskip("uiautomation")
+    import webmail_code as w
+    win = SimpleNamespace(NativeWindowHandle=9)
+    filled, pressed, opened, shown, docs, clock = [], [], [], [], [], [1e9]
+    box = lambda name, kind: SimpleNamespace(Name=name, ControlTypeName=kind,
+                                             GetPattern=lambda _: SimpleNamespace(SetValue=filled.append))
+    login = [box("아이디 또는 전화번호", "EditControl"), box("비밀번호", "EditControl"), box("IP 보안", "ButtonControl"),
+             box("패스키 로그인", "ButtonControl"), box("로그인", "ButtonControl")]
+    screen = {"now": login}
+    monkeypatch.setattr(w.naver_login, "central_env_path", lambda: tmp_path / ".env")
+    monkeypatch.setattr(w.time, "time", lambda: clock[0])
+    monkeypatch.setattr(w.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(w, "_docs", lambda: docs)
+    monkeypatch.setattr(w, "_named", lambda doc, depth=40: screen["now"])
+    monkeypatch.setattr(w, "_press", lambda c: pressed.append(c.Name) or True)
+    monkeypatch.setattr(w.quiet_window, "reveal", shown.append)
+
+    def open_(url):
+        opened.append(url)
+        docs.append((win, None, "https://nid.naver.com/nidlogin.login?url=https://mail.naver.com/"))
+        w.OPENED.append(9)
+    monkeypatch.setattr(w, "_open", open_)
+
+    def fresh():   # 새로 켠 프로그램처럼
+        for name, empty in (("OPENED", []), ("BLOCKED", set()), ("TOLD", set()), ("TRIED", {})):
+            monkeypatch.setattr(w, name, empty)
+        docs.clear(); opened.clear(); shown.clear(); screen["now"] = login
+    vals = {"MAILPW_A_NAVER_COM": "x"}
+
+    fresh()
+    assert w._inbox("a@naver.com", vals) is None and w._inbox("a@naver.com", vals, 60) is None
+    assert pressed == ["로그인"] and filled == ["a", "x"], "단추는 한 번, 보안 설정은 안 건드림"
+    assert len(opened) == 1 and shown == [9] and w.OPENED == [] and capsys.readouterr().out.count("NEED_LOGIN") == 1
+    docs[:] = [(win, None, "https://mail.naver.com/v2/folders/0/all")]   # 사람이 로그인함 → 이어서 쓰고 닫을 창
+    screen["now"] = [box("메일", "ListItemControl")]
+    assert w._inbox("a@naver.com", vals) is win and w.OPENED == [9]
+
+    fresh()
+    assert w._inbox("a@naver.com", vals) is None and pressed == ["로그인"] and shown == [9], "다시 켜도 쉼"
+    fresh()
+    clock[0] += 25 * 3600
+    monkeypatch.setattr(w, "_press", lambda c: pressed.append(c.Name) or docs.__setitem__(
+        0, (win, None, "https://mail.naver.com/v2/folders/0/all")) or screen.__setitem__("now", [box("메일", "ListItemControl")]) or True)
+    assert w._inbox("a@naver.com", vals) is win and pressed == ["로그인"] * 2 and shown == []
+    assert w.naver_login._tries("a", "x")[-1]["ok"] is True
+
+
 def test_hand_pause_survives_agy_refresh_until_resume(monkeypatch, tmp_path):
     """ISSUE-121: 사람이 건 안티그래비티 쉬기는 새로 읽어도 남고 매니저에도 ⏸ 로 보인다."""
     use_tmp_data(monkeypatch, tmp_path)
@@ -976,3 +1030,17 @@ def test_codex_spent_elsewhere_is_skipped_before_running(monkeypatch, tmp_path, 
     monkeypatch.setattr(d, "_run_process", fake)
     assert d.main(["run", "--engine", "codex", "일"]) == 0
     assert len(ran) == 1 and ran[0].endswith("b") and d._state()["codex"]["a"]["paused_until"] == soon
+
+
+def test_agy_fake_home_keeps_real_documents(monkeypatch, tmp_path):
+    """가짜 홈으로 돌려도 기록은 진짜 '내 문서'에 남는다(ISSUE-122)."""
+    import skill_env
+    monkeypatch.delenv("MY_SKILLS_DOCUMENTS", raising=False)
+    monkeypatch.setattr(d, "_account_dir", lambda *_a: tmp_path / "acc")
+    real = skill_env.documents_dir()
+    env = d._agy_home_env("262a165", {})
+    assert env["USERPROFILE"].startswith(str(tmp_path)) and env["MY_SKILLS_DOCUMENTS"] == str(real)
+    out = subprocess.run([sys.executable, "-c", "import skill_env; print(ascii(str(skill_env.data_dir('x', create=False))))"],
+                         env={**os.environ, **env}, cwd=Path(skill_env.__file__).parent, capture_output=True, text=True)
+    assert out.stdout.strip() == ascii(str(real / "my-skills-data" / "x")), out.stderr
+    assert "MY_SKILLS_DOCUMENTS" not in d._agy_home_env("default", {})

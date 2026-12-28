@@ -40,6 +40,10 @@ def test_card_line_shows_the_task_held_on_the_board():
     closed = {"name": "165", "kind": "stopped", "kind_note": "22:30 풀림", "closed": {"state": "interrupted", "title": "홈페이지 남은 작업"},
               "task_now": "T159"}
     assert side_bar.card_line(closed)["task"] == "T159 · 홈페이지 남은 작업"
+    named = {**closed, "task_now_label": "T159 받은노트 정리"}
+    assert side_bar.card_line(named)["task"] == "T159 받은노트 정리 · 홈페이지 남은 작업"
+    assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T159",
+                               "task_now": "T159", "task_now_label": "T159 받은노트 정리"})["task"] == "T159 받은노트 정리"
     assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T159 틀림 기록", "task_now": "T159"})["task"] == "T159 틀림 기록"
     assert side_bar.card_line({"name": "165", "kind": "run", "chat_title": "T1599", "task_now": "T159"})["task"] == "T159 · T1599"
     assert side_bar.card_line({"name": "189", "kind": "idle", "chat_title": "홈페이지 다음 할 일"})["task"] == "홈페이지 다음 할 일"
@@ -93,6 +97,7 @@ def test_edge_name_and_closed_title_and_pause_hour():
     assert short_name("Edge (lee@x.kr)") == "E(lee)" and short_name("Edge") == "Edge"
     assert short_name("168 (a@b)") == "168"
     assert resume_hour("⏸ 11:10까지 (2시간 3분)") == "11시" and resume_hour("11:40 풀림") == "11시반"
+    assert resume_hour("⏸ 내일 10:00까지 (16시간)") == "내일 10시" and resume_hour("12/30 10:00 풀림 · 작업 중 멈춤") == "12/30"   # 주간 한도(ISSUE-262)
     idle = card_line({"kind": "idle", "name": "173", "recent": {"title": "T141 체육 계획"}})
     assert idle["task"] == "T141 체육 계획"
     stopped = card_line({"kind": "stopped", "name": "163", "pause": "⏸ 11:10까지 (2시간)",
@@ -1244,7 +1249,7 @@ def test_ask_rows_oldest_first_and_limit():
         })
         since[url] = float(200 - i * 10)   # i=9 가 가장 오래 기다림(110), i=0 이 가장 최근(200)
     groups = [{"name": "개발", "cards": cards}]
-    rows, more = ask_rows(groups, waiting=["https://claude.ai/chat/9"], snoozed={"https://claude.ai/chat/8": 500.0}, since=since, now=100.0)
+    rows, more = ask_rows(groups, waiting=["https://claude.ai/chat/9"], snoozed={"https://claude.ai/chat/8": 500.0}, since=since, now=100.0, limit=8)
     assert len(rows) == 8 and more == 1   # 10개 중 snoozed 1개 제외 → 9개 → 8줄 + 외 1
     assert rows[0]["url"] == "https://claude.ai/chat/7"   # 가장 오래된(130) 대기 아닌 줄
     assert rows[0]["text"] == "? 167 대화 7"              # ask_text 없으면 대화 제목
@@ -1457,6 +1462,9 @@ def _make_answer_manager(tmp_path, monkeypatch):
     mgr = cp.Manager.__new__(cp.Manager)
     cp.QMainWindow.__init__(mgr)
     mgr.cfg = {"group_prompts": {"개발": {"recommend": "A안 추천대로 진행"}}}
+    mgr.group_of = lambda _key: "개발"
+    mgr.profiles = {}
+    mgr.worker_name = lambda _key: None
     mgr.windows = {
         101: {"key": "P1", "chat_url": "https://claude.ai/chat/1"},
         102: {"key": "P2", "chat_url": "https://claude.ai/chat/2"},
@@ -1728,6 +1736,9 @@ def test_queue_restore_timeout_keeps_text(qapp, tmp_path, monkeypatch):
     mgr2 = cp.Manager.__new__(cp.Manager)
     cp.QMainWindow.__init__(mgr2)
     mgr2.cfg = {"group_prompts": {}}
+    mgr2.group_of = lambda _key: "개발"
+    mgr2.worker_name = lambda _key: None
+    mgr2.profiles = {}
     mgr2.windows = {}
     mgr2.replies = {}
     mgr2._state = {"groups": [{"name": "개발", "cards": []}], "todo": []}
@@ -2340,3 +2351,9 @@ def test_dialog_fronter_moves_hidden_dialog_next_to_band(qapp, tmp_path, monkeyp
         box.close()
         bar.close()
         qapp.processEvents()
+
+
+def test_issue146_card_line_does_not_repeat_the_number():
+    card = {"worker": "claude-web-163", "name": "계정163", "kind": "work", "task_now": "T148", "task_now_label": "T148 받은노트 정리"}
+    assert side_bar.card_line({**card, "chat_title": "T148 · 표 고치기"})["text"].count("T148") == 1
+    assert "T148 받은노트 정리" in side_bar.card_line({**card, "chat_title": "T148"})["text"]

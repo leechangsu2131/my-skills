@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView android:id="@+id/book" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:paddingVertical="6dp" android:textSize="22sp" />
+            <TextView android:id="@+id/time" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:paddingVertical="6dp" android:textSize="40sp" />
+            <TextView android:id="@+id/info" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:paddingVertical="6dp" android:textSize="18sp" />
+            <TextView android:id="@+id/count" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:paddingVertical="6dp" android:textSize="20sp" />
+            <Button android:id="@+id/play" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_play" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/restart" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_restart" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/undo" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_undo" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/save" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_save" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/accept" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_accept" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            <Button android:id="@+id/restore" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_restore" android:textSize="20sp" android:soundEffectsEnabled="false" android:visibility="gone" />
+            <Button android:id="@+id/clear" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/mark_clear" android:textSize="20sp" android:soundEffectsEnabled="false" />
+        </LinearLayout>
+    </ScrollView>
+    <Button android:id="@+id/turn" android:layout_width="match_parent" android:layout_height="180dp" android:text="@string/mark_turn" android:textSize="40sp" android:soundEffectsEnabled="false" />
+</LinearLayout>

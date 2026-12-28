@@ -22,7 +22,7 @@ with socket.socket() as _s:
 URL = f"http://127.0.0.1:{PORT}/"
 tmp = Path(tempfile.mkdtemp(prefix="fbcheck-")); (tmp / "empty.env").write_text("", encoding="utf-8")
 env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SUPABASE")}
-env.update(MY_SKILLS_DATA_DIR=str(tmp / "data"), MY_SKILLS_ENV=str(tmp / "empty.env"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+env.update(MY_SKILLS_DATA_DIR=str(tmp / "data"), MY_SKILLS_ENV=str(tmp / "empty.env"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", LESSON_ASSISTANT_NO_PIP="1")
 D = tmp / "data" / "teacherlesson-assistant"; D.mkdir(parents=True)
 cfg = json.loads((SK / "config.example.json").read_text(encoding="utf-8-sig")); cfg["port"] = PORT
 (D / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
@@ -44,8 +44,9 @@ try:
         n = pg.evaluate("m=>{let n=0;document.querySelectorAll('textarea').forEach(t=>{t.value=m;t.dispatchEvent(new Event('input',{bubbles:true}));n++});return n}", MARK)
         op = lambda: pg.evaluate("!!document.querySelector('#fbDialog')?.open")
         pg.click("#feedbackBtn"); ok("F-1", "📣 단추로 창 열림", op()); pg.click("#fbCancel")
-        pg.keyboard.press("Control+Alt+KeyG"); ok("F-1", "Ctrl+Alt+G 로 창 열림", op()); pg.click("#fbCancel")
-        pg.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'ㅎ',code:'KeyG',ctrlKey:true,altKey:true,bubbles:true}))")
+        keys = lambda: (pg.keyboard.down("ShiftLeft"), pg.keyboard.down("ShiftRight"), pg.keyboard.up("ShiftRight"), pg.keyboard.up("ShiftLeft"))
+        keys(); pg.keyboard.press("KeyG"); ok("F-1", "양쪽 Shift → G 로 창 열림", op()); pg.click("#fbCancel")
+        keys(); pg.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'ㅎ',code:'KeyG',bubbles:true}))")
         ok("F-1", "한글 입력 상태(키 이름이 ㅎ)로도 열림", op())
         pg.click("#fbSend"); pg.wait_for_timeout(3000); d = dirs()
         files = sorted(x.name for x in (FB / d[0]).iterdir()) if d else []

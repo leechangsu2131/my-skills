@@ -11,6 +11,35 @@ if str(HERE) not in sys.path:
 import confirm_check as cc
 
 
+def test_issue_146_name_signal(tmp_path: Path):
+    (tmp_path / "automation.log").write_text(
+        "[2026-12-26 09:00:00] 대화 이름에 작업 이름 붙임: T148 받은노트 정리 (ISSUE-146)\n",
+        encoding="utf-8",
+    )
+    result = cc.run_checks(tmp_path, issues=[146])[0]
+    assert result.status == cc.STATUS_OK and result.ok_count == 1
+
+
+def test_issue_261_signal(tmp_path: Path):
+    (tmp_path / "automation.log").write_text(
+        "[2026-12-26 09:00:00] 확인 신호 — 메모리가 모자라 부탁 남은 창도 닫음: 2개 — 할 일은 세로줄에 (ISSUE-261)\n",
+        encoding="utf-8",
+    )
+    result = cc.run_checks(tmp_path, issues=[261])[0]
+    assert result.status == cc.STATUS_OK and result.ok_count == 1 and result.bad_count == 0
+    assert cc.SIGNALS[261]["since"] == "2026-12-26"
+
+
+def test_issue_262_dated_weekly_limit_signal(tmp_path: Path):
+    (tmp_path / "automation.log").write_text(
+        "[2026-12-26 09:00:00] 확인 신호 — 날짜가 적힌 한도 알아봄: 계정1 — 12/30 10:00까지 (ISSUE-262)\n",
+        encoding="utf-8",
+    )
+    result = cc.run_checks(tmp_path, issues=[262])[0]
+    assert result.status == cc.STATUS_OK and result.ok_count == 1 and result.bad_count == 0
+    assert cc.SIGNALS[262]["since"] == "2026-12-26"
+
+
 def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
     monkeypatch.setitem(cc.SIGNALS[157], "since", "2026-12-20")   # 표의 시작 날짜는 고칠 때마다 옮겨지니 시험 자료에 맞춰 고정
     auto_log = tmp_path / "automation.log"
@@ -51,7 +80,9 @@ def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
     r156 = results[156]
     assert r156.status == cc.STATUS_OK and r156.ok_count == 1
     r157 = results[157]
-    assert r157.status == cc.STATUS_BAD and r157.ok_count == 1 and r157.bad_count == 1
+    assert r157.status == cc.STATUS_OK and r157.ok_count == 1 and r157.bad_count == 0
+    assert r157.recovered_count == 1
+    assert "스스로 다시 해서 됨 1" in cc.format_count(r157)
 
     # 138: 오류 판정 + 마지막 오류 줄 40자 이내
     r138 = results[138]
@@ -82,6 +113,22 @@ def test_four_verdicts_and_since_filter(tmp_path: Path, monkeypatch):
     assert r137.status == cc.STATUS_BAD
     assert r137.bad_count == 1
     assert r137.last_bad_time == "2026-12-25 08:00:00"
+
+
+def test_issue_156_retries_only_resolve_same_account_within_two_minutes():
+    entries = [
+        cc.LogEntry("automation.log", "2026-12-26 17:10:37", "② 계속 일괄 진행\n실패 168 — 입력칸에 못 넣음"),
+        cc.LogEntry("automation.log", "2026-12-26 17:10:43", "② 계속 일괄 진행\n성공 168 — 보냄 · 답 시작 확인 (ISSUE-156)"),
+        cc.LogEntry("automation.log", "2026-12-26 17:11:00", "② 계속 일괄 진행\n실패 169 — 입력칸에 못 넣음"),
+        cc.LogEntry("automation.log", "2026-12-26 17:11:10", "② 계속 일괄 진행\n성공 168 — 보냄 · 답 시작 확인 (ISSUE-156)"),
+        cc.LogEntry("automation.log", "2026-12-26 17:12:00", "② 계속 일괄 진행\n실패 170 — 입력칸에 못 넣음"),
+        cc.LogEntry("automation.log", "2026-12-26 17:14:01", "② 계속 일괄 진행\n성공 170 — 보냄 · 답 시작 확인 (ISSUE-156)"),
+    ]
+    result = cc.evaluate_issue(156, cc.SIGNALS[156], entries)
+    assert result.status == cc.STATUS_BAD
+    assert result.recovered_count == 1
+    assert result.bad_count == 2
+    assert result.ok_after_bad == 1   # 170 은 2분을 넘겨 됨 — 오류로 세되 그 뒤로 된 것은 보임
 
 
 def test_events_jsonl_and_error_log_reading(tmp_path: Path):

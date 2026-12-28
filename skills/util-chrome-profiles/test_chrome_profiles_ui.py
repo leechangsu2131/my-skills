@@ -220,6 +220,15 @@ def _wait_code_check(qapp, mgr):
     assert not mgr._code_check_running
 
 
+def _wait_restart_check(qapp, mgr):
+    deadline = time.monotonic() + 3
+    while getattr(mgr, "_restart_check_job", None) is not None and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    qapp.processEvents()
+    assert getattr(mgr, "_restart_check_job", None) is None
+
+
 def test_write_json_atomic_creates_missing_shared_parent(tmp_path):
     path = tmp_path / "OneDrive" / "95. 개인" / "my-skills-data" / "util-chrome-profiles" / "config.json"
 
@@ -259,7 +268,7 @@ def test_pause_close_button_and_action(qapp, tmp_path, monkeypatch):
         monkeypatch.setattr(mgr, "front_target", lambda _k: True)
         mgr.update_pause_summary(now_dt)
         assert not mgr.pause_close_button.isHidden()
-        assert "다 쓴 창 닫기 (2)" in mgr.pause_close_button.text()
+        assert "일괄 닫기… (일 안 하는 창 2)" in mgr.pause_close_button.text()
         assert mgr.paused_windows(now_dt) == [101, 102]
 
         closed = []
@@ -920,7 +929,7 @@ def test_90_percent_warning_excluded_from_paused_close(qapp, tmp_path, monkeypat
         assert mgr.pause_short("Profile 1", now_dt).startswith("⚠90% ")
         assert mgr.pause_short("Profile 2", now_dt).startswith("⏸")
         mgr.update_pause_summary(now_dt)
-        assert "다 쓴 창 닫기 (1)" in mgr.pause_close_button.text()
+        assert "일괄 닫기… (일 안 하는 창 1)" in mgr.pause_close_button.text()
     finally:
         mgr.close()
 
@@ -2401,12 +2410,17 @@ def test_state_log_and_preview_grid(qapp, tmp_path, monkeypatch):
         mgr.replies = {701: {"status": "끝남", "chat": {"messages": [{"who": "Claude", "text": "다 했습니다."}]}}}
         monkeypatch.setattr(cp, "win_title", lambda hwnd: "대화 - Claude - Chrome")
         monkeypatch.setattr(cp.win32gui, "IsIconic", lambda hwnd: False)
+        limit = time.monotonic() + 5
+        while getattr(mgr, "_state_log_job", None) is not None and time.monotonic() < limit:   # 켤 때 적던 것이 끝나야 새로 적음
+            qapp.processEvents(); time.sleep(0.01)
         mgr.browser_info = {"Chrome": {"flags": False, "since": "12-01 17:35", "how": "작업 표시줄"}}
         root = tmp_path / "state2"   # 매니저를 만들 때 이미 한 번 적으므로 새 기록 폴더로
         mgr.state_log = cp.state_log.StateLog(root)
         mgr._state_log_at = mgr._preview_at = 0.0
         t = cp.time.time()
         mgr.log_state(t)
+        while mgr._state_log_job is not None and time.monotonic() < limit:   # 쓰기는 뒤에서(ISSUE-252)
+            qapp.processEvents(); time.sleep(0.01)
         rec = json.loads(next(root.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()[0])
         assert rec["w"]["Profile 1"]["status"] == "끝남" and rec["browsers"]["Chrome"].startswith("그리기 꺼짐 · 12-01 17:35")
         assert len(list((root / "previews").glob("*.jpg"))) == 1
@@ -3852,13 +3866,17 @@ def test_restart_button_restarts_now_with_guards(tmp_path, monkeypatch, qapp):
 
         assert mgr.restart_button.text() == "🔄 다시 켜기"
         mgr.restart_button.click()
+        assert getattr(mgr, "_restart_check_job", None) is not None  # 누르는 호출은 검사 완료를 기다리지 않음
+        _wait_restart_check(qapp, mgr)
         assert warned and not launched   # 문법 오류
         broken.clear()
         mgr.pending_continue["Profile 1"] = cp.time.time() + 300
         mgr.restart_now()
+        _wait_restart_check(qapp, mgr)
         assert asked and not launched   # 하던 일 — '아니오'
         answer["v"] = cp.QMessageBox.StandardButton.Yes
         mgr.restart_now()
+        _wait_restart_check(qapp, mgr)
         assert len(launched) == 1 and "--restarted" in launched[0] and logs[-1] == "단추로 다시 켜기"
         assert checked and not mgr._auto_restarting   # 사람이 눌렀으니 담당 넘겨받음
 
@@ -5324,6 +5342,64 @@ def test_issue158_auto_title_waits_for_ten_idle_seconds(qapp, tmp_path, monkeypa
         mgr.close()
 
 
+def test_issue146_named_work_title_group_scope_manual_title_and_no_repeat(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        scheduled = []
+        signals = []
+        monkeypatch.setattr(mgr, "schedule_auto_chat_title", lambda hwnd, url, title: scheduled.append((hwnd, url, title)))
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **_kw: signals.append((issue, text)) or True)
+        mgr.windows = {71: {"key": "github-account", "chat_url": "https://claude.ai/chat/task146"},
+                       72: {"key": "invest-account", "chat_url": "https://claude.ai/chat/task146-other"}}
+        monkeypatch.setattr(mgr, "group_of", lambda key: {"github-account": "깃허브", "invest-account": "투자"}.get(key, ""))
+        mgr.task_boards = {
+            "깃허브": {"tasks": {"T148": {"name": "받은노트 정리"}}, "owners": {}},
+            "투자": {"tasks": {"T148": {"name": "비중조절"}}, "owners": {}},
+        }
+        mgr.cfg["auto_title_mode"] = "hard"
+        monkeypatch.setattr(cp, "win_title", lambda hwnd: ("T148 - Claude" if hwnd == 71 else "T148 비중조절 - Claude"))
+        chat = {"messages": [{"who": "Claude", "text": "T148 작업을 끝냈습니다."}]}
+        mgr.maybe_auto_task_title(71, chat)
+        assert scheduled[-1] == (71, "https://claude.ai/chat/task146", "T148 받은노트 정리")
+        assert "비중조절" not in scheduled[-1][2]   # 같은 번호라도 다른 그룹 작업표를 보지 않음
+        monkeypatch.setattr(cp, "run_in_claude_tab", lambda _h, fn, **_kw: fn())
+        monkeypatch.setattr(cp, "page_url", lambda _h: "https://claude.ai/chat/task146")
+        monkeypatch.setattr(cp, "rename_claude_chat", lambda _h, _t: (True, ""))
+        monkeypatch.setattr(mgr, "label", lambda _h: "가짜 계정")
+        monkeypatch.setattr(mgr, "rename_saved_chat", lambda *_a, **_kw: None)
+        mgr.rename_chat_from_dashboard(71, scheduled[-1][2], automatic=True)
+        titles = {71: "T148 받은노트 정리 - Claude", 72: "T148 비중조절 - Claude"}
+        monkeypatch.setattr(cp, "win_title", lambda h: titles[h])
+        mgr.maybe_auto_task_title(71, chat)
+        assert "https://claude.ai/chat/task146" not in mgr.cfg.get("manual_title_chats", {})
+        assert any(issue == 146 for issue, _text in signals)
+
+        scheduled.clear()
+        mgr.maybe_auto_task_title(72, chat)
+        assert scheduled == []   # 이 그룹은 이미 이름이 붙어 있음
+        mgr.cfg.setdefault("manual_title_chats", {})["https://claude.ai/chat/task146"] = True
+        mgr.maybe_auto_task_title(71, chat)
+        assert len(scheduled) == 0
+
+        mgr.cfg["manual_title_chats"].pop("https://claude.ai/chat/task146")
+        monkeypatch.setattr(cp, "win_title", lambda _h: "T148 받은노트 정리 - Claude")
+        mgr.maybe_auto_task_title(71, chat)
+        assert scheduled == []   # 이름이 이미 붙은 매니저 제목은 반복 변경하지 않음
+        assert not mgr.cfg.get("manual_title_chats")
+    finally:
+        mgr.close()
+
+
+def test_issue146_work_refs_attach_name_once_and_keep_other_refs():
+    assert cp.format_work_refs(["T148", "T149", "PR #22", "ISSUE-8"], "", {
+        "T148": "받은노트 정리", "T149": "다른 일",
+    }) == "T148 받은노트 정리 · T149 · PR #22 · ISSUE-8"
+    display, _first = cp.work_display_title("새 대화", "T148 작업", task_names={"T148": "받은노트 정리"})
+    assert display == "T148 받은노트 정리"
+    display, _first = cp.work_display_title("T148", "T148 작업", task_names={"T148": "받은노트 정리"})
+    assert display == "T148 받은노트 정리"
+
+
 def test_taskbar_id_mark_group_and_mark_other(monkeypatch, tmp_path):
     import taskbar_id
 
@@ -5860,5 +5936,39 @@ def test_finished_spent_account_opens_new_chat_only(qapp, tmp_path, monkeypatch)
         mgr.windows = {802: {"key": "Profile 2", "folder": "Profile 2", "chat_url": chat2}}
         assert mgr.spent_open_targets() == []
         mgr.windows = {}
+    finally:
+        mgr.close()
+
+
+def test_issue146_bare_number_keeps_its_own_number_and_old_name_does_not_pile_up(qapp, tmp_path, monkeypatch):
+    names = {"T148": "받은노트 정리", "T149": "이론 넣기"}
+    assert cp.title_description("T148", names) == "" and cp.title_description("T142 · T135", names) == ""
+    assert cp.title_description("T148 받은노트 정리", names) == ""
+    assert cp.title_description("T148 받은노트 정리 · 표 고치기", names) == "표 고치기"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        scheduled = []
+        monkeypatch.setattr(mgr, "schedule_auto_chat_title", lambda _h, _u, title: scheduled.append(title))
+        monkeypatch.setattr(mgr, "group_of", lambda _key: "옵시디언")
+        monkeypatch.setattr(mgr, "others_work_keys", lambda _key: ())
+        mgr.windows = {81: {"key": "vault", "chat_url": "https://claude.ai/chat/a146"}}
+        board = {"tasks": {k: {"name": v} for k, v in names.items()}, "owners": {}}
+        mgr.task_boards = {"옵시디언": board}
+        other = {"messages": [{"who": "Claude", "text": "T149 는 다음에 합니다."}]}
+        title = ["T148 ✅ - Claude"]
+        monkeypatch.setattr(cp, "win_title", lambda _h: title[0])
+        mgr.cfg["auto_title_mode"] = "hard"
+        mgr.maybe_auto_task_title(81, other)
+        assert scheduled == ["T148 받은노트 정리 ✅"]   # 답에 나온 T149 로 바꾸지 않고 ✅ 도 그대로
+        scheduled.clear()
+        mgr.task_boards = {"옵시디언": {"tasks": {"T148": {}, "T149": {}}, "owners": {}}}
+        mgr.maybe_auto_task_title(81, other)
+        assert scheduled == []   # 이름이 없으면 전처럼 그대로
+        mgr.task_boards = {"옵시디언": board}
+        mgr.cfg["auto_title_mode"] = "always"
+        title[0] = "T148 받은노트 정리 - Claude"
+        mgr.__dict__.pop("_title_seen", None)
+        mgr.maybe_auto_task_title(81, other)
+        assert scheduled and scheduled[-1].startswith("T149 이론 넣기") and "받은노트" not in scheduled[-1]
     finally:
         mgr.close()

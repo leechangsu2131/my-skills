@@ -205,7 +205,7 @@ class ReviewActivity : AppCompatActivity() {
         val item = current ?: return
         if (busy) return
         work {
-            pendingCovers().add(item.photo.readBytes())
+            pendingCovers().add(item.photo.readBytes(), fromChild = true)
             captureInbox().drop(item.id, library.covers)
             Log.i(TAG, "PC 에 맡김: ${item.id}")
             val after: () -> Unit = {

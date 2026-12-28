@@ -72,13 +72,8 @@ class CaptureInbox(private val dir: File, private val maxOpen: Int = 100) {
     fun confirm(id: String, title: String, covers: CoverStore): Boolean = synchronized(changing) {
         val item = find(id)
         if (item == null || title.isBlank()) false else {
-            val now = covers.coverById(id)
-            val linked = now != null && Titles.key(now.title) == Titles.key(title) || run {
-                val jpeg = item.photo.readBytes()
-                // 어른 표지를 옮길 때만 add. 그 밖에는 addAuto — 미리 넣은 좋은 표지를 아이가 든 사진 때문에 지우지 않게.
-                if (now != null && !covers.isAuto(id)) covers.add(title, jpeg) != null else covers.addAuto(title, jpeg) != null
-            }
-            if (linked) { covers.confirmAuto(id); remove(id) }
+            val linked = covers.addKeepingSeeds(title, item.photo.readBytes())
+            if (linked) remove(id)
             linked
         }
     }

@@ -5,10 +5,10 @@
 ## 🔵 진행 중
 
 ### ISSUE-124: 총괄의 직접 코드 수정을 세션별로 알림 (2026-12-28, 교사 승인)
-- **상태**: ✅ 해결됨 ? 코드?시험?PR #330 main 반영. Claude 실기 확인은 `claude -p --model haiku`의 Bash 자동 권한 검토 거부로 실행되지 않아 matcher를 원래대로 돌림.
+- **상태**: ✅ 해결됨 — PR #330 main 반영, matcher 는 `Edit|Write|NotebookEdit|Bash|PowerShell`.
 - **증상**: Bash·PowerShell 명령을 해석해 파일 경로를 알아내려던 방법은 셸 변수·`cd`·Python에서 이어 붙인 이름에 실패하거나 임시 파일을 셌다.
 - **해결**: 명령 속 코드 파일 이름을 찾고 저장소 git 변경 파일 중 이름이 같으며 명령 실행 중 수정된 파일만 센다. 줄 수는 세션 상태의 파일별 git 줄 차이 증가분을 사용한다. `duration_ms`가 없으면 최근 10초를 쓴다. git 호출은 1초 제한, Windows에서는 창을 띄우지 않는다. 빌드·읽기·git checkout/pull/merge/rebase/stash는 세지 않는다. 오류는 조용히 무시한다.
-- **시험**: 수정 전 회귀 시험 2개 실패, 수정 후 `C:/Python313/python.exe -m unittest -v test_direct_work_hook.py` 12개 통과. PR #330 검사는 모두 초록. Claude 실기 요청은 Bash 도구가 자동 권한 검토에서 거부되어 파일?상태값 30?알림을 확인하지 못함.
+- **시험**: 수정 전 회귀 시험 2개 실패, 수정 후 `C:/Python313/python.exe -m unittest -v test_direct_work_hook.py` 12개 통과. PR #330 검사는 모두 초록. `claude -p` 로는 Bash 가 자동 권한 검토에서 거부되어 확인하지 못했고, 총괄이 자기 대화에서 시험 저장소에 heredoc 으로 30줄을 써서 알림이 뜨는 것을 확인함(12-28).
 - → 노하우: `SKILL.md` §총괄의 직접 코드 수정 알림.
 - **관련 파일**: `direct_work_hook.py`, `test_direct_work_hook.py`, `SKILL.md`.
 

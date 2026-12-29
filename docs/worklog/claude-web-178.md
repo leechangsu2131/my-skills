@@ -20,3 +20,4 @@
 - 2026-12-28 08:09 T276 PR 올림 — 아기 화면: 큰 그림 안내·상태 소리·⚙ 3초·연타 무시. 순수 코드 시험 10개 통과(새 3 + ReaderSession 7, kotlinc), build_catalog --check 통과. 앱 빌드·lint 는 PR 자동 검사로, 폰·가상 폰 확인은 T277 때 교사 PC
 - 2026-12-28 10:59 T272 이어받음 (브랜치 task/T272-title-matcher, 앞 — claude-web-185, 총괄 지시) — #315 검토(claude-web-162) 반영: 맞춘 줄 밖에 큰 줄이 남으면 모름, 시험 4개 추가(3개는 고치기 전 실패 확인), TitleMatcherTest 20/20 (kotlinc). 다음: 다른 작업자 재검토·합치기
 - 2026-12-29 09:38 S8 (admin-meeting-board) 시작 (브랜치 task/S8-admin-meeting-board-tv-guide)
+- 2026-12-29 09:40 S8 PR 올림 — 회의판 폰 화면에 TV 연결 안내(admin-meeting-board ISSUE-008). test_function 17개·e2e fault·390/820px 화면 확인 통과 / e2e real 은 Gemini 키가 없어 못 함

@@ -525,6 +525,7 @@ async function collectStudentStatusOnNeis({ today, monthStart, monthEnd }) {
                 end_date: endDate,
                 student,
                 class_name: classLabel(dataset, row),
+                number: text(valueAt(dataset, row, "clsNo"), 8),
                 kind: text(valueAt(dataset, row, type === "결석" ? "abeDclrScNm" : "experLrnScNm"), 40) || `${type} 신청`,
                 status: text(valueAt(dataset, row, "eduActPrcsStsNm"), 30),
                 approval_status: text(valueAt(dataset, row, "atrzStsNm"), 30),
@@ -632,6 +633,7 @@ async function collectStudentStatusOnNeis({ today, monthStart, monthEnd }) {
                 end_date: occurrenceDate,
                 student,
                 class_name: classLabel(dataset, row),
+                number: text(valueAt(dataset, row, "clsNo"), 8),
                 kind: text(valueAt(dataset, row, "latenLrlyDclrScNm"), 40) || "지각·조퇴 신고",
                 status: text(valueAt(dataset, row, "eduActPrcsStsNm"), 30),
                 approval_status: text(valueAt(dataset, row, "atrzStsNm"), 30),
@@ -896,19 +898,51 @@ async function runStudentImport() {
         const today = toIso(now);
         const monthStart = toIso(new Date(now.getFullYear(), now.getMonth(), 1));
         const monthEnd = toIso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+        // 출결부는 고른 달을 읽는다. 맞춰 보려면 결석신고 조회 기간에도 그 달이 들어가야 한다.
+        const ledgerMonth = /^\d{4}-\d{2}$/.test(monthInput.value) ? monthInput.value : today.slice(0, 7);
+        const [ledgerYear, ledgerMm] = ledgerMonth.split("-").map(Number);
+        const ledgerStart = `${ledgerMonth}-01`;
+        const ledgerEnd = toIso(new Date(ledgerYear, ledgerMm, 0));
         const [{ result }] = await chrome.scripting.executeScript({
             target: { tabId: tab.id },
             world: "MAIN",
             func: collectStudentStatusOnNeis,
-            args: [{ today, monthStart, monthEnd }],
+            args: [{
+                today,
+                monthStart: ledgerStart < monthStart ? ledgerStart : monthStart,
+                monthEnd: ledgerEnd > monthEnd ? ledgerEnd : monthEnd,
+            }],
         });
         if (!result?.ok) throw new Error(result?.error || "NEIS 학생 현황을 읽지 못했습니다.");
+        // 신청서 화면을 다 읽은 뒤에 출결부를 읽는다(출결관리 탭을 새로 연다). 실패해도 현황은 저장한다.
+        setStatus(`${Number(ledgerMm)}월 출결부를 읽고 있습니다…`);
+        let ledger;
+        try {
+            [{ result: ledger }] = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                world: "MAIN",
+                func: readAttendanceLedgerOnNeis,
+                args: [{ month: ledgerMonth }],
+            });
+        } catch (error) {
+            ledger = { ok: false, error: error.message };
+        }
+        const errors = [...(result.errors || [])];
+        if (ledger?.ok) result.payload.attendance_ledger = ledger.ledger;
+        else {
+            errors.push(`출결부: ${ledger?.error || "읽지 못했어요."}`);
+            result.payload.errors = [...(result.payload.errors || []), errors.at(-1)];
+        }
         const stored = await chrome.runtime.sendMessage({ type: "STORE_STUDENT_STATUS", payload: result.payload });
         if (!stored?.ok) throw new Error(stored?.error || "학생 현황을 Chrome에 저장하지 못했습니다.");
-        const partial = result.errors?.length
-            ? ` 일부 조회 실패(실패 구역은 이전 자료 유지): ${result.errors.join(" · ")}`
+        if (stored.ledger_error) errors.push(stored.ledger_error);
+        const partial = errors.length
+            ? ` 일부 조회 실패(실패 구역은 이전 자료 유지): ${errors.join(" · ")}`
             : "";
-        setStatus(`${today} · 오늘 출결 신청 ${stored.today_applications}건 · 조회 목록: 결석신고 ${stored.absence_applications}건, 체험학습 ${stored.experiential_applications}건, 지각·조퇴 ${stored.late_early_applications}건 · 출결부 기록 ${stored.attendance}건.${partial}`, Boolean(result.errors?.length));
+        const ledgerNote = stored.ledger_month
+            ? ` ${Number(stored.ledger_month.slice(5))}월 출결부 읽음${stored.ledger_closed ? "(마감됨)" : ""} — 뷰어의 '출결부와 맞춰 보기'에서 확인하세요.`
+            : "";
+        setStatus(`${today} · 오늘 출결 신청 ${stored.today_applications}건 · 조회 목록: 결석신고 ${stored.absence_applications}건, 체험학습 ${stored.experiential_applications}건, 지각·조퇴 ${stored.late_early_applications}건 · 출결부 기록 ${stored.attendance}건.${ledgerNote}${partial}`, Boolean(errors.length));
     } catch (error) {
         setStatus(error.message || "학생 현황을 가져오지 못했습니다.", true);
     } finally {

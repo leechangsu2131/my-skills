@@ -1,4 +1,5 @@
 importScripts("absence-workflow.js");
+importScripts("attendance-ledger.js");
 
 /* 팝업은 다른 곳을 클릭하거나 NEIS 확인창이 뜨면 닫힌다. 결과를 아이콘 배지로도 보여준다. */
 function showAbsenceBadge(status, submittedCount) {
@@ -119,6 +120,9 @@ function normalizeStudentRecords(rows, { attendance = false } = {}) {
             class_name: normalizeText(item?.class_name || item?.className, 30),
             kind,
         };
+        // 출결부와 맞출 때 쓰는 학급 번호(학생 식별번호가 아니다).
+        const number = String(item?.number ?? "").trim();
+        if (/^\d{1,3}$/.test(number)) row.number = String(Number(number));
         if (attendance) {
             const count = Number(item?.count);
             if (!Number.isFinite(count) || count <= 0 || count > 100) return [];
@@ -152,9 +156,29 @@ async function storeStudentStatus(payload) {
         failedSections,
         errors: Array.isArray(payload?.errors) ? payload.errors.map((item) => normalizeText(item, 180)).filter(Boolean) : [],
     };
+    // 출결부: 이번에 못 읽었거나 맞지 않으면 앞에 저장한 것을 그대로 둔다.
+    const applications = [cache.absenceApplications, cache.experientialApplications, cache.lateEarlyApplications];
+    let ledgerError = "";
+    let linked = null;
+    let ledgerRead = false;
+    if (payload?.attendance_ledger) {
+        const built = buildAttendanceLedger(payload.attendance_ledger);
+        const result = built ? linkAttendanceLedger(built, applications) : { error: "읽은 출결부에 학생이 없어 저장하지 않았어요." };
+        linked = result.ledger || null;
+        ledgerRead = Boolean(linked);
+        if (result.error) {
+            ledgerError = `출결부: ${result.error}`;
+            cache.errors.push(normalizeText(ledgerError, 180));
+        }
+    }
+    if (!linked && previous.attendanceLedger) linked = linkAttendanceLedger(previous.attendanceLedger, applications).ledger || previous.attendanceLedger;
+    if (linked) cache.attendanceLedger = linked;
     await chrome.storage.local.set({ [STUDENT_STATUS_KEY]: cache });
     return {
         ok: true,
+        ledger_error: ledgerError,
+        ledger_month: ledgerRead ? linked.month : "",
+        ledger_closed: ledgerRead ? linked.closed : false,
         as_of: cache.asOf,
         attendance: cache.attendance.length,
         absence_applications: cache.absenceApplications.length,

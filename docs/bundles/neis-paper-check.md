@@ -23,8 +23,8 @@
 - ⚠ `fileRefrnId` 는 신청서·보고서·결석신고 27건 모두 빈 값이었다. 붙임이 있다는 그 신청서도 비어 있다. **이 칸으로 붙임이 있다·없다를 판단하지 않는다.**
 - 결석신고 목록(`dsStdntListForAbe`)의 사유는 `abeRsnCn`, 담임의견은 `shlOpiCn`(지금 코드가 `teacher_reason` 으로 읽음), 추가 요청은 `spmDmndCn`. 완결된 것 중 사유가 병명 두 글자뿐인 것도 있다 → **짧다고 경고하지 않는다.**
 - 출결부 화면·칸·함정은 `docs/knowhow/neis.md` §7 '출결관리(일일출결)'와 §3, 이미 실제로 돌아간 읽기·넣기 코드는 `skills/classmanage-semester-grading/scripts/neis_grading.py` 의 `att_month`·`att_put`(공용 코드로 묶지 말고 읽고 옮겨 쓴다). 신청서 화면을 연 뒤에는 출결관리가 `자료권한이 존재하지 않습니다.[CM000]` 를 낸다 → 그 탭을 닫고 다시 연다.
-- 회수: 상신함은 `wam_woapm01_m00`, 단추 `btnBndeRtrvl`(회수), 목록 `dsMain`, 회수할 줄은 `dsBndeRtrvl` 에 담긴다. 행의 `bndeRtrvlPslYn`·`atrzStsCd=1` 일 때만 된다. `btnBfrAtrzDoctRtrcn`(기결문서취소)·`btnDelete`(삭제)는 다른 기능이니 부르지 않는다. 신청 목록의 `artzSn`(철자 그대로)이 상신함 `atrzSn` 과 같은 번호로 보인다 — 값이 실제로 같은지는 T287 에서 확인.
-- 2026-08-26 에 학부모가 "결재가 올라가서 첨부가 안 되고, 새로 내려면 이번 건이 없어져야 한다"고 하셨다 → 회수만으로 고칠 수 있는지, 접수취소가 또 필요한지 모른다(T287).
+- 회수: 상신함은 `wam_woapm01_m00`, 단추 `btnBndeRtrvl`(회수), 목록 `dsMain`, 회수할 줄은 `dsBndeRtrvl` 에 담긴다. 행의 `bndeRtrvlPslYn`·`atrzStsCd=1` 일 때만 된다. `btnBfrAtrzDoctRtrcn`(기결문서취소)·`btnDelete`(삭제)는 다른 기능이니 부르지 않는다. ⚠ 신청 목록의 `artzSn` 은 **비어 있어 못 쓴다**(12-29 확인). 대신 신청 ID(`ousExperLrnAplyId`)가 상신함 행의 `atrzDoctIdfId` 안에 들어 있어 그것으로 정확히 한 건을 찾는다. 상신함에서 줄을 체크하고 회수를 누르면 「선택한 1건을 회수하겠습니까?」가 뜬다(거기까지만 봄, 회수는 안 함). 결석신고 ID 도 그런지는 안 봄.
+- 2026-08-26 에 학부모가 "결재가 올라가서 첨부가 안 되고, 새로 내려면 이번 건이 없어져야 한다"고 하셨다 → 2026-12-29 에도 다른 학부모가 "처리중이라 수정이 안 된다"고 하셨다. 회수만으로 고칠 수 있는지, 접수취소가 또 필요한지 모른다(T287).
 - `attendanceLedger` 의 모양은 `attendance-compare.js` 와 `attendance_compare.test.js` 가 정해 두었다. 그대로 맞춘다.
 
 ## 규칙 (T282)

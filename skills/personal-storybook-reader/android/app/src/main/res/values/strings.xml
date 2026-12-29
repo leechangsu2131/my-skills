@@ -6,7 +6,6 @@
     <string name="finished">다 읽었어요 · 누르면 또 읽어요</string>
     <string name="cannot_play">이 책 소리를 틀 수 없어요</string>
     <string name="need_camera">카메라를 허용해 주세요. 화면을 누르면 다시 물어봐요</string>
-    <string name="need_setup">어른이 먼저 준비해 주세요.\n오른쪽 위 ⚙ 를 꾹 누르세요</string>
     <string name="parent_button">⚙</string>
     <string name="parent_title">어른 화면</string>
     <string name="pick_recordings">드라이브에서 녹음 가져오기</string>

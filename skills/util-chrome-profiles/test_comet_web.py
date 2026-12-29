@@ -4,6 +4,10 @@ import pytest
 import comet_web as c
 from comet_web import Node as N
 
+REAL_RECORD_FAILED = c.web_stop.record_failed
+REAL_RECORD_SUCCESS = c.web_stop.record_success
+REAL_REPEAT_BLOCKED = c.web_stop.repeat_blocked
+
 
 def text(name):
     return N("Text", name)
@@ -87,7 +91,7 @@ def quiet(monkeypatch, tmp_path):
     monkeypatch.setattr(c.web_stop, "blocked", lambda site: None)
     monkeypatch.setattr(c.web_stop, "repeat_blocked", lambda site, prompt: prompt in log["failed"])
     monkeypatch.setattr(c.web_stop, "record_failed", lambda site, prompt: log["failed"].append(prompt))
-    monkeypatch.setattr(c.web_stop, "record_success", lambda site, prompt: (log["ok"].append(prompt), log["failed"].remove(prompt)))
+    monkeypatch.setattr(c.web_stop, "record_success", lambda site, prompt: (log["ok"].append(prompt), log["failed"].remove(prompt) if prompt in log["failed"] else None))
     monkeypatch.setattr(c.web_stop, "human_check", lambda site: log["human"].append(site))
     return log
 
@@ -190,8 +194,93 @@ def test_reading_old_chat_records_nothing_and_sends_nothing(tmp_path, quiet):
 def test_limit_word_in_half_written_answer_does_not_stop_but_a_dead_answer_does(tmp_path):
     assert c.screen_stop(page(done=False)) is None
     fake = Fake([page(answer=para(text("오늘 검색 한도에 도달했습니다")), done=False)])
-    with pytest.raises(c.CometWebError, match="멈췄습니다.*한도에 도달"):
+    with pytest.raises(c.LimitReached, match="멈췄습니다.*한도에 도달"):
         c.run("첫 줄 질문", str(tmp_path / "답.md"), native=fake)
+
+
+def test_confirmed_limit_clears_real_repeat_lock_before_next_account(tmp_path):
+    path = tmp_path / "web-stops.json"
+    REAL_RECORD_FAILED("comet", "확인된 한도 질문", file=path)
+    assert REAL_REPEAT_BLOCKED("comet", "확인된 한도 질문", file=path)
+    REAL_RECORD_SUCCESS("comet", "확인된 한도 질문", file=path)
+    assert not REAL_REPEAT_BLOCKED("comet", "확인된 한도 질문", file=path)
+
+
+def test_refresh_one_profile_preserves_other_profiles_state(tmp_path, monkeypatch):
+    profiles = [{"folder": "Default", "base": "changsu"}, {"folder": "Profile 2", "base": "soyeon"}]
+    monkeypatch.setattr(c, "comet_profiles", lambda: profiles)
+    old_hash = c.email_hash("old account")
+    path = tmp_path / "accounts.json"
+    c.write_account_state({"accounts": {"changsu-1": {"profile": "Default", "email_sha256": old_hash,
+        "last_used": "yesterday", "cooldown_until": None}}, "threads": {}, "limits": {}}, path)
+    class Managed:
+        launched = []
+        def launch(self, _url, profile_directory=None):
+            self.launched.append(profile_directory); return 1
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return "fake current", [("fake second", None)]
+        def close(self, _hwnd): pass
+    native = Managed()
+    aliases = c.refresh_accounts(native, path, only_profile="Profile 2")
+    assert native.launched == ["Profile 2"]
+    assert {x["alias"] for x in aliases} == {"soyeon-1", "soyeon-2"}
+    saved = c.read_account_state(path)["accounts"]
+    assert saved["changsu-1"]["last_used"] == "yesterday"
+
+
+def test_current_account_is_not_selected_again(tmp_path, monkeypatch):
+    email = "fake current"
+    item = {"alias": "changsu-1", "folder": "Default", "hash": c.email_hash(email), "email": email}
+    path = tmp_path / "accounts.json"
+    c.write_account_state({"accounts": {"changsu-1": {"profile": "Default", "email_sha256": item["hash"],
+        "last_used": None, "cooldown_until": None}}, "threads": {}, "limits": {}}, path)
+    class Managed:
+        initial_windows = set()
+        selected = []
+        def launch(self, _url, profile_directory=None): return 7
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return email, []
+        def close(self, _hwnd): pass
+    native = Managed()
+    monkeypatch.setattr(c, "comet_profiles", lambda: [{"folder": "Default", "base": "changsu"}])
+    monkeypatch.setattr(c, "refresh_accounts", lambda *a, **k: [item])
+    monkeypatch.setattr(c, "run", lambda *_a, **_k: "코멧: 답 저장\n대화: https://www.perplexity.ai/session/same")
+    c.ask_account("현재 계정 질문", str(tmp_path / "answer.md"), native=native, state_path=path)
+    assert native.selected == []
+
+
+def test_read_unknown_url_tries_current_account_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(c, "comet_profiles", lambda: [{"folder": "Default", "base": "changsu"}])
+    class Current:
+        def __init__(self): self.launches = []; self.closed = 0
+        def launch(self, url): self.launches.append(url); return 4
+        def account_menu(self, hwnd): return "fake current", []
+        def window_profile(self, hwnd): return "Default"
+        def close(self, hwnd): self.closed += 1
+    native = Current()
+    monkeypatch.setattr(c, "run", lambda *a, **k: "현재 계정에서 읽음")
+    result = c.read_account("https://www.perplexity.ai/session/unknown", str(tmp_path / "out.md"), 60,
+                            native=native, state_path=tmp_path / "empty.json")
+    assert result == "현재 계정에서 읽음"
+    assert native.launches == ["https://www.perplexity.ai/session/unknown"] and native.closed == 1
+
+
+def test_native_press_catches_system_exit_and_uses_must_for_its_idle_window():
+    native = object.__new__(c.Native)
+    class Duet:
+        def idle(self): return 2
+        def quietly(self, hwnd, foreground, act, **kwargs):
+            assert kwargs["must"] is True
+            raise SystemExit("duet protection")
+    class Gui:
+        def GetForegroundWindow(self): return 12
+    class Invoke:
+        def Invoke(self, waitTime=0): pass
+    class Raw:
+        def GetInvokePattern(self): return Invoke()
+    native.duet, native.win32gui, native.opened_windows = Duet(), Gui(), {7}
+    with pytest.raises(c.CometWebError, match="duet protection"):
+        native.press(7, N("Button", raw=Raw()))
 
 
 def test_account_aliases_are_stable_and_store_only_hashes():
@@ -200,6 +289,20 @@ def test_account_aliases_are_stable_and_store_only_hashes():
     second = c.account_aliases(profiles, {"Default": ["fake account alpha", "fake account beta"]})
     assert [(x["alias"], x["hash"]) for x in first] == [(x["alias"], x["hash"]) for x in second]
     assert all("@" not in x["hash"] for x in first)
+
+
+def test_aliases_keep_existing_numbers_when_a_new_account_appears():
+    profiles = [{"folder": "Default", "base": "changsu"}]
+    first = c.account_aliases(profiles, {"Default": ["fake zeta", "fake alpha"]})
+    known = {x["alias"]: {"profile": x["folder"], "email_sha256": x["hash"]} for x in first}
+    expanded = c.account_aliases(profiles, {"Default": ["fake zeta", "fake alpha", "fake beta"]}, known)
+    assert {x["hash"]: x["alias"] for x in first} == {x["hash"]: x["alias"] for x in expanded if x["hash"] in {a["hash"] for a in first}}
+    assert sorted(x["alias"] for x in expanded) == ["changsu-1", "changsu-2", "changsu-3"]
+
+
+def test_soyeon_profile_alias_uses_soyeon_name(monkeypatch):
+    assert c.profile_alias_base("소연", "Profile 2") == "soyeon"
+    assert c.profile_alias_base("Soryeon", "Profile 2") == "soyeon"
 
 
 def test_account_selection_skips_cooldown_and_uses_oldest(tmp_path):
@@ -220,6 +323,13 @@ def test_existing_comet_window_never_switches_its_account():
     assert c.may_switch_account(set(), "account alpha", "account beta")
     assert c.may_switch_account({123}, "account alpha", "account alpha")
     assert not c.may_switch_account({123}, "account alpha", "account beta")
+
+
+def test_only_profile_with_a_person_window_is_blocked():
+    assert not c.may_switch_profile(["Default"], "Default", "alpha", "beta")
+    assert c.may_switch_profile(["Default"], "Profile 2", "alpha", "beta")
+    assert not c.may_switch_profile([""], "Profile 2", "alpha", "beta")
+    assert c.may_switch_profile(["Profile 2"], "Profile 2", "alpha", "alpha")
 
 
 def test_ask_account_restores_original_and_persists_no_email(tmp_path, monkeypatch):

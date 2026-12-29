@@ -18,6 +18,7 @@
 - 공문을 처리했으면 방법(이름·번호 없이)은 그 스킬 문서에, 우리 학교에서 한 일은 업무 폴더 `_업무기록\<연도> <업무> 처리기록.md` 에 적는다([절차](skills/admin-edufine/references/gongmun-handling-workflow.md)).
 
 ## 다른 AI 작업자 관리(오케스트레이션)
+- 총괄이 할 일·맡길 일과 맡길 곳은 [docs/CHIEF.md](docs/CHIEF.md)가 원본이다(어느 폴더에서 열려도 읽히게 PC 마다 `~/.claude/CLAUDE.md` 가 불러옴, 교사 결정 2026-12-29).
 - 총괄은 지시서에 목표·확인한 사실·볼 곳·합격 기준을 쓴다. 맡은 쪽이 고친 것·시험·배움을 제자리에 기록하고, 읽기만 맡은 쪽은 결과 폴더의 `6-배운것.md`에 저장소로 옮길 자리까지 적는다. 총괄은 코드·시험·기록을 점검하고, 틀린 기록은 다시 맡기며 짧으면 직접 고친다.
 - 3D 모형·보고서·한글 문서처럼 잘하는 창이 정해진 일은 [docs/knowhow/specialists.md](docs/knowhow/specialists.md) 표를 먼저 보고 그 창에 맡기거나 이어 간다.
 - 교사가 "현황", "작업자들 어때"라고 하면 `python tools/work_status.py --fetch --md` 로 시작하는 `docs/ORCHESTRATION.md` 0-1 순서를 돈다.

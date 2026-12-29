@@ -673,6 +673,40 @@ def test_skill_in_a_running_bundle_is_left_out_of_s8(repos, monkeypatch):
     ct.bundle_files.cache_clear()
 
 
+def test_bundle_pr_matches_exact_s8_skill_boundary():
+    skills = {"personal-storybook-reader"}
+    args = ("docs/bundles/storybook.md", {"T201"}, set(), skills, [])
+    assert ct.bundle_pr_matches("task/S8-personal-storybook-reader-cover-gear-keyboard", *args)
+    assert not ct.bundle_pr_matches("task/S8-personal-storybook-readerv2", *args)
+    assert not ct.bundle_pr_matches("task/S8-other-personal-storybook-reader", *args)
+
+
+def test_bundle_s8_waits_two_hours_unless_rescue(repos, monkeypatch, capsys):
+    put_bundle(repos)
+    monkeypatch.chdir(repos["a"])
+    ct.bundle_files.cache_clear()
+    seen_limits, picked = [], []
+    monkeypatch.setattr(ct, "peer_step", lambda *a, **k: None)
+    monkeypatch.setattr(ct, "_pick", lambda a, picks, kinds: picked.append((picks, kinds)) or None)
+
+    def evaluate(number, skill, name, limit, for_next=False):
+        if number == "S8":
+            seen_limits.append(limit)
+            return {"action": "takeover" if limit == 0 else "busy", "branches": ["origin/task/S8-personal-storybook-reader-old"]}
+        return {"action": "blocked", "why": "시험에서 막음"}
+
+    monkeypatch.setattr(ct, "evaluate", evaluate)
+    ns = argparse.Namespace(name="w2", grade="R", stale_hours=2.0, check=True, desc=None,
+                            no_peer=False, bundle="그림책", rescue=False)
+    assert ct.run_bundle(ns) == 1
+    assert seen_limits == [2.0] and all(kinds != ("takeover",) for _, kinds in picked)
+    ns.rescue = True
+    assert ct.run_bundle(ns) == 1
+    assert seen_limits == [2.0, 0]
+    assert picked[-1][1] == ("takeover",)
+    ct.bundle_files.cache_clear()
+
+
 def test_bundle_rescues_a_stopped_pr_with_changes_requested(repos, peer, monkeypatch, capsys):
     state, call, now = peer
     for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):

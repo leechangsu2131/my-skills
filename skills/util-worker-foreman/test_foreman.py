@@ -29,6 +29,14 @@ def test_open_card_does_not_open_window_while_screen_locked(monkeypatch):
     assert fm.open_card(here, URL_A) == (here, "")   # 이미 그 대화면 막지 않는다
 
 
+def test_where_manager_off_uses_empty_state(monkeypatch):
+    def off(*args, **kwargs):
+        raise fm.ManagerOff("꺼짐")
+
+    monkeypatch.setattr(fm, "call", off)
+    assert fm.where_manager_state() == {}
+
+
 def test_scene_note_matches_screen_work_without_false_positive_followups():
     alert = "⚠ 화면 일인데 「쓰는 장면」이 없음 — 표를 더하거나(양식 docs/templates/INTENT.md), 필요 없으면 글에 '쓰는 장면: 없음 — 까닭' 한 줄"
     assert fm.scene_note("학생 비밀번호 화면에 확인 칸을 추가해 주세요.") == alert

@@ -6,6 +6,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-078: "어디까지?"가 계정별 확인과 T 가지 수만 세어 남은 일을 놓침 (2026-12-30)
+- **종류**: 상태가 한눈에 안 보임
+- **증상**: 그림책 `--check` 는 8개 중 끝 6·진행 0·남음 2였지만 S8 가지와 PR #340 이 있었다. 사용량 소진·P 일·며칠째 안 잡힌 일도 일 기준으로 묶어 보이지 않았다.
+- **원인**: `run_bundle` 이 `task/T번호-` 만 묶음 일로 봤고, 작업반장에게 묶음별 읽기 전용 요약 명령이 없었다.
+- **해결**: 묶음 스킬과 정확히 맞는 S8 가지·PR 을 인식하고, `where` 가 묶음 진행·남은 일·다음 한마디를 저장소 근거로 출력한다. `--rescue` 는 해당 스킬의 멈춘 S8 가지도 즉시 이어받는다.
+- **관련 파일**: `tools/claim_task.py`, `tests/test_claim_task.py`, `skills/util-worker-foreman/foreman.py`, `test_foreman.py`, `SKILL.md`, `references/commands.md`, `docs/bundles/README.md`
+- **시험**: `tests/test_claim_task.py` 54개, `test_foreman.py` 158개 통과. `where 그림책` 2.33초, `where 수업창` 2.10초. 실제 출력은 작업 보고에 붙임.
+- → 노하우: `KNOWHOW.md` §2(묶음 S8·where)
+
 ### ISSUE-077: 화면 보호기가 켜진 동안 `send`·`open` 이 창만 열고 '사람이 키보드를 쓰는 중일 수 있음'이라 함 (2026-12-29)
 - **종류**: 엉뚱한 까닭 안내
 - **상태**: 🟢 해결(12-29) — 잠긴 화면에서 막고, 화면이 열린 뒤 17:14 에 T206 글이 나간 것까지 확인

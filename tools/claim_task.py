@@ -651,6 +651,16 @@ def row_done(row: dict) -> bool:
     return "완료" in row["status"] or row["no"] in merged_numbers()
 
 
+def bundle_pr_matches(branch: str, bundle_path: str, numbers: set[str], extra: set[int], skills: set[str], files: list[dict]) -> bool:
+    """묶음 T 번호·쪽지·지정 PR·스킬이 정확히 맞는 S8 가지의 PR 만 고른다."""
+    task = re.match(r"task/(T\d+)-", branch)
+    s8 = re.fullmatch(r"task/S8-(.+)", branch)
+    s8_match = bool(s8 and any(s8.group(1) == skill or s8.group(1).startswith(skill + "-") for skill in skills))
+    return (any(f["filename"] == bundle_path for f in files) or
+            bool(task and task.group(1) in numbers) or
+            bool(s8_match))
+
+
 def active_bundle_skills() -> set[str]:
     """아직 할 일이 남은 묶음이 고치는 스킬들."""
     out: set[str] = set()
@@ -708,12 +718,26 @@ def run_bundle(a) -> int:
         if r is not None:
             return r
         if attempt == 0:
+            skills = set(bundle_field(bundle_files()[path], "스킬"))
             def ours(p) -> bool:
-                m = re.match(r"task/(T\d+)-", p.branch)
-                return p.number in extra or any(f["filename"] == path for f in p.files) or bool(m and m.group(1) in numbers)
+                return p.number in extra or bundle_pr_matches(p.branch, path, numbers, extra, skills, p.files)
             r = peer_step(a, only=ours)
             if r is not None:
                 return r
+        # 묶음 스킬 S8 이 이미 있으면 표의 새 일을 주기 전에 같은 일을 이어 간다.
+        skills = set(bundle_field(bundle_files()[path], "스킬"))
+        s8_limit = 0 if getattr(a, "rescue", False) else a.stale_hours
+        s8_plans = [(skill, evaluate(ISSUE_TASK, skill, a.name, s8_limit, for_next=True)) for skill in sorted(skills)]
+        for skill, ev in s8_plans:
+            if ev["action"] == "mine":
+                print(f"✅ {ISSUE_TASK} ({skill}) 는 이미 {a.name} 가 잡은 일이에요(이어서 하세요): {', '.join(ev['branches'])}")
+                return 0
+        pick_s8 = next(((skill, ev) for skill, ev in s8_plans if ev["action"] == "takeover"), None)
+        if pick_s8:
+            skill, ev = pick_s8
+            result = _pick(a, [((ISSUE_TASK, skill), ev)], ("takeover",))
+            if result is not None:
+                return result
         waits, plans = [], []
         for x in left:
             ev = evs[x["no"]]
@@ -810,7 +834,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--not-skill", nargs="+", default=[], metavar="스킬", help="--next 가 고르는 S8 에서 뺄 스킬(다른 사람이 고치는 중일 때)")
     ap.add_argument("--bundle", metavar="부르는 말", help="--next 를 그 묶음(docs/bundles/) 안에서만")
     ap.add_argument("--rescue", action="store_true",
-                    help="--bundle 과 함께: 고칠 것이 달린 남의 PR 을 기다리지 않고 바로 이어받음(쓴 사람이 소진된 것을 책임자가 알 때)")
+                    help="--bundle 과 함께: 고칠 것이 달린 PR 또는 묶음 스킬의 멈춘 S8 가지를 기다리지 않고 이어받음(소진 확인 때)")
     ap.add_argument("--no-peer", action="store_true", help="--next 에서 PR 검토·합치기 단계를 건너뜀")
     a = ap.parse_args(argv)
     try:  # tools/·docs/ 에서 돌려도 pathspec(skills/*, docs/worklog/)이 맞게 저장소 맨 위로(검토 2026-11-28)

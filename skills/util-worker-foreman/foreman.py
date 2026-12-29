@@ -2,6 +2,7 @@
 중간 관리자(Codex·Antigravity)가 쓴 답 초안 가운데 **승인된 것만** 작업자 대화에 보낸다.
 
     python foreman.py brief [--group 투자]     그룹별 작업자 브리핑(열린 창·닫힌 계정 모두, --group 이면 그 그룹만) — 화면 + data_dir/briefs/
+    python foreman.py where [부르는 말]         묶음별 어디까지: 일·진행자·남은 까닭·다음 한마디(읽기 전용, 매니저가 꺼져도 저장소 기준)
     python foreman.py chat <작업자> [--last N]  한 작업자의 대화 글(최근 N개, 기본 6, 열린 창만)
     python foreman.py open <작업자> [--force]   닫힌 계정을 열고 마지막 대화로 옮김(읽으려고) — 사용량 대기 중이면 안 엶
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
@@ -1272,6 +1273,161 @@ def principles(skill_md: Path | None = None) -> str:
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     m = re.search(r"(?ms)^## 작업반장 원칙.*?(?=^## )", text)
     return m.group(0).strip() if m else ""
+
+
+def where_manager_state() -> dict:
+    """매니저가 꺼졌으면 빈 상태로 계속한다 — 저장소 현황은 별도로 읽는다."""
+    try:
+        return call("GET", "/api/state")
+    except ManagerOff:
+        return {}
+
+
+def cmd_where(args: list[str]) -> None:
+    """묶음의 현재 상태를 저장소와 선택적으로 매니저 상태에서 읽는다. 읽기 전용."""
+    import subprocess
+
+    root = Path(__file__).resolve().parents[2]
+    bundle_dir = root / "docs" / "bundles"
+    wanted = " ".join(a for a in args if not a.startswith("--")).strip()
+    notes = []
+    for path in sorted(bundle_dir.glob("*.md")):
+        if path.name == "README.md":
+            continue
+        body = path.read_text(encoding="utf-8")
+        names = [path.stem]
+        names.extend(re.split(r"[,，、]", re.search(r"(?m)^- 부르는 말:\s*(.+)$", body).group(1))
+                     if re.search(r"(?m)^- 부르는 말:\s*(.+)$", body) else [])
+        norm = lambda s: re.sub(r"[\s_-]+", "", s).casefold()
+        if not wanted or any(norm(wanted) == norm(n) for n in names):
+            notes.append((path, body))
+    if wanted and not notes:
+        print(f"묶음 '{wanted}': 모름 — 쪽지를 못 찾음")
+        print("다음 한마디: 묶음 이름을 확인해 주세요")
+        return
+
+    state = where_manager_state()
+    for path, body in notes:
+        import sys as _sys
+        _sys.path.insert(0, str(root / "tools"))
+        import claim_task as ct
+        rows, _ = ct.bundle_rows(body)
+        if not wanted and all(ct.row_done(r) for r in rows):
+            continue
+        refs = {}
+        try:
+            out = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)|%(committerdate:iso-strict)|%(authorname)", "refs/remotes/origin/task/"],
+                                 cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=4)
+            for line in out.stdout.splitlines():
+                branch, _, rest = line.partition("|")
+                stamp, _, author = rest.partition("|")
+                refs[branch.removeprefix("origin/")] = (stamp, author)
+        except (OSError, subprocess.SubprocessError):
+            refs = {}
+        prs = {}
+        try:
+            p = subprocess.run(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,isDraft,author"],
+                               cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=4)
+            if p.returncode == 0:
+                prs = {x.get("headRefName"): x for x in json.loads(p.stdout)}
+                for branch in prs:
+                    refs.setdefault(branch, ("", ""))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        merged = set()
+        try:
+            out = subprocess.run(["git", "branch", "--merged", "origin/main", "--remotes", "--format=%(refname:short)"],
+                                 cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=3)
+            merged = {name.removeprefix("origin/") for name in out.stdout.splitlines()}
+        except (OSError, subprocess.SubprocessError):
+            pass
+        skill_names = ct.bundle_field(body, "스킬")
+        branches = []
+        for branch, stamp in refs.items():
+            tm = re.fullmatch(r"task/(T\d+)-.+", branch)
+            s8 = re.fullmatch(r"task/S8-(.+)", branch)
+            s8_match = bool(s8 and any(s8.group(1) == skill or s8.group(1).startswith(skill + "-") for skill in skill_names))
+            live = prs.get(branch) or branch.removeprefix("origin/") not in merged
+            if live and ((tm and any(r["no"] == tm.group(1) for r in rows)) or s8_match):
+                branches.append((branch, stamp, prs.get(branch)))
+        done = sum(ct.row_done(r) for r in rows)
+        aliases = ct.bundle_field(body, "부르는 말")
+        title = aliases[0] if aliases else path.stem
+        output = []
+        output.append(f"{title}: {len(rows)}개 중 {done}개 끝")
+        active_numbers = set()
+        exhausted = next((c for c in cards(state)
+                          if c.get("kind") == "stopped" and any(
+                              re.sub(r"[\s_-]+", "", word).casefold() in re.sub(r"[\s_-]+", "", str((c.get("work") or {}).get("doing") or "")).casefold()
+                              for word in [path.stem, *aliases])), None)
+        reset = re.search(r"(\d{1,2}:\d{2})\s*풀림", str(exhausted.get("kind_note") or "")) if exhausted else None
+        for branch, stamp, pr in branches:
+            stamp, author = stamp if isinstance(stamp, tuple) else (stamp, "")
+            if branch.startswith("task/T"):
+                no = re.match(r"task/(T\d+)-", branch).group(1)
+                active_numbers.add(no)
+                title_text = next((re.sub(r"[*`]", "", r["what"]).split(" — ")[0] for r in rows if r["no"] == no), no)
+                label_text = f"{title_text} ({no})"
+            else:
+                label_text = f"S8 {branch.removeprefix('task/S8-')}"
+            when = stamp[:16].replace("T", " ") if stamp else "시각 모름"
+            next_step = "다음 내용 확인"
+            owner = author or (pr or {}).get("author", {}).get("login") or "작업자 모름"
+            try:
+                logs = ct.worklog_lines("origin/" + branch)
+                if logs:
+                    owner = logs[-1][0] or owner
+                    m_next = re.search(r"(?:다음|next)\s*[:：]\s*(.+)$", logs[-1][1], re.I)
+                    if m_next:
+                        next_step = re.sub(r"\s+", " ", m_next.group(1)).strip()
+                        if len(next_step) > 35:
+                            next_step = next_step[:34] + "…"
+                    else:
+                        next_step = "일지에 다음 없음"
+            except (OSError, subprocess.SubprocessError):
+                pass
+            marker = f" · PR #{pr['number']}" if pr else ""
+            depleted = (f" · {label(exhausted)} 소진, {reset.group(1)} 풀림"
+                        if exhausted and reset and owner.casefold() in {str(exhausted.get(k) or "").casefold() for k in ("name", "worker", "key")} else "")
+            output.append(f"하는 중: {label_text} — {owner}, {when} · 다음 {next_step}{marker}{depleted}")
+        for row in rows:
+            if ct.row_done(row) or row["no"] in active_numbers:
+                continue
+            title = f"{re.sub(r'[*`]', '', row['what']).split(' — ')[0]} ({row['no']})"
+            prereq = next((n for n in row["after"] if n in {r["no"] for r in rows} and not any(ct.row_done(r) for r in rows if r["no"] == n)), None)
+            if prereq:
+                reason = f"먼저 {prereq} 끝나야 함"
+            elif re.match(r"\s*P\s*·", row["status"]):
+                reason = "이 PC 에서만"
+            elif re.match(r"\s*R\s*·", row["status"]):
+                age = ""
+                match = next((x for x in refs if re.match(rf"task/{re.escape(row['no'])}-", x)), None)
+                if match:
+                    age = " · 진행 기록 있으나 최신 시각 모름"
+                else:
+                    age = " · 아무도 안 잡음"
+                    try:
+                        created = subprocess.run(["git", "log", "-1", "--format=%ct", "origin/main", "--", str(path.relative_to(root))],
+                                                 cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=2)
+                        if created.stdout.strip().isdigit() and datetime.fromtimestamp(int(created.stdout.strip())).date() < datetime.now().date():
+                            days = max(1, (datetime.now().date() - datetime.fromtimestamp(int(created.stdout.strip())).date()).days)
+                            age = f" · {days}일째 아무도 안 잡음"
+                        else:
+                            age = " · 시작 시각 모름, 아무도 안 잡음"
+                    except (OSError, subprocess.SubprocessError, ValueError):
+                        age = " · 며칠째 모름, 아무도 안 잡음"
+                reason = "웹에서 됨" + age
+            else:
+                reason = "모름"
+            output.append(f"남음: {title} — {reason}")
+        alias = aliases[0] if aliases else path.stem
+        command = f"사용량 남은 창에 '{alias} 묶음 이어서'"
+        if exhausted:
+            command += f" — {label(exhausted)} 것은 이어받게 --rescue"
+        output.append("다음 한마디: " + command)
+        if len(output) > 10:
+            output = output[:8] + [f"… {len(output)-9}개 일은 더 남음", output[-1]]
+        print("\n".join(output))
 
 
 def cmd_brief(args: list[str]) -> None:
@@ -3121,7 +3277,7 @@ def main(argv: list[str]) -> None:
         except (AttributeError, ValueError):
             pass
     load_env()
-    commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send, "done": cmd_done,
+    commands = {"brief": cmd_brief, "where": cmd_where, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send, "done": cmd_done,
                 "next": cmd_next, "after": cmd_after,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,

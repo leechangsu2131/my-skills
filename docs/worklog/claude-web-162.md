@@ -95,3 +95,4 @@
 - 2026-12-28 10:51 T275 시작 (브랜치 task/T275-review-screen, 선생님 지시. TASKS P 절은 아직 main 에 없음)
 - 2026-12-28 10:53 T275 PR 올림 — 확인 화면 ReviewActivity(맞아요·다른 책·새로 녹음·PC 에 맡기기·버리기), build_catalog --check·XML 읽기 확인. 앱 빌드·lint 는 PR 자동 검사(이 환경은 안드로이드 저장소 막힘), 폰에서는 안 봄 / 다음: 다른 창이 검토·합치기
 - 2026-12-29 14:05 T282 시작 (브랜치 task/T282-work)
+- 2026-12-29 14:07 T282 합칠 준비 — submit-check.js 판단 함수·학부모 글, node --test 모두 통과, build_catalog --check 통과 / 다음: PR

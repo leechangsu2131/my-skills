@@ -265,6 +265,104 @@ def test_read_unknown_url_tries_current_account_once(tmp_path, monkeypatch):
     assert native.launches == ["https://www.perplexity.ai/session/unknown"] and native.closed == 1
 
 
+@pytest.mark.parametrize("target_is_current,person_profiles,expected_switches", [
+    (True, [], []),
+    (False, [], ["fake target", "fake current"]),
+])
+def test_read_known_thread_uses_menu_email_and_restores_profile_account(
+        tmp_path, monkeypatch, target_is_current, person_profiles, expected_switches):
+    current, target = "fake current", "fake target"
+    wanted = target
+    path = tmp_path / "accounts.json"
+    c.write_account_state({"accounts": {
+        "soyeon-1": {"profile": "Profile 2", "email_sha256": c.email_hash(wanted)},
+    }, "threads": {"https://www.perplexity.ai/session/known": {"alias": "soyeon-1"}}}, path)
+
+    class Managed:
+        initial_windows = {10} if person_profiles else set()
+        selected = []
+        account = wanted if target_is_current else current
+        def launch(self, _url, profile_directory=None): assert profile_directory == "Profile 2"; return 20
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return self.account, [(target, None)]
+        def window_profile(self, hwnd): assert hwnd == 10; return person_profiles[0]
+        def select_account(self, _hwnd, email): self.selected.append(email); self.account = email
+        def close(self, _hwnd): pass
+
+    native = Managed()
+    monkeypatch.setattr(c, "run", lambda *_a, **_k: "읽은 대화")
+    result = c.read_account("https://www.perplexity.ai/session/known", str(tmp_path / "out.md"), 60,
+                            native=native, state_path=path)
+    assert result == "읽은 대화"
+    assert native.selected == expected_switches
+    assert native.account == (wanted if target_is_current else current)
+
+
+def test_read_known_thread_does_not_switch_profile_in_use(tmp_path):
+    path = tmp_path / "accounts.json"
+    c.write_account_state({"accounts": {
+        "soyeon-1": {"profile": "Profile 2", "email_sha256": c.email_hash("fake target")},
+    }, "threads": {"https://www.perplexity.ai/session/known": {"alias": "soyeon-1"}}}, path)
+    class Managed:
+        initial_windows = {10}
+        def launch(self, *_a, **_k): return 20
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return "fake current", [("fake target", None)]
+        def window_profile(self, _hwnd): return "Profile 2"
+        def select_account(self, *_a): raise AssertionError("선생님 사용 중인 프로필을 바꾸면 안 됨")
+        def close(self, _hwnd): pass
+    with pytest.raises(c.NotSent, match="사용 중"):
+        c.read_account("https://www.perplexity.ai/session/known", str(tmp_path / "out.md"), 60,
+                        native=Managed(), state_path=path)
+
+
+def test_damaged_question_is_not_sent(tmp_path, monkeypatch):
+    launched = []
+    monkeypatch.setattr(c, "Native", lambda: type("Never", (), {"__init__": lambda self: launched.append(1)})())
+    with pytest.raises(c.NotSent, match="질문 파일의 글자가 깨져 있습니다. UTF-8 로 다시 저장해 주세요"):
+        c.ask_account("?? ????? ?? ?? ??? ??", str(tmp_path / "out.md"))
+    assert launched == []
+
+
+@pytest.mark.parametrize("chosen,expected_runs", [("", ["fake second"]), ("changsu-1", [])])
+def test_missing_menu_account_skips_only_automatic_candidate(tmp_path, monkeypatch, chosen, expected_runs):
+    first, second, current = "fake first", "fake second", "fake current"
+    aliases = [
+        {"alias": "changsu-1", "folder": "Default", "hash": c.email_hash(first), "email": first},
+        {"alias": "changsu-2", "folder": "Default", "hash": c.email_hash(second), "email": second},
+    ]
+    path = tmp_path / "accounts.json"
+    c.write_account_state({"accounts": {item["alias"]: {
+        "profile": item["folder"], "email_sha256": item["hash"], "last_used": None,
+    } for item in aliases}, "threads": {}, "limits": {}}, path)
+
+    class Managed:
+        initial_windows = set()
+        selected = []
+        account = current
+        def launch(self, _url, profile_directory=None): return 88
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return self.account, [(second, None)]
+        def _collapse_account_menu(self, _hwnd): pass
+        def select_account(self, _hwnd, email): self.selected.append(email); self.account = email
+        def close(self, _hwnd): pass
+
+    native = Managed()
+    monkeypatch.setattr(c, "refresh_accounts", lambda *_a, **_k: [aliases[1]])
+    runs = []
+    def fake_run(*_a, **kwargs):
+        runs.append(kwargs["account_email"])
+        return "코멧: 답 저장\n대화: https://www.perplexity.ai/session/fallback"
+    monkeypatch.setattr(c, "run", fake_run)
+    if chosen:
+        with pytest.raises(c.NotSent, match="선택한 계정을 화면에서 찾지 못했습니다"):
+            c.ask_account("질문", str(tmp_path / "answer.md"), chosen=chosen, native=native, state_path=path)
+    else:
+        c.ask_account("질문", str(tmp_path / "answer.md"), native=native, state_path=path)
+    assert runs == expected_runs
+    assert native.account == current
+
+
 def test_native_press_catches_system_exit_and_uses_must_for_its_idle_window():
     native = object.__new__(c.Native)
     class Duet:
@@ -317,12 +415,6 @@ def test_account_selection_skips_cooldown_and_uses_oldest(tmp_path):
     state["accounts"]["soryeon-1"]["cooldown_until"] = (now + c.dt.timedelta(hours=2)).isoformat()
     state["accounts"]["changsu-1"]["cooldown_until"] = (now + c.dt.timedelta(hours=2)).isoformat()
     assert c.choose_accounts(aliases, state, now=now) == []
-
-
-def test_existing_comet_window_never_switches_its_account():
-    assert c.may_switch_account(set(), "account alpha", "account beta")
-    assert c.may_switch_account({123}, "account alpha", "account alpha")
-    assert not c.may_switch_account({123}, "account alpha", "account beta")
 
 
 def test_only_profile_with_a_person_window_is_blocked():

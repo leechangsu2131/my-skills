@@ -538,6 +538,14 @@ lf.form.gfnOpenMenu(menuId);
 
 ## 🟢 해결됨
 
+### ISSUE-020: 문서등록대장에서 결과 공문 문서 ID 조회 및 본문·붙임 뒤에서 받기 (2026-12-29)
+- **상태**: 🟢 해결
+- **증상**: 다른 부서가 대외 대회 수상 명단을 요청해 결과 공문을 찾아 본문·붙임을 받아야 했는데, 본문 클릭은 WXSClient 네이티브 뷰어라 자동화로 읽을 수 없었다. 제목에도 '입상' 대신 '결과'·'상장 수령'으로 와 검색어를 놓치기 쉽고, ISSUE-010 은 결재대기·공람대기 기준이라 문서등록대장 호출 함수가 달랐다.
+- **해결**: `s1.py` 로 배경 탭(`cdp_tab.Tab`, 포커스 에뮬레이션 켬)에서 업무관리(`A00AA`) 전환 → `gfnOpenMenu('A00AAB0107001')` → `#basicReportDe`·`#basicSj`·`#searchDocBtn` 조회했다. 제목 링크의 `onclick` 은 비어 있어(`s1.py` 출력 끝 `##` 뒤가 빈칸), `inspect_doc.py` 로 `#tbList tbody tr` 의 행 HTML 을 꺼내 `doCallDocInfoWndExtra(…)` 에 든 문서 ID 와 행 순번(`ix`)을 찾았다. `download_docs.py` 로 `doCallDocInfoWndExtra(doc_id, ix, 2, '1,2,3,7,8,9,10', '')` → `apprInfoWnd` 의 `showInfo('/cz/cb/viw/retrieveAtchmnfl.do','11')` → 재귀 탐색한 `/Atchmnfl/i` 프레임에서 `fetch('/bms/cz/cb/viw/retrieveViwAtchmnfl.do', POST)`(본문 `FTYPE='01'`, `OBJID=g_docId[:-3]+'001'` / 첨부 `FTYPE='100'`, `input[name=attachInfo]`)로 base64 를 받아 저장했다.
+- **주의**: `download_docs.py` 안에는 경로(`S` 는 당시 임시 폴더, `OUT` 은 `Downloads\공문`), 파일명 접두어, 조회 대상(검색어·문서 ID·순번 등)이 박혀 있어 재사용할 때 고쳐 써야 한다(기존 파일은 건너뜀). 메뉴·조회·팝업 호출은 `setTimeout` 으로 띄우고, `klef.txt` 의 탭 ID 는 그 크롬 세션에서만 유효하다. 지역 예선과 도 대회 공문은 따로 오며, 공문에 학년만 있으면 학반은 다른 자료로 확인하고, 학생선수가 단체·협회로 나간 대회 결과는 학교로 오지 않는다.
+- **관련 파일**: `my-skills-data\admin-edufine\gongmun-fetch-1229\`(`s1.py`, `inspect_doc.py`, `download_docs.py`), `skills\_shared\cdp_tab.py`
+- → 노하우: `references/gongmun-handling-workflow.md` ('공문 찾기', '대외 수상 명단을 달라고 할 때')
+
 ### ISSUE-019: 사업비 정산 서식의 「지출실적조회(지출결의)」 값을 담당교사 메뉴에서 읽기 (2026-12-23)
 - **상태**: 🟢 해결
 - **증상**: 서식 안내는 `지출관리 > 지출장부 > 지출현황 > 지출실적조회` 인데 교사 계정에는 지출관리 메뉴가 없다. ISSUE-016 CSV 의 `업무유형`·`진행상태`(일반 / 지출결의결재완료)는 품의 화면 표기라 이 서식 값(지출 / 지급확정)과 다르다.

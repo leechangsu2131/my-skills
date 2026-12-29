@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -43,6 +42,7 @@ class ReviewActivity : AppCompatActivity() {
     private var shown = emptyList<Book>()
     /** [나중에] 를 누른 것. 이번에는 다시 보이지 않는다. */
     private val later = HashSet<String>()
+    private lateinit var search: SearchBox
 
     /** [새로 녹음] 을 누르기 전에 있던 책. 돌아와서 새로 생긴 책을 안다. */
     private var recordingFor: String? = null
@@ -68,6 +68,12 @@ class ReviewActivity : AppCompatActivity() {
         ui.later.setOnClickListener { current?.let { later += it.id }; next() }
         ui.back.setOnClickListener { showPicking(false) }
         ui.search.doAfterTextChanged { filter() }
+        // 찾는 동안에는 사진을 작게 줄이고 설명 글을 접는다.
+        search = SearchBox(ui.search, ui.searchClose, ui.screen) { searching ->
+            ui.photo.shrinkWhile(searching, 1f)
+            ui.status.visibility = if (searching) View.GONE else View.VISIBLE
+            ui.readText.visibility = ui.status.visibility
+        }
         ui.books.setOnItemClickListener { _, _, position, _ -> if (!busy) link(shown[position].title) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -163,8 +169,8 @@ class ReviewActivity : AppCompatActivity() {
         picking = value
         ui.picking.visibility = if (value) View.VISIBLE else View.GONE
         ui.actions.visibility = if (value) View.GONE else View.VISIBLE
-        if (!value) keyboard().hideSoftInputFromWindow(ui.search.windowToken, 0)
-        ui.search.text.clear()
+        ui.searchRow.visibility = if (value) View.VISIBLE else View.GONE
+        search.stop()
         filter()
     }
 
@@ -178,7 +184,7 @@ class ReviewActivity : AppCompatActivity() {
     private fun link(title: String) {
         val item = current ?: return
         if (busy) return
-        keyboard().hideSoftInputFromWindow(ui.search.windowToken, 0)
+        search.stop()
         work {
             val inbox = captureInbox()
             val saved = inbox.confirm(item.id, title, library.covers)
@@ -273,8 +279,6 @@ class ReviewActivity : AppCompatActivity() {
             .setOnCancelListener { next() }
             .show()
     }
-
-    private fun keyboard() = getSystemService(InputMethodManager::class.java)
 
     private companion object {
         const val STATE_RECORDING = "recordingFor"

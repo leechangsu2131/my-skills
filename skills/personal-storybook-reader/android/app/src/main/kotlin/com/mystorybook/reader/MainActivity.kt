@@ -2,6 +2,7 @@ package com.mystorybook.reader
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -13,15 +14,13 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
-import android.widget.EditText
 import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.Toast
 import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDialog
 import androidx.core.widget.doAfterTextChanged
 import com.mystorybook.reader.core.Action
 import com.mystorybook.reader.core.Book
@@ -41,6 +40,7 @@ import com.mystorybook.reader.core.without
 import com.mystorybook.reader.core.TapGuard
 import com.mystorybook.reader.core.ToddlerSound
 import com.mystorybook.reader.databinding.ActivityMainBinding
+import com.mystorybook.reader.databinding.DialogPickBookBinding
 import org.opencv.android.OpenCVLoader
 import kotlin.concurrent.thread
 
@@ -61,7 +61,7 @@ class MainActivity : AppCompatActivity() {
     /** 이번에 고치며 읽는 동안 고치기 전 것을 이미 남긴 녹음. */
     private val backedUp = HashSet<String>()
     /** [다른 책이에요] 를 고르는 중에는 카메라가 본 것으로 바꾸지 않는다. */
-    private var picking: AlertDialog? = null
+    private var picking: Dialog? = null
     @Volatile private var wantShot = false
     @Volatile private var shot: ByteArray? = null
     private val sounds = ToddlerSounds()
@@ -329,31 +329,30 @@ class MainActivity : AppCompatActivity() {
         if (paused) { session.onTap(); narrator.pause() }
         show()
         var shown = books
-        val search = EditText(this).apply { setHint(R.string.search_hint); isSingleLine = true }
-        val list = ListView(this)
+        val dialog = AppCompatDialog(this, R.style.Theme_Storybook)
+        val pick = DialogPickBookBinding.inflate(layoutInflater)
+        dialog.setContentView(pick.root)
         fun fill() {
-            shown = books.matching(search.text.toString())
-            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.title })
+            shown = books.matching(pick.search.text.toString())
+            pick.books.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.title })
         }
-        search.doAfterTextChanged { fill() }
+        pick.search.doAfterTextChanged { fill() }
         fill()
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(search); addView(list) }
         val resume = {
             picking = null; wantShot = false
             if (paused) session.onTap()?.let(::run)
             show()
         }
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.fix_book).setView(box)
-            .setNegativeButton(R.string.cancel) { d, _ -> d.cancel() }
-            .setOnCancelListener { resume() }
-            .create()
-        list.setOnItemClickListener { _, _, position, _ ->
+        pick.cancel.setOnClickListener { dialog.cancel() }
+        dialog.setOnCancelListener { resume() }
+        pick.books.setOnItemClickListener { _, _, position, _ ->
             val book = shown[position]
             dialog.dismiss()
             confirmCover(wrong, book)
         }
         picking = dialog
         dialog.show()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     private fun confirmCover(wrong: String, book: Book) {

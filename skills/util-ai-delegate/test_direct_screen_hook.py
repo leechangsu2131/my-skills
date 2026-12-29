@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -122,11 +123,13 @@ class DirectScreenHookTests(unittest.TestCase):
         script = self.root / "run.py"; script.write_text("import requests\nurl='http://localhost:9222/json'; requests.get(url); site='neis.go.kr'", encoding="utf-8")
         obj = payload(f"python '{script}'", cwd=str(self.root))
         proc = subprocess.run([sys.executable, str(HERE / "direct_screen_hook.py")], input=json.dumps(obj),
-                              text=True, capture_output=True, encoding="utf-8", cwd=self.root, timeout=2)
+                              text=True, capture_output=True, encoding="utf-8", cwd=self.root, timeout=10,
+                              env={k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")})
         output = json.loads(proc.stdout)
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(output["hookSpecificOutput"]["hookEventName"], "PreToolUse")
         self.assertEqual(output["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("로컬 작업자", output["hookSpecificOutput"]["permissionDecisionReason"])
 
 
 if __name__ == "__main__":

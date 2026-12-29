@@ -220,4 +220,6 @@ def main(raw: str | None = None, state_dir: Path | None = None) -> str:
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdin, sys.stdout):   # 윈도 기본(cp949)이면 안내 글이 깨진다
+        stream.reconfigure(encoding="utf-8", errors="replace")
     print(main())

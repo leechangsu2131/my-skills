@@ -97,6 +97,10 @@ def test_parent_room_is_chosen(title):
     (["김민 학생", "김민서 학부모"], "student_only"),
     (["김민 학부모", "김민 학부모 (2반)"], "unsure"),  # 모양을 모르는 같은 이름 방
     (["3반 김민 모임"], "unsure"),
+    (["김민 학부모(별명1)", "김민 학부모(별명2)"], "many"),   # 같은 학생, 별명이 다른 두 분
+    (["김민 학부모(별명)", "김민 학부모(별명)"], "many"),
+    (["김민서 학부모(별명)"], "partial"),
+    (["김민(별명)"], "unsure"),                        # 학생 방인지 학부모 방인지 모름
     ([], "none"),
 ])
 def test_doubtful_recipient_is_not_written_to(titles, code):
@@ -377,6 +381,30 @@ def test_no_chrome_tells_what_to_do(monkeypatch):
     assert e.value.code == "no_chrome" and "launch_chrome_hiclass.bat" in e.value.message
 
 
+# ── 실제 목록 모양: 「이름 학부모(별명)」, 머리글 「이름 학부모 (별명)」 ──
+
+@pytest.mark.parametrize("title", ["학생A 학부모(별명)", "학생A 어머니(별 명)", "학생A 학부모(별(1))"])
+def test_nickname_room(title):
+    head = title.replace("(", " (", 1)
+    screen = FakeScreen("학생A 학생(별명)", "학생AB 학부모(별명)", "학생B 학부모(학생A)", title, head={3: head})
+    assert so.fill(screen, "학생A", BODY)["to"] == title
+    assert so.send(screen, so.CONFIRM)["status"] == "sent"
+
+
+def test_header_with_another_nickname():
+    screen = FakeScreen("학생A 학부모(별명1)", head={0: "학생A 학부모 (별명2)"})
+    assert blocked(so.fill, screen, "학생A", BODY) == "header"
+    assert screen.drafts == {}
+
+
+def test_other_parent_appears_after_fill():
+    screen = FakeScreen("학생A 학부모(별명1)")
+    so.fill(screen, "학생A", BODY)
+    screen.titles.append("학생A 학부모(별명2)")
+    assert blocked(so.send, screen, so.CONFIRM) == "room_list"
+    assert screen.presses == 0
+
+
 # ── 화면 읽기(Screen) — 가짜 driver ──
 
 class El:
@@ -397,6 +425,9 @@ class El:
 
     def click(self):
         self.clicks += 1
+
+    def is_enabled(self):
+        return True
 
     def send_keys(self, key):
         self.keys.append(key)
@@ -445,3 +476,65 @@ def test_shown_leaves_out_list_previews():
     d = Driver(kids={".profile-info-wrap": [row]})
     d.page = "학생A 학부모\n확인 부탁드립니다\n확인 부탁\n드립니다"
     assert so.Screen(d).shown("확인 부탁드립니다") == 1
+
+
+class DivHiTalk(Driver):
+    """실제 모양: 글 칸이 DIV 라 그 글이 화면 글(innerText)에 섞이고, 칸이 비면 '보내기'가 꺼진다."""
+
+    def __init__(self, history=(), delivers=True):
+        super().__init__()
+        self.head, self.box, self.log, self.delivers = El(), El(), list(history), delivers
+        row = El("학생A 학부모(별명)\n지난 대화", kids={".name": [El("학생A 학부모(별명)")]})
+        row.click = lambda: setattr(self.head, "text", "학생A 학부모 (별명)")
+        self.button = El("보내기")
+        self.button.is_enabled = lambda: bool(self.box.text.strip())
+        self.button.click = self.press
+        self.kids = {".profile-info-wrap": [row], ".chatting-opponent-info p": [self.head],
+                     "//button[contains(., '보내기')]": [self.button]}
+
+    def press(self):
+        if self.delivers:
+            self.log.append(self.box.text)
+        self.box.text = "\n"          # 비운 뒤에도 빈 줄 하나가 남음
+
+    def execute_script(self, script, *args):
+        if script == so.INSERT_JS:
+            args[0].text = args[1]
+        elif script == so.CLEAR_JS:
+            args[0].text = ""
+        elif script == "return arguments[0].innerText":
+            return args[0].text
+        elif "document.body.innerText" in script:
+            return "\n".join(["학생A 학부모(별명)", "지난 대화", *self.log, self.box.text, "보내기"])
+
+
+def div_screen(monkeypatch, **kw):
+    d = DivHiTalk(**kw)
+    monkeypatch.setattr(so.hs, "find_chat_input", lambda driver: d.box)
+    screen = so.Screen(d)
+    screen.search = lambda name: True
+    screen.clear_search = lambda: None
+    return d, screen
+
+
+@pytest.mark.parametrize("history", [(), (BODY, BODY)])     # 같은 문구가 전에도 두 번 있었음
+def test_div_box_delivery_is_confirmed(monkeypatch, history):
+    d, screen = div_screen(monkeypatch, history=history)
+    so.fill(screen, "학생A", BODY)
+    assert so.send(screen, so.CONFIRM)["status"] == "sent"
+    assert d.log == [*history, BODY]
+
+
+def test_div_box_emptied_but_not_delivered(monkeypatch):
+    d, screen = div_screen(monkeypatch, history=(BODY,), delivers=False)
+    so.fill(screen, "학생A", BODY)
+    assert so.send(screen, so.CONFIRM)["status"] == "unknown"
+
+
+def test_disabled_button_is_blocked_not_unknown(monkeypatch):
+    d, screen = div_screen(monkeypatch)
+    so.fill(screen, "학생A", BODY)
+    d.button.is_enabled = lambda: False
+    assert blocked(so.send, screen, so.CONFIRM) == "button_off"
+    d.button.is_enabled = lambda: True
+    assert so.send(screen, so.CONFIRM)["status"] == "sent"     # 다음에 maybe_sent 로 막히지 않음

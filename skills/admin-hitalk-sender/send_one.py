@@ -43,6 +43,18 @@ LOCK_STALE_SEC = 600
 PARENT = r"(?:학부모님|학부모|보호자|어머님|어머니|아버님|아버지|엄마|아빠)"
 
 
+# contenteditable 칸: 값만 바꾸면 '보내기'가 안 켜져 execCommand 로 넣는다. 줄은 하나씩(통째로 넣으면 빈 줄이 늘어남).
+# 끝에 이어 쓰므로 늦게 뜬 쓰던 글이 있어도 덮지 않는다. Enter 를 치지 않아 쓰다가 나가는 일이 없다.
+INSERT_JS = """const box = arguments[0]; box.focus(); if (document.activeElement !== box) return;
+const sel = window.getSelection(); sel.selectAllChildren(box); sel.collapseToEnd();
+arguments[1].split('\\n').forEach((line, i) => {
+  if (i) document.execCommand('insertLineBreak');
+  if (line) document.execCommand('insertText', false, line);
+});"""
+CLEAR_JS = """const box = arguments[0]; box.focus(); if (document.activeElement !== box) return;
+window.getSelection().selectAllChildren(box); document.execCommand('delete');"""
+
+
 class Blocked(Exception):
     """보내지 않고 멈춤. code 는 부르는 쪽(T289)용, message 는 선생님이 읽는 글."""
 
@@ -66,13 +78,17 @@ def clean_body(text: str) -> str:
 def same_text(draft: str, body: str) -> bool:
     def lines(t):
         t = (t or "").replace("\r\n", "\n").replace("\xa0", " ")
-        return [ln.rstrip() for ln in t.strip().split("\n")]
+        return [re.sub(r" +", " ", ln).rstrip() for ln in t.strip().split("\n")]
     return lines(draft) == lines(body)
 
 
 def classify(title: str, name: str) -> str:
-    """대화방 제목 → parent(이 학생의 학부모) / student / unsure(같은 이름인데 모양을 모름) / other."""
+    """대화방 제목 → parent(이 학생의 학부모) / student / unsure(같은 이름인데 모양을 모름) / other.
+
+    목록 모양은 「이름 학부모(별명)」(2026-12-29 학교 PC). '학부모'에 붙은 괄호만 별명으로 보고 떼고 본다
+    (띄어 쓴 괄호는 모르는 모양). 별명이 다른 학부모 둘은 둘 다 parent 라 pick_room 이 고르지 않는다."""
     t = " ".join((title or "").split())
+    t = re.sub(rf"({PARENT}|학생)\(.*\)$", r"\1", t)
     n = re.escape(name)
     if re.fullmatch(rf"{n}\s*(?:학생\s*)?(?:{PARENT}|\(\s*{PARENT}\s*\)|\[\s*{PARENT}\s*\])", t):
         return "parent"
@@ -153,13 +169,21 @@ class Screen:
             return None
         if box.tag_name.lower() == "textarea":
             return box.get_attribute("value") or ""
-        return box.text or ""
+        return self.d.execute_script("return arguments[0].innerText", box) or ""
 
     def type(self, text: str) -> None:
-        hs.type_message_with_newlines(self.d, hs.find_chat_input(self.d), text)
+        box = hs.find_chat_input(self.d)
+        if box.tag_name.lower() == "textarea":
+            hs.type_message_with_newlines(self.d, box, text)
+        else:
+            self.d.execute_script(INSERT_JS, box, text)
 
     def clear_draft(self) -> None:
-        hs.clear_chat_input(self.d)
+        box = hs.find_chat_input(self.d)
+        if box.tag_name.lower() == "textarea":
+            hs.clear_chat_input(self.d, box)
+        else:
+            self.d.execute_script(CLEAR_JS, box)
 
     def clear_search(self) -> None:
         hs.clear_search(self.d)
@@ -171,6 +195,8 @@ class Screen:
         if len(buttons) > 1:
             raise Blocked("send_button", "'보내기' 단추가 여러 개라 누르지 않았습니다.")
         if buttons:
+            if not buttons[0].is_enabled() or buttons[0].get_attribute("aria-disabled") == "true":
+                raise Blocked("button_off", "'보내기' 단추가 꺼져 있어 보내지 않았습니다. 하이톡의 글 쓰는 칸을 확인해 주세요.")
             return buttons[0].click
         box = hs.find_chat_input(self.d)
         if not box:
@@ -178,10 +204,14 @@ class Screen:
         return lambda: box.send_keys("\ue007")      # Keys.ENTER
 
     def shown(self, body: str) -> int:
-        """대화 화면에 이 글이 몇 번 보이나 (왼쪽 목록의 미리보기는 뺌)."""
+        """대화 화면에 이 글이 몇 번 보이나 (왼쪽 목록의 미리보기와 글 쓰는 칸은 뺌)."""
         key = squash(body)
         page = squash(self.d.execute_script("return document.body.innerText") or "")
-        return page.count(key) - sum(squash(r.text).count(key) for r in self._rows())
+        elsewhere = [r.text for r in self._rows()]
+        box = hs.find_chat_input(self.d)
+        if box and box.tag_name.lower() != "textarea":      # DIV 칸의 글은 화면 글에 섞여 나온다
+            elsewhere.append(self.draft())
+        return page.count(key) - sum(squash(t).count(key) for t in elsewhere)
 
 
 # ──────────────────────────── 기록 ────────────────────────────
@@ -330,7 +360,12 @@ def send(screen, confirm: str) -> dict:
         refuse_repeat(state["key"])
 
     def check():
-        if sum(squash(t) == squash(room) for t, _ in screen.rooms()) != 1:
+        titles = [t for t, _ in screen.rooms()]
+        try:                                 # 그새 별명이 다른 학부모가 더 보여도 멈춘다
+            same = squash(titles[pick_room(titles, state["student"])]) == squash(room)
+        except Blocked:
+            same = False
+        if not same:
             raise Blocked("room_list", "왼쪽 목록에서 받는 분 방이 하나로 보이지 않습니다. fill 부터 다시 하세요.")
         if not in_room(screen, room):
             raise Blocked("room_changed", "채운 뒤 다른 대화방으로 바뀌었습니다. 보내지 않았습니다.")
@@ -349,7 +384,8 @@ def send(screen, confirm: str) -> dict:
         raise
 
     def confirmed():
-        return in_room(screen, room) and screen.draft() == "" and screen.shown(body) > before
+        draft = screen.draft()
+        return in_room(screen, room) and draft is not None and not draft.strip() and screen.shown(body) > before
 
     try:
         press()

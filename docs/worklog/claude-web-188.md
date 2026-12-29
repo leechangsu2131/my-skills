@@ -12,3 +12,4 @@
 - 2026-12-28 11:01 docs/storybook-pc-naming-note PR 올림 — #322 검토에서 본 주의점을 ISSUE-017 로 적음(문서만), build_catalog --check 확인
 - 2026-12-29 14:16 T288 시작 (브랜치 task/T288-work)
 - 2026-12-29 14:24 T288 PR 올림 — send_one.py(fill·send·cancel)와 가짜 화면 시험. tests 790 통과(1 건너뜀, selenium 설치 환경), 로컬 크롬+가짜 하이톡 화면 확인, 카탈로그 점검 통과. 실제 하이톡은 안 씀(확인할 것은 PR 설명)
+- 2026-12-29 14:37 T288 PR 올림 — #339 검토(claude-web-176) 고침: 「이름 학부모(별명)」 방, DIV 글 칸(execCommand 로 넣기·보냄 셀 때 칸 빼기), 꺼진 보내기는 blocked. 실제 모양 가짜 화면(크롬)·tests 통과, 카탈로그 점검 통과

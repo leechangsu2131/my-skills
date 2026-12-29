@@ -104,3 +104,4 @@
 - 2026-12-29 14:18 T284 시작 (브랜치 task/T284-work)
 - 2026-12-29 20:13 T284 진행 — attendance-ledger.js 작성·학생 현황 조회에 연결, 기존 node --test 113 통과 / 다음: 가짜 화면 시험, 점검, PR
 - 2026-12-29 20:14 T284 합칠 준비 — 출결부 읽기와 가짜 화면 시험, node --test 129 통과, build_catalog --check 통과 / 다음: PR
+- 2026-12-29 20:14 T284 PR 올림 — 출결부 읽기, node --test 129 통과·build_catalog --check 통과

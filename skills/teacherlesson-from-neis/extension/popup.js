@@ -26,6 +26,12 @@ const addApprovalProfileButton = document.querySelector("#addApprovalProfileButt
 const actionExecuteButton = document.querySelector("#actionExecuteButton");
 const statusNode = document.querySelector("#status");
 const viewerButton = document.querySelector("#viewerButton");
+const checkSummary = document.querySelector("#checkSummary");
+const selectionNotice = document.querySelector("#selectionNotice");
+const TEACHER_REASON_EXAMPLE = "예: 결막염으로 안과 진료";
+const REASON_ISSUE_CODES = new Set(["absence_reason_visit_only", "absence_reason_empty"]);
+// 줄마다의 경고 칸. 신청 내용과 함께 열린 팝업 메모리에만 있다.
+const checkViews = new Map();
 let absenceWorkCandidates = [];
 let selectedWorkApplicationIds = new Set();
 let approvalProfiles = {};
@@ -773,6 +779,18 @@ async function scanAbsenceWorkQueueOnNeis({ monthStart, monthEnd }) {
                 const student = text(valueAt(dataset, row, "stuFlnm"), 50);
                 if (!startDate || !endDate || !student) continue;
                 seenIds.set(applicationId, (seenIds.get(applicationId) || 0) + 1);
+                // 체험학습 내용. 칸이 없어 못 읽은 것(null)과 빈 칸('')을 구분한다. 판단은 팝업에서 한다.
+                let content = null;
+                if (!absence) {
+                    let raw;
+                    try { raw = dataset.getValue(row, "experLrnCn"); } catch (_) { raw = undefined; }
+                    let hasColumn = raw !== undefined;
+                    try {
+                        const columns = dataset.getColumnNames?.();
+                        if (Array.isArray(columns)) hasColumn = columns.includes("experLrnCn");
+                    } catch (_) { }
+                    if (hasColumn) content = String(raw ?? "").slice(0, 3000);
+                }
                 const namedClass = text(valueAt(dataset, row, "clsNm"), 24);
                 const grade = text(valueAt(dataset, row, "grd"), 8);
                 const classNo = text(valueAt(dataset, row, "clsNo"), 8);
@@ -789,6 +807,7 @@ async function scanAbsenceWorkQueueOnNeis({ monthStart, monthEnd }) {
                     absence_category: text(valueAt(dataset, row, absence ? "abeDclrScNm" : "experLrnScNm"), 40),
                     reason: text(valueAt(dataset, row, absence ? "abeRsnCn" : "experLrnPlaceNm"), 500),
                     teacher_reason: absence ? exactText(valueAt(dataset, row, "shlOpiCn")) : "",
+                    ...(absence ? {} : { content }),
                     status,
                     approval_status: approvalStatus,
                 });
@@ -1063,7 +1082,111 @@ async function downloadAbsenceAttachments(item, button) {
     }
 }
 
+function submitIssues(item) {
+    const experience = item.kind === "체험학습신청서" || item.kind === "체험학습보고서";
+    // 못 읽은 내용을 '비어 있다'고 말하지 않는다.
+    if (experience && typeof item.content !== "string") {
+        return [{ level: "look", code: "experience_content_unread", message: "내용을 읽지 못했어요.", action: "나이스에서 보세요." }];
+    }
+    const editable = item.status === "접수대기";
+    // 접수된 건의 결석 구분은 여기서 바꿀 수 없으므로 나이스에서 읽은 값을 그대로 본다.
+    return checkBeforeSubmit(editable ? item : { ...item, selected_absence_category_code: "" });
+}
+
+function hasFixIssue(item) {
+    return submitIssues(item).some((issue) => issue.level === "fix");
+}
+
+function setSelectionNotice(message) {
+    selectionNotice.textContent = message;
+    selectionNotice.hidden = !message;
+}
+
+function updateCheckSummary() {
+    let fix = 0;
+    let look = 0;
+    for (const item of absenceWorkCandidates) {
+        const issues = submitIssues(item);
+        if (issues.some((issue) => issue.level === "fix")) fix += 1;
+        else if (issues.length) look += 1;
+    }
+    checkSummary.textContent = [fix && `고칠 것 ${fix}건`, look && `확인할 것 ${look}건`].filter(Boolean).join(" · ");
+    checkSummary.hidden = !fix && !look;
+}
+
+function resetCheckView() {
+    checkViews.clear();
+    checkSummary.textContent = "";
+    checkSummary.hidden = true;
+    setSelectionNotice("");
+}
+
+async function copyParentMessage(item, button, holder) {
+    const message = buildParentMessage(item).split("{학생}").join(item.student);
+    holder.replaceChildren();
+    try {
+        await navigator.clipboard.writeText(message);
+        button.textContent = "복사했어요 · 다시 복사";
+    } catch (_) {
+        button.textContent = "학부모께 보낼 글 복사";
+        const notice = document.createElement("div");
+        notice.textContent = "복사하지 못했어요. 아래 글을 직접 복사해 주세요.";
+        const fallback = document.createElement("textarea");
+        fallback.className = "parent-message-text";
+        fallback.readOnly = true;
+        fallback.rows = 7;
+        fallback.value = message;
+        holder.append(notice, fallback);
+    }
+}
+
+// 경고 칸만 다시 그린다. 글을 쓰는 담임 사유 칸은 건드리지 않아 커서가 그대로다.
+function renderItemCheck(item) {
+    const view = checkViews.get(item.key);
+    if (!view) return;
+    const issues = submitIssues(item);
+    view.node.replaceChildren();
+    view.node.hidden = !issues.length;
+    const editable = item.status === "접수대기";
+    for (const issue of issues) {
+        const needsReason = REASON_ISSUE_CODES.has(issue.code);
+        const goesToReason = needsReason && editable && view.reasonInput;
+        const box = document.createElement(goesToReason ? "button" : "div");
+        box.className = `check-issue ${issue.level}`;
+        const action = needsReason && !editable
+            ? "접수된 뒤라 여기서는 못 고쳐요. 나이스 결석신고서관리에서 확인해 주세요."
+            : issue.action;
+        box.textContent = `${issue.level === "fix" ? "고칠 것" : "확인할 것"} · ${issue.message} ${action}`;
+        if (goesToReason) {
+            box.type = "button";
+            box.addEventListener("click", () => {
+                view.reasonHint.hidden = false;
+                view.reasonInput.placeholder = TEACHER_REASON_EXAMPLE;
+                view.reasonInput.scrollIntoView({ block: "center" });
+                view.reasonInput.focus();
+            });
+        }
+        view.node.append(box);
+        if (issue.code === "experience_content_empty") {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "parent-message-button";
+            button.textContent = "학부모께 보낼 글 복사";
+            const holder = document.createElement("div");
+            holder.className = "parent-message-holder";
+            button.addEventListener("click", () => copyParentMessage(item, button, holder));
+            view.node.append(button, holder);
+        }
+    }
+}
+
+function refreshItemCheck(item) {
+    renderItemCheck(item);
+    updateCheckSummary();
+}
+
 function renderAbsenceWorkCandidates(items) {
+    resetCheckView();
     absenceWorkCandidates = items;
     selectedWorkApplicationIds = new Set();
     actionCandidatesNode.replaceChildren();
@@ -1100,6 +1223,7 @@ function renderAbsenceWorkCandidates(items) {
             const row = actionCandidatesNode.querySelector(`[data-application-id="${CSS.escape(item.key)}"]`);
             const select = row?.querySelector("select.absence-category-select");
             if (select) select.value = bulkSelect.value;
+            refreshItemCheck(item);
             applied += 1;
         }
         if (!applied) actionStatus.textContent = "결석 구분을 적용할 접수대기 건을 먼저 선택해 주세요.";
@@ -1130,7 +1254,10 @@ function renderAbsenceWorkCandidates(items) {
             checkbox.type = "checkbox";
             checkbox.dataset.applicationId = item.key;
             checkbox.disabled = !item.selectable;
-            checkbox.addEventListener("change", updateAbsenceSelection);
+            checkbox.addEventListener("change", () => {
+                setSelectionNotice("");
+                updateAbsenceSelection();
+            });
             const body = document.createElement("div");
             const period = item.start_date === item.end_date ? item.start_date : `${item.start_date} ~ ${item.end_date}`;
             const name = document.createElement("strong");
@@ -1142,6 +1269,11 @@ function renderAbsenceWorkCandidates(items) {
             const reason = document.createElement("small");
             reason.textContent = `${item.kind === "결석신고" ? "신청 내용" : "장소"} · ${item.reason || "기재 없음"}`;
             body.append(reason);
+            const checkNode = document.createElement("div");
+            checkNode.className = "check-issues";
+            body.append(checkNode);
+            const checkView = { node: checkNode, reasonInput: null, reasonHint: null };
+            checkViews.set(item.key, checkView);
             if (item.kind === "결석신고") {
             const attachmentButton = document.createElement("button");
             attachmentButton.type = "button";
@@ -1163,9 +1295,16 @@ function renderAbsenceWorkCandidates(items) {
             item.selected_teacher_reason = teacherReasonInput.value;
             teacherReasonInput.addEventListener("input", () => {
                 item.selected_teacher_reason = teacherReasonInput.value.slice(0, 3000);
+                refreshItemCheck(item);
                 updateAbsenceSelection();
             });
-            body.append(teacherReasonLabel, teacherReasonInput);
+            const reasonHint = document.createElement("small");
+            reasonHint.className = "teacher-reason-hint";
+            reasonHint.textContent = TEACHER_REASON_EXAMPLE;
+            reasonHint.hidden = true;
+            checkView.reasonInput = teacherReasonInput;
+            checkView.reasonHint = reasonHint;
+            body.append(teacherReasonLabel, teacherReasonInput, reasonHint);
             const categoryLabel = document.createElement("label");
             categoryLabel.className = "absence-category-label";
             categoryLabel.textContent = "결석 구분";
@@ -1185,6 +1324,7 @@ function renderAbsenceWorkCandidates(items) {
             categorySelect.disabled = item.status !== "접수대기";
             categorySelect.addEventListener("change", () => {
                 item.selected_absence_category_code = categorySelect.value;
+                refreshItemCheck(item);
                 updateAbsenceSelection();
             });
             categoryLabel.append(categorySelect);
@@ -1204,10 +1344,12 @@ function renderAbsenceWorkCandidates(items) {
             }
             label.append(checkbox, body);
             actionCandidatesNode.append(label);
+            renderItemCheck(item);
         }
     }
     actionStatus.textContent = `학생·날짜·신청 내용(결석신고는 결석 구분)을 확인하세요. 결석신고서의 첨부는 각 신청 아래 버튼으로 내려받을 수 있습니다. 접수·결재 상신은 별도 실행 버튼을 눌러야 시작합니다.${items.some((item) => !item.selectable) ? " 중복 식별값은 처리 대상에서 제외했습니다." : ""}`;
     actionPreview.hidden = false;
+    updateCheckSummary();
     updateAbsenceSelection();
 }
 
@@ -1220,6 +1362,7 @@ async function reviewAbsenceWorkQueue() {
     actionPreview.hidden = true;
     absenceWorkCandidates = [];
     selectedWorkApplicationIds = new Set();
+    resetCheckView();
     try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (!tab?.id || !/^https:\/\/.+\.neis\.go\.kr\//.test(tab.url || "")) {
@@ -1265,6 +1408,7 @@ function renderLastAbsenceActionStatus(last) {
     actionPanel.hidden = false;
     actionCandidatesNode.replaceChildren();
     actionPreview.hidden = true;
+    resetCheckView();
     if (last.status === "running") {
         const startedAt = new Date(last.startedAt || 0).getTime();
         const stale = !Number.isFinite(startedAt) || Date.now() - startedAt > 10 * 60 * 1000;
@@ -1354,12 +1498,14 @@ async function executeSelectedAbsenceWork() {
         actionPreview.hidden = true;
         absenceWorkCandidates = [];
         selectedWorkApplicationIds = new Set();
+        resetCheckView();
     } catch (error) {
         actionStatus.textContent = error.message || "선택한 신청서를 처리하지 못했습니다. NEIS 화면의 상태를 확인해 주세요.";
         actionCandidatesNode.replaceChildren();
         actionPreview.hidden = true;
         absenceWorkCandidates = [];
         selectedWorkApplicationIds = new Set();
+        resetCheckView();
     } finally {
         absenceUiExecutionInFlight = false;
         setNeisButtonsDisabled(false);
@@ -1368,9 +1514,16 @@ async function executeSelectedAbsenceWork() {
 }
 
 function setAbsenceSelection(selected) {
+    let excluded = 0;
     actionCandidatesNode.querySelectorAll('input[type="checkbox"]').forEach((input) => {
-        if (!input.disabled) input.checked = selected;
+        if (input.disabled) return;
+        const item = absenceWorkCandidates.find((candidate) => candidate.key === input.dataset.applicationId);
+        // 고칠 것이 있는 건은 '모두 선택'에서만 뺀다. 직접 체크하면 올릴 수 있다(선생님 결정 2026-12-29).
+        const skip = selected && item && hasFixIssue(item);
+        if (skip) excluded += 1;
+        input.checked = selected && !skip;
     });
+    setSelectionNotice(excluded ? `고칠 것이 있는 ${excluded}건은 빼고 골랐어요. 올리려면 직접 체크해 주세요.` : "");
     updateAbsenceSelection();
 }
 

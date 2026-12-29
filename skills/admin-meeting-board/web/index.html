@@ -41,6 +41,10 @@ button:disabled{opacity:.5}
 .shown{display:block;width:100%;text-align:left;font-weight:400;margin-bottom:6px;min-height:48px}
 #add{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 0 14px;margin-top:20px}
 #add select{width:auto}
+#tvAddr{display:block;font-size:34px;font-weight:800;line-height:1.3;white-space:nowrap}
+#tvHelp summary{font-weight:700;min-height:48px;padding:10px 0;margin:-10px 0;cursor:pointer}#tvHelp[open] summary{margin-bottom:6px}
+#tvHelp ol{margin:8px 0;padding-left:22px}
+#tvCode{font-size:44px;font-weight:800;letter-spacing:4px;line-height:1.3;white-space:nowrap}
 dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inherit}dialog::backdrop{background:#0008}
 </style>
 </head>
@@ -58,6 +62,9 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
     <div class="card" style="margin:16px 0 0"><b>녹음할 폰 준비</b>
       <ol style="margin:6px 0 0;padding-left:22px"><li>비행기 모드를 켭니다. 전화가 와서 녹음이 끊기는 것을 막아요.</li><li><b>와이파이만 다시 켭니다.</b> 꺼져 있으면 TV에 새 내용이 안 나와요.</li><li>충전기를 꽂고 책상 가운데에 눕혀 둡니다.</li></ol>
       <p class="soft">쓸 와이파이가 없으면 비행기 모드 대신 방해 금지를 켜세요.</p></div>
+    <div class="card" style="margin:10px 0 0"><b>TV 준비</b>
+      <p>TV의 인터넷 주소창에 <b style="white-space:nowrap">is.gd/hcmeet</b></p>
+      <p class="soft">TV는 미리 켜 두어도 돼요. 번호 6자리는 회의를 시작하면 나옵니다.</p></div>
     <p class="soft">녹음한 소리는 구글 AI로 보내 글로 바꿉니다. 시작할 때 "AI로 정리하려고 녹음합니다"라고 알려 주세요.</p>
     <button class="main wide" id="go">회의 시작</button>
     <button type="button" class="wide hidden" id="login">교사 구글 계정으로 로그인</button>
@@ -76,6 +83,13 @@ dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,480px);color:inhe
     <div class="row" style="margin-top:8px"><button id="toggle" class="main grow">녹음 시작</button><button id="more">더 보기</button></div>
   </div></div>
   <main style="padding-bottom:0">
+    <details id="tvHelp" class="card" open>
+      <summary>TV에 띄우는 법</summary>
+      <span id="tvAddr">is.gd/hcmeet</span>
+      <div class="soft">번호</div><div id="tvCode"></div>
+      <ol><li>TV(또는 TV에 연결된 컴퓨터)에서 인터넷을 엽니다.</li><li>검색창이 아니라 <b>맨 위 주소창</b>에 is.gd/hcmeet 를 칩니다.</li><li>번호 6자리를 넣고 '띄우기'를 누릅니다.</li></ol>
+      <p class="soft">짧은 주소가 안 열리면:<br>homepage-one-khaki-31.vercel.app<wbr>/meeting/tv.html</p>
+    </details>
     <div class="row"><div class="grow"><div id="agendaNo" class="soft"></div><div id="agendaName"></div></div>
       <button id="prev" aria-label="앞 안건">이전</button><button id="next">다음 안건</button></div>
     <div id="fixed"></div>
@@ -130,7 +144,7 @@ const KIND = { decision: '결정', todo: '할 일', opinion: '의견' }, LATER =
 const isLater = (i) => i.kind === 'decision' && i.text.startsWith(LATER);
 const tagOf = (i) => isLater(i) ? '다음에 이야기' : KIND[i.kind];
 const mem = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
-let me = null, state = null, recorder = null, recStatus = {}, poll = null, editing = null, busy = new Set(), version = 0, oops = 0;
+let me = null, state = null, recorder = null, recStatus = {}, poll = null, editing = null, busy = new Set(), version = 0, oops = 0, wasOn = false;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const show = (id) => ['start', 'meet', 'done'].forEach((s) => $(s).classList.toggle('hidden', s !== id));
@@ -203,6 +217,7 @@ async function liveKey() {
 
 async function join(m) {
   me = m; version = 0; mem.set('mt_me', me); fixes = []; drawFixes();
+  wasOn = false; $('tvHelp').open = true;
   live?.stop(); sentSaying = ''; live = MTLive.create({ getKey: liveKey, onText: onSaying });
   recorder = MTRecorder.create({
     meeting: me.id, getAgenda: () => state?.current ?? 0, onStatus: (s) => { recStatus = s; drawRec(); },
@@ -220,6 +235,7 @@ async function join(m) {
   const r = await host('state', {}, 15000);
   if (r.status === 404) { me = null; mem.set('mt_me', null); show('start'); $('startErr').textContent = '그 회의를 찾지 못했어요. 새로 시작해 주세요.'; return; }
   if (!take(r, 0)) { show('start'); $('startErr').textContent = '서버에 닿지 못했어요. 잠시 뒤 다시 눌러 주세요.'; offerResume(); return; }
+  scrollTo(0, 0); // 시작 화면에서 내려간 채로 열리면 TV 주소가 위 고정 칸에 가려진다
   recorder.pump();
   clearInterval(poll); poll = setInterval(async () => { if (document.visibilityState !== 'visible' || busy.size) return; const v = version; take(await host('state', {}, 10000), v); }, 4000);
 }
@@ -228,6 +244,8 @@ async function join(m) {
 function drawRec() {
   if (!me) return;
   const s = recStatus, sec = Math.floor((s.ms || 0) / 1000);
+  if (s.on && !wasOn) $('tvHelp').open = false;
+  wasOn = !!s.on;
   $('rec').textContent = s.on ? `● 녹음 중 ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : '녹음 꺼짐';
   $('rec').className = 'grow' + (s.on ? ' on' : '');
   $('meter').firstElementChild.style.width = Math.min(100, Math.sqrt(s.level || 0) * 220) + '%';
@@ -271,7 +289,7 @@ function draw() {
   if (!state) return;
   if (state.ended) { drawDone(); return; }
   show('meet'); drawRec();
-  $('code').textContent = state.code.slice(0, 3) + ' ' + state.code.slice(3);
+  $('code').textContent = $('tvCode').textContent = state.code.slice(0, 3) + ' ' + state.code.slice(3);
   $('agendaNo').textContent = `안건 ${state.current + 1}/${state.agendas.length}`; $('agendaName').textContent = state.agendas[state.current];
   $('prev').disabled = state.current === 0 || busy.has('agenda_set');
   $('next').disabled = state.current >= state.agendas.length - 1 || busy.has('agenda_set');

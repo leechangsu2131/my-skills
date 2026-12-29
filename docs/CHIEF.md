@@ -22,7 +22,7 @@
 | 일 | 맡길 곳 |
 |---|---|
 | 홈페이지·투자·옵시디언처럼 그룹이 있는 저장소 | 그 그룹 작업자. `skills/util-worker-foreman` 에서 `foreman.py pick <낱말> --group <그룹>` → `drafts <이름> --new … --approve` → `send` → `track`. 순서는 그 스킬 `references/handoff.md` |
-| 이 PC 에서만 되는 코드·실행, 나이스·하이톡 실제 조작 | `skills/util-ai-delegate` 의 `delegate.py run`(화면 조작은 `--full --once`) |
+| 이 PC 에서만 되는 코드·실행, 나이스·하이톡 실제 조작 | `skills/util-ai-delegate` 의 `delegate.py run`. 화면 조작처럼 순서가 정해진 실행은 **안티그래비티**(`--engine agy --full --once`), 코드 고치기는 Codex(`--full`) |
 | 3D·보고서·한글 문서 | `docs/knowhow/specialists.md` 표의 담당 창 |
 - 일은 되도록 그 그룹 안에서 해결한다. 사용량이 모자라면 다른 그룹으로 돌리지 말고 풀릴 때 잇는다.
 - 맡길 때 번호를 붙이고, 끝나면 `foreman.py done <계정> <번호>` 를 적고 선생님께도 끝났다고 알린다.

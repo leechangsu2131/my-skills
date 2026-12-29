@@ -3139,6 +3139,7 @@ def attached_names(hwnd: int, names: list[str]) -> list[str]:
 
 
 NOT_FRONT = "창을 앞으로 가져오지 못함"   # 글을 넣기 전 — 관리자 권한 창이 앞에 있을 때 등
+NEED_FRONT = "뒤에서 못 보냄 · 글은 안 넣음"   # 새 대화 — 창을 앞에 꺼내야만 보낼 수 있음(ISSUE-287)
 INTERRUPTED = "보내는 중에 다른 창으로 넘어감 · 글은 안 넣음"   # 엔터 전에 멈춘 것이 분명할 때만(ISSUE-207)
 _typing_interrupted: dict[int, bool] = {}      # 창 → 마지막 type_and_send 가 글을 넣기 전에 앞 창이 바뀌어 멈췄나
 _typing_why: dict[int, str] = {}               # 창 → 마지막 type_and_send 가 실패한 까닭(ISSUE-270)
@@ -3825,7 +3826,7 @@ _LSFW_UNLOCK = 2
 
 
 TYPING_IDLE = 3   # 사람이 직접 답하는 동작은 짧게 쉰 뒤 시작한다
-QUIET_IDLE = 20  # 시킨 일은 충분히 손을 뗀 뒤 시작한다
+QUIET_IDLE = 20  # 주소창·키보드로 앞 창을 쓰는 경로와 실패 뒤 옛 경로에서 쓴다
 RESUME_WINDOW_TIMEOUT = 180.0     # 창이 뜬 뒤 이어서 기한 3분 (ISSUE-179)
 RESUME_LAUNCH_TIMEOUT = 300.0     # 창이 뜨기 전 최대 대기 5분 (ISSUE-179)
 RESUME_TICK_MS = 1000             # 이어 갈 창 1초 확인 타이머 (ISSUE-179)
@@ -14740,7 +14741,8 @@ class Manager(QMainWindow):
 
     def reply_until_sent(self, hwnd: int, text: str, url: str, files: list[str] | None = None, keep: bool = True,
                          tries: int = 0, seen: str | None = None) -> None:
-        """답을 보내고, 글을 넣기 전에 선생님이 끼어들어 멈췄으면 손을 20초 뗄 때 다시 보낸다(네 번까지, ISSUE-207).
+        """답을 보내고, 글을 넣기 전에 선생님이 끼어들어 멈췄으면 다시 보낸다(네 번까지, ISSUE-207).
+        손 쉼은 뒤에서 보내다 멈춘 것이면 1.5초, 창을 앞에 꺼내야 하면 20초(ISSUE-287).
         그사이 새 답이 왔으면 보내지 않는다(옛 물음에 대한 답). keep 이면 끝내 못 보낸 글을 '적어 둔 일'에 남긴다."""
         now_seen = last_reply_text((self.replies.get(hwnd) or {}).get("chat")) or ""
         label = self.label(hwnd)
@@ -14761,7 +14763,8 @@ class Manager(QMainWindow):
             return
         if last or self._last_reply_error not in (INTERRUPTED, NOT_FRONT):
             return
-        self.dashboard_note(hwnd, f"✉ {label}: 창을 앞에 두지 못해 멈춤 — 손을 떼시면 다시 보냄(30분까지 기다림)", done=False)
+        rest = QUIET_IDLE if self._last_reply_error == NOT_FRONT else QUIET_HANDS_SEC
+        self.dashboard_note(hwnd, f"✉ {label}: 아직 못 보냄 — 손을 {rest:g}초 떼시면 다시 보냄(30분까지 기다림)", done=False)
         row = (hwnd, group, text)
         waiting = self.__dict__.setdefault("_new_chat_waiting", [])   # 매니저를 끌 때 '적어 둔 일'로 옮길 글
         if keep:
@@ -14782,8 +14785,8 @@ class Manager(QMainWindow):
             stop("30분 동안 손을 떼지 않으심 · 글은 안 넣음")
 
         def wait() -> None:
-            self.when_idle(hwnd, again, idle_seconds=QUIET_IDLE, max_wait=30 * 60, on_giveup=giveup)
-        if self._last_reply_error == NOT_FRONT:   # 손은 이미 떼신 상태라 바로 하면 네 번을 몇 초에 다 써 버린다
+            self.when_idle(hwnd, again, idle_seconds=rest, max_wait=30 * 60, on_giveup=giveup)
+        if rest == QUIET_IDLE:   # 손은 이미 떼신 상태라 바로 하면 네 번을 몇 초에 다 써 버린다
             QTimer.singleShot(QUIET_IDLE * 1000, wait)
         else:
             wait()
@@ -15201,7 +15204,7 @@ class Manager(QMainWindow):
                     automation_log("새 대화 건너뜀", [f"{self.label(hwnd)} — {why}"])
                     continue
                 title = req.get("title") or " ".join(req["text"].split())[:40]
-                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 키보드·마우스를 {QUIET_IDLE}초 안 쓰면 시작(30분까지 기다림)",
+                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 손을 {QUIET_IDLE if _req_files(req) else QUIET_HANDS_SEC:g}초 떼면 시작(30분까지 기다림)",
                                     done=False)
                 self.wait_new_chat(hwnd, group, title, req["text"], project, _req_files(req))
             elif action in ("reply", "run_cmd", "new_chat"):
@@ -15313,19 +15316,34 @@ class Manager(QMainWindow):
 
     # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
     def wait_new_chat(self, hwnd: int, group: str, title: str, text: str, project: str, files: list[str],
-                      tries: int = 0, on_sent=None) -> None:
-        """현황판·작업반장이 시킨 새 대화: 손을 뗄 때까지 기다린다. 기다리는 글은 매니저를 끌 때도 할 일로 남게 적어 둔다."""
+                      tries: int = 0, on_sent=None, front: bool = False) -> None:
+        """현황판·작업반장이 시킨 새 대화. 창 뒤에서 보내므로 손이 1.5초 쉬면 시작한다(ISSUE-287).
+        front(뒤에서 안 됨)·파일이 있으면 창을 앞에 꺼내야 해서 20초 쉴 때까지 기다린다.
+        기다리는 글은 매니저를 끌 때도 할 일로 남게 적어 두고, 같은 창·같은 글은 한 번만 줄에 둔다."""
         waiting = self.__dict__.setdefault("_new_chat_waiting", [])
+        active = self.__dict__.setdefault("_new_chat_active", set())   # 지금 보내는 중
         row = (hwnd, group, text)
+        if row in waiting or row in active:
+            self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 같은 글이 이미 기다리는 중 — 한 번만 보냄(30분까지 기다림)", done=False)
+            return
+        front = front or bool(files)
         waiting.append(row)
 
         def go() -> None:
             if row in waiting:   # 끄면서 할 일로 옮겼으면 보내지 않는다(두 번 가지 않게)
                 waiting.remove(row)
+                active.add(row)
                 last = tries >= 3   # 네 번째도 끼어들면 그때는 실패로 알린다
-                self.run_assign(hwnd, group, title, title, text, True, project=project, files=files, quiet=True, retry=not last)
+                try:
+                    self.run_assign(hwnd, group, title, title, text, True, project=project, files=files, quiet=True,
+                                    retry=not last, front="yes" if front else "ask")
+                finally:
+                    active.discard(row)
+                if self._last_assign_error == NEED_FRONT:   # 까닭은 run_assign 이 이미 알렸다
+                    self.wait_new_chat(hwnd, group, title, text, project, files, tries, on_sent, front=True)
+                    return
                 if self._last_assign_error == INTERRUPTED and not last:
-                    self.wait_new_chat(hwnd, group, title, text, project, files, tries + 1, on_sent)
+                    self.wait_new_chat(hwnd, group, title, text, project, files, tries + 1, on_sent, front=front)
                     return
                 if on_sent and self._last_assign_ok:
                     on_sent()
@@ -15336,7 +15354,7 @@ class Manager(QMainWindow):
             if row in waiting:
                 waiting.remove(row)
                 self.defer_assign_message(hwnd, group, text)
-        self.when_idle(hwnd, go, idle_seconds=QUIET_IDLE, max_wait=30 * 60, on_giveup=giveup)
+        self.when_idle(hwnd, go, idle_seconds=QUIET_IDLE if front else QUIET_HANDS_SEC, max_wait=30 * 60, on_giveup=giveup)
 
     def flush_new_chat_waiting(self) -> None:
         """매니저를 끄기 전 — 아직 못 보낸 새 대화 글을 할 일로 옮긴다(ISSUE-202)."""
@@ -15615,12 +15633,83 @@ class Manager(QMainWindow):
         return chat_watch.work_project(self.cfg.get("chat_history", {}).get(sid), self.cfg.get("last_chat_urls", {}).get(sid),
                                        name, list(saved_map)) or name, ""
 
+    def assign_saved_project(self, hwnd: int, group: str, name: str) -> tuple[str, str] | None:
+        """reach_project 와 같은 고정 → 저장 이름 규칙으로, 이미 저장된 프로젝트 ID만 돌려준다."""
+        st = self.windows.get(hwnd)
+        if not st:
+            return None
+        sid = self.sid(st["key"])
+        pinned = self.pin_for(sid, group, name)
+        if pinned:
+            return pinned[1], pinned[0]
+        selected, _why = find_saved_project(self.cfg.get("project_ids", {}).get(sid, {}), clean_project_title(name))
+        return selected
+
+    def _assign_behind(self, hwnd: int, pid: str, message: str) -> tuple[bool | None, str, str]:
+        """창을 앞으로 안 꺼내고 프로젝트 새 대화에 보낸다(ISSUE-287, 뒤 스레드에서). (결과, 까닭, 주소).
+        True = 보냄 · None = 안 보낸 것이 분명함(옛 길로 해도 됨) · False = 멈춤, 옛 길로 또 보내면 안 됨.
+        클립보드·주소창을 안 쓰니 복사하신 것과 쓰시던 창을 되돌릴 일도 없다."""
+        there = lambda h: f"/project/{pid}" in (page_url(h) or "")
+        try:
+            if win32gui.IsIconic(hwnd):
+                return None, "창이 최소화됨", ""
+            if not there(hwnd):
+                key = (self.windows.get(hwnd) or {}).get("key")
+                info = (self.__dict__.get("profile_info") or {}).get(key) or {}
+                mine = tuple(h for h, st in list(self.windows.items()) if st.get("key") == key)
+                if not info.get("exe") or not info.get("folder"):
+                    return None, "프로필 실행 정보를 못 찾음", ""
+                if not _hands_still(20):
+                    return False, INTERRUPTED, ""   # 아직 아무것도 안 함 — 뒤에서 다시
+                known = set(chrome_windows())
+                off_ui.on_ui(lambda: self._watch_quiet_launch(key, known, mine))   # 앞에 나오면 쓰시던 창으로
+                subprocess.Popen([str(info["exe"]), f"--profile-directory={info['folder']}", f"https://claude.ai/project/{pid}"])
+                end = time.monotonic() + 15
+                while not there(hwnd):
+                    if any(there(h) for h in mine if h != hwnd):
+                        return None, "같은 프로필의 다른 창에 열림", ""
+                    if time.monotonic() >= end:
+                        return None, "프로젝트 화면이 안 열림", ""
+                    time.sleep(0.2)
+            end = time.monotonic() + 12
+            while not find_input(hwnd):
+                if time.monotonic() >= end:
+                    break   # 가려져 안 그려졌을 수 있다 — 아래에서 다시 그리게 해 본다
+                time.sleep(0.3)
+            if not there(hwnd):
+                return None, "그사이 다른 화면으로 바뀜", ""
+        except Exception as exc:   # 아직 글을 안 넣었다
+            return None, f"오류 {type(exc).__name__}", ""
+        results: list = []
+
+        def send_once():
+            if not results or results[-1] is None:   # 눌렀을 수 있으면 다시 부르지 않는다
+                results.append(False)                # 도중에 오류가 나면 '눌렀을 수 있음'으로 남는다
+                results[-1] = send_behind(hwnd, message)
+            return results[-1]
+        try:
+            if send_once() is None:
+                quiet_view.read(hwnd, send_once, lambda r: r is not None)
+        except Exception as exc:
+            automation_log("뒤에서 보내기", [f"오류 {type(exc).__name__}"])
+        done = results[-1]
+        if done:
+            confirm_signal(287, "창 뒤에서 새 대화 보내기", cooldown=0)
+            return True, "", page_url(hwnd) or f"https://claude.ai/project/{pid}"
+        if done is None:
+            return None, "입력칸에 못 넣음", ""
+        if _typing_interrupted.get(hwnd):
+            return False, INTERRUPTED, ""
+        return False, _typing_why.get(hwnd) or "보냈는지 모름 — 그 창을 확인해 주세요", ""
+
     def run_assign(self, hwnd: int, group: str, item_key: str, title: str, message: str, send: bool,
                    project: str | None = None, files: list[str] | None = None, quiet: bool = False,
-                   retry: bool = False) -> None:
+                   retry: bool = False, front: str = "") -> None:
         """그 창을 그룹 프로젝트 페이지로 → 입력칸에 첫 메시지(send 면 보냄). 대화 주소가 생기면 check_pending_assign 이 이름을 바꾼다.
         project 를 주면 그룹 프로젝트 이름 대신 그 프로젝트로(작업반장 new_chat, ISSUE-095).
-        retry=True 면 부른 쪽이 다시 보낸다 — 선생님이 끼어들어 멈춘 것은 실패로 알리지 않는다(ISSUE-207)."""
+        retry=True 면 부른 쪽이 다시 보낸다 — 선생님이 끼어들어 멈춘 것은 실패로 알리지 않는다(ISSUE-207).
+        창 뒤에서 먼저 보낸다(ISSUE-287). 안 보낸 것이 분명할 때만 창을 앞에 꺼내는 옛 길로 간다:
+        front="" 이면 이어서 바로, "ask" 면 꺼내지 않고 NEED_FRONT 로 돌려준다(부른 쪽이 손 쉼 20초를 기다림), "yes" 면 처음부터 옛 길."""
         label = self.label(hwnd)
         self._last_assign_ok = None
         self._last_assign_error = ""
@@ -15638,8 +15727,19 @@ class Manager(QMainWindow):
                 return
         before = self.windows[hwnd].get("chat_url") or ""   # 맡기기 전에 보던 대화 — 새 대화로 잘못 잡지 않게
         progress = None if quiet else self.progress(f"{label}: 새 대화 열고 첫 메시지 넣는 중…", 1)
+        selected = self.assign_saved_project(hwnd, group, pname) if send and not files and front != "yes" and QUIET_SEND else None
 
         def work() -> tuple[str | None, str]:   # 뒤 스레드에서 — 화면 것은 off_ui.on_ui 로만(ISSUE-244)
+            if front != "yes":
+                done, why, url = (self._assign_behind(hwnd, selected[1], message) if selected else
+                                  (None, "파일이 있음" if files else "저장된 프로젝트 주소가 없거나 여럿", ""))
+                if done is not None:   # 보냈거나, 눌렀을 수 있음 — 옛 길로 또 보내지 않는다
+                    return url, why
+                if front == "ask":
+                    off_ui.on_ui(lambda: self.dashboard_note(
+                        hwnd, f"📌 {label}: 뒤에서 못 보냄({why}) — 손을 {QUIET_IDLE}초 떼시면 창을 꺼내 보냄(30분까지 기다림)", done=False))
+                    automation_log("새 대화 뒤에서 못 보냄 (ISSUE-287)", [f"{label} — {why}"])
+                    return None, NEED_FRONT
             previous = win32gui.GetForegroundWindow() if send else 0
             assign_started = time.monotonic()
             old_clip = get_clipboard()
@@ -15681,6 +15781,11 @@ class Manager(QMainWindow):
             if progress is not None:
                 progress.close()
         self._note_hands("맡기는", hwnd)
+        if why == NEED_FRONT:
+            self._last_assign_logged = True
+            self._last_assign_ok = False
+            self._last_assign_error = why
+            return
         if retry and why == INTERRUPTED:
             automation_log("맡기기 다시 기다림 (ISSUE-207)", [f"{label} — {item_key[:60]}"])
             self.dashboard_note(hwnd, f"📌 {label}: 보내는 중에 다른 창으로 넘어가 멈춤 — 손을 떼시면 다시 보냄(30분까지 기다림)", done=False)
@@ -26018,9 +26123,9 @@ class Manager(QMainWindow):
         st = self.windows.get(hwnd)
         sid = self.sid(st["key"]) if st else ""
         saved_map = self.cfg.get("project_ids", {}).get(sid, {}) if sid else {}
-        fixed = self.pin_for(sid, group, name)
         wanted = clean_project_title(name)
-        selected = (fixed[1], fixed[0]) if fixed else None
+        selected = self.assign_saved_project(hwnd, group, name)
+        fixed = self.pin_for(sid, group, name)
         if not selected and not wanted and "claude.ai/project/" in url and not force_list:
             return url, ""   # 이름 없는 요청은 고정이 없을 때 현재 프로젝트 페이지를 유지
         if not selected and saved_map and (wanted or not force_list):

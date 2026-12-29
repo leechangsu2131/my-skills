@@ -1136,11 +1136,17 @@ def assigned_count(entries: list[dict]) -> int:
 def wait_result(hwnd: int, seq0: int, timeout_s: float) -> str:
     end = time.time() + timeout_s
     new: list[dict] = []
+    shown = 0
     while time.time() < end:
         time.sleep(1)
         new = [n for n in call("GET", "/api/state").get("log", []) if n.get("seq", 0) > seq0 and n.get("hwnd") == hwnd]
         if new and new[-1].get("done"):
             return new[-1].get("text", "")
+        for n in new[shown:]:   # 기다리는 까닭을 바로 — 말없이 멈춘 줄 알고 끊고 또 보내지 않게(크롬 프로필 ISSUE-287)
+            print(f"  … {n.get('text', '')}", flush=True)
+        shown = len(new)
+        if new and "30분까지 기다림" in new[-1].get("text", "") and re.search(r"뒤에서 못 보냄|이미 기다리는 중", new[-1]["text"]):
+            break   # 오래 걸릴 것이 정해졌으니 붙들고 있지 않는다
     if new and "30분까지 기다림" in new[-1].get("text", ""):   # 새 대화는 손을 뗄 때까지 매니저가 들고 있다(my-skills ISSUE-202)
         return ("⏳ 매니저가 손을 뗄 때까지 기다리는 중(30분까지) — 못 보내면 세로줄 '적어 둔 일'에 남음 "
                 f"(창 {hwnd} · 기록 {seq0} · {datetime.now():%m-%d %H:%M})")   # 괄호는 settle_waiting 이 결과를 찾는 표
@@ -2588,7 +2594,28 @@ def cmd_send(args: list[str]) -> None:
     if not path.is_file():
         sys.exit("초안 파일이 없습니다 — python foreman.py drafts 먼저")
     text = path.read_text(encoding="utf-8")
-    todo = [d for d in parse_drafts(text) if d["approved"] and not d["sent"] and (not only or d["title"] in only)]
+    all_drafts = parse_drafts(text)
+    if only:
+        matched = {}
+        for who in only:
+            exact = [d for d in all_drafts if d["title"].casefold() == who.casefold()]
+            if not exact:
+                head = _name_head(who)
+                exact = [d for d in all_drafts if head and _name_head(d["title"]) == head]
+            names = list(dict.fromkeys(d["title"] for d in exact))
+            if len(names) > 1:
+                print(f"✋ {who}: 여러 칸이 맞아 보내지 않음 — " + ", ".join(names))
+                continue
+            if exact:
+                matched[exact[0]["title"]] = exact[0]
+            else:
+                near = [d["title"] for d in all_drafts if who.casefold() in d["title"].casefold()
+                        or _name_head(who) in _name_head(d["title"])]
+                print(f"✋ {who}: 칸을 못 찾음" + (" — 비슷한 칸: " + ", ".join(near[:8]) if near else ""))
+        selected = set(matched)
+        todo = [d for d in all_drafts if d["title"] in selected and d["approved"] and not d["sent"]]
+    else:
+        todo = [d for d in all_drafts if d["approved"] and not d["sent"]]
     if not todo:
         print("보낼 것 없음(승인 [x] 이고 '보냄' 줄이 없는 초안이 없음)")
         return

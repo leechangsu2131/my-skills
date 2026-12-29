@@ -12,6 +12,7 @@
 | 가려져서 글이 **옛것이거나 비어** 읽힘 | 맨 위에 두되 창을 점 하나로 잘라 다시 그리게 한다 | `util-chrome-profiles/quiet_view.py` (ISSUE-209) |
 | 뒤에 있는 창에 **글 넣기** | `ValuePattern.SetValue` — 클립보드·키 입력을 안 쓴다 | `tools/duet_send.py` |
 | claude.ai 대화에 **답 보내기** | 위 둘을 묶은 것. 단추를 누른 뒤에는 다시 보내지 않는다 | 매니저 `send_behind` (ISSUE-279) |
+| claude.ai 프로젝트에 **새 대화 보내기** | `chrome.exe --profile-directory=… <프로젝트 주소>` 로 새 탭을 뒤에서 열고 위와 같이. 주소창(Ctrl+L)을 쓰지 않는다 | 매니저 `_assign_behind` (ISSUE-287) |
 | 뒤에 있는 창의 **단추 누르기** | `InvokePattern.Invoke` — 마우스를 안 쓴다 | `tools/duet_send.py` |
 | 창을 **새로 열기** | 새로 뜬 창만 맨 뒤로 보내고, 앞에 왔으면 되돌린다 | `util-worker-foreman/quiet_window.py`, 매니저 `_watch_quiet_launch` (ISSUE-202) |
 | **로그인·메일 창**이 저절로 뜸 | 뜨는 창을 잡아 안 보이게 두고, 사람이 할 일이 있을 때만 앞으로 | `util-ai-delegate/quiet_window.py` (ISSUE-120) |
@@ -40,7 +41,7 @@
 | 화면 | 글 넣기 | 누르기 |
 |---|---|---|
 | 듀엣(`textarea` 칸) | 됨. 넣고 지우기 6번 연속, 앞에 나온 시간 한 번에 약 0.05초 (12-25) | 보내기·허용 단추 모두 눌림. `duet_send.py` 로 실제 보내기 1번: 앞에 0.05초, 쓰던 창으로 돌아옴 (12-25) |
-| claude.ai 새 대화 칸 | `SetValue` 로 짧은 글·두 줄·1,958자를 넣고 지우기 3번 모두 같음, 첨부 카드 아님. `claude_web.py` 는 평소 Chrome 본 PID를 먼저 감시하고 새 창을 뒤에 둔다. 시간은 `여는 동안`과 `넣고 누르는 동안`으로 나눠 기록하고 원래 창 복귀 여부도 찍는다 (12-27). URL `?q=` 에는 두 줄 미리 들어옴 | `claude_web.py` 가 보내기 `Invoke` 까지 감(→ 크롬 프로필 ISSUE-278) |
+| claude.ai 새 대화 칸 | `SetValue` 로 짧은 글·두 줄·1,958자를 넣고 지우기 3번 모두 같음, 첨부 카드 아님. `claude_web.py` 는 평소 Chrome 본 PID를 먼저 감시하고 새 창을 뒤에 둔다. 시간은 `여는 동안`과 `넣고 누르는 동안`으로 나눠 기록하고 원래 창 복귀 여부도 찍는다 (12-27). URL `?q=` 에는 두 줄 미리 들어옴. 프로젝트 화면 칸도 넣고 지우기 5번 됨, 앞에 0.17~0.21초 (12-30) | `claude_web.py` 가 보내기 `Invoke` 까지 감(→ 크롬 프로필 ISSUE-278) |
 | claude.ai 쓰던 대화 칸 | 27자·1,504자 여섯 번씩, 5,200자 여덟 번 넣고 지우기 모두 됨, 첨부 카드 아님. 다시 읽으면 빈 줄이 줄어 있으니 **빈칸을 빼고** 견준다 (12-28) | 보내기 `Invoke` 두 번, 답까지 받음 (12-28) |
 | 나이스·에듀파인·ChatGPT·Gemini | 안 해 봄 | 안 해 봄 |
 

@@ -260,7 +260,7 @@ def _replying(monkeypatch, results, keep=True, between=None):
     mgr.reply_until_sent(22, "2번으로", CHAT, keep=keep)
     while waits:
         fn, kw = waits.pop(0)
-        assert kw["idle_seconds"] == cp.QUIET_IDLE and mgr._new_chat_waiting == ([(22, "g", "2번으로")] if keep else [])
+        assert kw["idle_seconds"] == (cp.QUIET_IDLE if mgr._last_reply_error == cp.NOT_FRONT else cp.QUIET_HANDS_SEC) and mgr._new_chat_waiting == ([(22, "g", "2번으로")] if keep else [])
         if between:
             between(mgr, kw)
         fn()

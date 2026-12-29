@@ -97,3 +97,4 @@
 - 2026-12-29 14:05 T282 시작 (브랜치 task/T282-work)
 - 2026-12-29 14:07 T282 합칠 준비 — submit-check.js 판단 함수·학부모 글, node --test 모두 통과, build_catalog --check 통과 / 다음: PR
 - 2026-12-29 14:07 T282 PR 올림 — submit-check.js, node --test 99 통과·build_catalog --check 통과
+- 2026-12-29 14:09 T282 진행 — 검토 댓글 반영(검진과 진료, 담임의견도 방문 말뿐이면 남김, 실제 표현 시험), node --test 통과 / 다음: 다시 검토 기다림

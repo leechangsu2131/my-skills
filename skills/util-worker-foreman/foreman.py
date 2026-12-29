@@ -982,6 +982,26 @@ def no_ask(text: str) -> bool:
     return not bool(re.search(r"\[상태\]|[?？]|주세요|해\s*줘(?!서)|하세요|부탁|알려|보고|골라|정해|시작|이어서|이어\s*가|맡아|해라|하라|하자|합시다|진행해|해\s*봐", cleaned))
 
 
+_SCREEN = r"(?:화면|단추|버튼|페이지|메뉴|입력\s*[칸창])"
+_CHANGE = r"(?:만들|만드|고치|고쳐|바꾸|바꿔|더하|더해|추가|넣|옮기|옮겨|보이게|나오게|할 수 있게|띄우|띄워|정리|둡니다)"
+_SCREEN_WORK = re.compile(_SCREEN + r".{0,60}" + _CHANGE + "|" + _CHANGE + r".{0,60}" + _SCREEN)
+_NOT_MAKING = re.compile(r"이어받|^(?:T\d+\S*\s*)?(?:계속|이어서)|(?:시험|검토|조사|문서|합치기|읽기)만|시험 전용|배포 승인|그대로 (?:복사|올려)"
+                         r"|[#!]\d+.{0,60}(?:검토|합쳐|합치|충돌|수고|고맙)|(?:검토|수고).{0,20}고맙")
+
+
+def scene_note(text: str) -> str:
+    """화면을 만들거나 고치는 글인데 「쓰는 장면」이 없으면 알릴 한 줄, 아니면 빈 글(막지는 않음, ISSUE-076).
+
+    무슨 일인지는 글 앞머리(200자)로 본다 — 뒤쪽의 '합치기'·'이어받기'는 마무리 안내라 빼는 까닭이 못 된다."""
+    body = (text or "").strip()
+    if re.search(r"쓰는\s*장면|막힐\s*곳|docs/intents/", body) or _NOT_MAKING.search(body[:200]):
+        return ""
+    if not any(_SCREEN_WORK.search(line) for line in body.splitlines()):
+        return ""
+    return ("⚠ 화면 일인데 「쓰는 장면」이 없음 — 표를 더하거나(양식 docs/templates/INTENT.md), "
+            "필요 없으면 글에 '쓰는 장면: 없음 — 까닭' 한 줄")
+
+
 # ---------- 선생님이 직접 쓰시는 창 (ISSUE-066) ----------
 
 TEACHER_HOURS = 2   # 이 안에 선생님이 손으로 치신 말이 있으면 '선생님이 쓰시는 창'
@@ -1421,11 +1441,27 @@ def on_chat(card: dict, url: str, title: str = "") -> bool:
     return bool(title) and card["viewing"].strip() == title
 
 
+def screen_locked() -> bool:
+    """화면 보호기나 잠금 화면이 떠 있나 — 그동안은 주소창에 글을 못 넣어 대화를 못 옮긴다(ISSUE-077). 풀지는 않는다."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    user32, saver = ctypes.windll.user32, ctypes.c_int(0)
+    for _ in range(2):   # 창이 바뀌는 순간에도 앞 창이 잠깐 0 이라 두 번 본다
+        user32.SystemParametersInfoW(0x0072, 0, ctypes.byref(saver), 0)   # SPI_GETSCREENSAVERRUNNING
+        if not saver.value and user32.GetForegroundWindow():
+            return False
+        time.sleep(0.5)
+    return True
+
+
 def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True, title: str = "") -> tuple[dict | None, str]:
     """닫힌 계정을 열고(매니저 '열기') url(없으면 마지막으로 연 대화)로 옮긴다 — goto=False 면 열기만(새 채팅용).
     (연 카드 또는 None, 까닭)."""
     who = card.get("key") or card.get("name") or ""
     url = (url or (card.get("recent") or {}).get("url") or "") if goto else ""
+    if url and not (card.get("hwnd") and on_chat(card, url, title)) and screen_locked():
+        return None, "안 엶 — 화면이 잠겨 있거나 화면 보호기가 켜져 있어 대화를 못 옮깁니다. 화면을 연 뒤 다시 하세요(초안은 그대로)"
     if not card.get("hwnd"):
         why = open_blocker(card, force)
         if why:
@@ -2364,6 +2400,8 @@ def cmd_drafts(args: list[str]) -> None:
         sys.exit(str(exc))
     dry_why = check_send(updated, mark_teacher(card), allow_closed=True, state=raw_state)
     print(f"초안 파일: {path}")
+    if note := scene_note(updated["text"]):
+        print(note)
     if dry_why:
         print(f"✋ {updated['title']}: 안 보냄 — {dry_why}")
     else:
@@ -2610,6 +2648,8 @@ def cmd_send(args: list[str]) -> None:
         closed = not card.get("hwnd")
         if dry:
             seen_cards.add(card.get("key"))   # 시험도 실제처럼 작업자마다 하나
+            if note := scene_note(d["text"]):
+                print(note)
             print(f"(시험) {d['title']}: {'창을 열고 ' if closed else ''}보낼 수 있음 — {short(d['text'], 80)}")
             continue
         new = d["url"] == NEW_CHAT
@@ -2621,6 +2661,8 @@ def cmd_send(args: list[str]) -> None:
                 continue
             state = call("GET", "/api/state")
         seen_cards.add(card.get("key"))
+        if note := scene_note(d["text"]):
+            print(note)
         seq0 = max([n.get("seq", 0) for n in state.get("log", [])] or [0])
         if new:   # 그룹 프로젝트에 새 대화를 열어 첫 메시지(매니저 run_assign, ISSUE-029)
             call("POST", "/api/action", {"action": "new_chat", "key": card["key"], "hwnd": card["hwnd"],

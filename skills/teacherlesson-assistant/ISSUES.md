@@ -4,6 +4,14 @@
 > 2026-11-25 날짜별 메모를 표준 양식(🔵 진행 중 / 📌 백로그 / 🟢 해결됨)으로 다시 엮음. 내용은 줄이지 않고 옮겼고, 번호는 정리 때 붙인 고유 번호이고(순서와 무관), 다른 스킬의 ISSUE 번호와 구분하려고 다른 스킬 것은 스킬 이름을 붙여 적었다.
 > 해결 과정의 날짜별 운영 기록(수업 흐름 만드는 순서 등)은 [WORKLOG.md](WORKLOG.md), 화면 기능·저장 위치는 [README.md](README.md).
 
+### ISSUE-068: 신고를 수업 비서 밖에서도 — 나이스 등 지금 보는 창에서 (2026-12-29, 신고 `20261229-134527-report`·제안 `20261229-134620-idea`)
+- **상태**: 📌 시작 전 (적어만 둠)
+- **종류**: 신고 창
+- **말씀**: "신고가 수업비서 창위에서만 되는데 다른 것도 신고되게 하면 좋을것 같고", "나이스 스킬도 신고가 되면 좋겟는데... 크롬프로필 신고할 때처럼 내가 보고잇는창에 뜨면 좋은데"
+- **정할 것(교사)**: 여는 키를 `Ctrl+Alt` 하나로 모으고 신고할 때 어느 작업·기능인지 고르게 할지, 스킬마다 따로 둘지(신고에서 직접 물으심). 고르기를 두면 지금 보던 창으로 미리 골라 두는 쪽이 손이 덜 간다. `Ctrl+Alt` 는 전에 일부러 뺀 키다(커밋 `c63ff466`) — 까닭부터 본다.
+- **볼 곳**: `skills/util-chrome-profiles` 의 문제 신고(지금 보던 창 캡처는 그 스킬 ISSUE-175), 이 스킬 `web/feedback.js`·`feedback.py`, `skills/teacherlesson-from-neis/extension/`. 나이스 화면 사진에는 학생 정보가 들어가므로 저장소 밖(`data_dir()`)에만 둔다.
+- → 노하우: 없음
+
 ### ISSUE-067: 월별·주간 시간표가 안 맞아 보임 (2026-12-28)
 - **상태**: 🟢 ① 시간표 맞추기 해결 / 🟢 ② 교시 과목 바꾸기·맞바꾸기 검토 지적 1~7 수정 — 신고 `20261228-142628-report`·제안 `20261228-142719-idea`
 - **종류**: 시간표·진도 변경
@@ -37,6 +45,8 @@
 | 진짜 휴대폰으로 사진 한 장 | 수업 비서 📷 | 065 닫기 |
 | 교실 마이크로 하루 녹음(부품 ffmpeg 로는 마이크 목록까지만 봄) | `day_recorder.py status` | 065 닫기 |
 | 실제 바탕화면에서 두 번 켜면 있던 창이 앞으로 | 화면 | 064 닫기 |
+
+**먼저 할 것(2026-12-29 넘겨 둠)**: 한쪽 Shift 만 눌러도 단축키 목록이 뜸(063 '다시 남(2026-12-29)') → 신고를 수업 비서 밖에서도(068). 과목 바꾸기는 교사 PC 에서 실제로 한 번 바꿔 보기만 남음(067).
 
 **안 고친 것**: 주간 정리 글의 학생 이름 가리기 한계(038, `xfail` 3개).
 
@@ -92,7 +102,7 @@
 - → 노하우: `KNOWHOW.md`
 
 ### ISSUE-063: 양쪽 Shift 를 눌러도 단축키 목록이 안 뜸 (2026-12-26, 교사 "시프트 두개 눌렀는데 단축키 설명 안뜨는데")
-- **상태**: 🟡 학교 PC 재발 까닭 확인·수정 완료(단위·전체 시험 통과) — 학교 PC 실제 키보드 확인 남음.
+- **상태**: 🔵 다시 남(2026-12-29) — 이번엔 거꾸로 **타이핑 중 한쪽 Shift 만 눌러도 목록이 뜸**. 아래 '다시 남(2026-12-29)'부터 본다.
 - **종류**: 가짜 시험만 통과
 - **증상**: 새 판 서버·새 화면인데도 목록이 안 뜸. 오류도 없음. 안 보이는 크롬의 시험은 줄곧 통과.
 - **원인(12-26 집 PC)**: 윈도우는 한쪽 Shift 를 누른 채 다른 쪽을 누르면 `keydown` 을 `repeat: true` 로 준다(왼쪽·오른쪽을 같은 키로 셈). `keys.js` 가 `!e.repeat` 로 걸러 **진짜 키보드에서는 처음부터 한 번도 안 열렸다**. Playwright 의 가짜 키는 `repeat: false` 라 못 잡았다. ISSUE-061 에서 '옛 서버 탓(404)'이라 한 것도 맞지만 그것만 고쳐서는 안 됐다.
@@ -105,6 +115,10 @@
   - `web/feedback.js`·`feedback.py`: `clean_client` 허용 목록에 `key_menu_opened`·`shift_log` 를 좁게 검사해 저장(추가 칸·글자 키 버림).
   - **추가(2026-12-28)**: `web/feedback.js` 는 창을 여는 순간(`fbOpen`)의 `getKeyDebug()` 를 붙잡아 전송(실패 재시도 유지, 성공·닫기 뒤 다음 신고 때 새로 붙잡음), `web/keys.js` `pushLog` 는 바로 앞이 같은 쪽 `down`·`repeat: true` 면 새로 쌓지 않음(다른 쪽 `repeat: true` 는 남김).
   - **추가 수정(2026-12-28, 쪽 모름 Shift 지원)**: `web/keys.js` 의 `shiftSide` 가 `e.key === 'Shift'` 이고 `e.code` 가 `ShiftLeft`/`ShiftRight` 가 아닌 이상한 값일 때도 `e.location`(1/2)을 써 보고, 그래도 모르면 `'ShiftUnknown'`(`?`)으로 취급(다른 쪽과 함께·0.6초 안 이어 누름 시 열림, `?` 끼리 두 번·꾹 누름은 안 열림, `keyup` 도 같은 규칙으로 `shifts` 해제, 글자·쌍자음 키 입력 시 초기화). 쪽 모름 `shift_log` 항목에만 짧게 자른 `code`(최대 32자)와 `location`(0~9)을 기록하고, `web/feedback.js`·`feedback.py` `clean_client` 도 `side === '?'` 일 때만 `code`(`^[A-Za-z0-9_:-]*$`)·`location`(정수 0~9)을 좁게 허용.
+- **다시 남(2026-12-29 13:45, 학교 PC, 신고 `20261229-134527-report`)**: "지금 타이핑 하는중에 오른족 시프트 누르니 자구 단축키 안내 떠서". 아직 안 고침.
+  - 기록(`shift_log`): `down ? repeat=true / up R / up ?(1ms) / blur / down L repeat=false / down ? repeat=true(400ms) / up L`, `key_menu_opened: true`.
+  - 짐작(코드와 기록만 보고, 재현은 안 함): 이 PC 는 한쪽 Shift 를 누르고 있을 때의 **자동 반복도 `?`·`repeat: true` 로** 준다. 12-28 고침이 `?` 를 '다른 쪽'으로 치므로 하나만 눌러도 `shifts.size === 2` 가 된다.
+  - 고칠 때: 12-28 의 진짜 양쪽 누름에도 `down L / down ? repeat=true(314ms)` 가 있어 한 번의 신호만으로는 꾹 누름과 가리기 어렵다. 12-26·12-28·12-29 기록을 모두 시험 입력으로 넣고, 가릴 수 없으면 양쪽 Shift 를 버리고 다른 키로 바꾸는 것까지 본다(여는 키는 ISSUE-068 과 함께 정한다).
 - **시험(2026-12-28)**: 새 시험(`test_feedback_ui.js`·`test_feedback.py`)이 옛 코드에서 실패함을 먼저 확인. 수정 뒤 JS 시험 20개 모두 통과(`test_feedback_ui.js` 22개), `pytest tests -q` 1133 passed·3 xfailed, `keys.js → feedback.js → clean_client` 넘김 확인 통과. `checks/feedback_click.py` 는 이 PC 크롬 오류(`DevTools remote debugging requires a non-default data directory`)로 못 돌림. `checks/shift_real_keys.py` 는 선생님 사용 중이라 못 돌림.
 - **시험(2026-12-28 쪽 모름 수정)**: 실제 기록 3묶음(`L+?` 314ms, `?+L` 175ms, `L+?` 24ms)과 `code`/`location` 허용 목록 시험이 수정 전 실패함을 확인. 수정 뒤 JS 시험 20/20 통과(`test_feedback_ui.js` 29 passed), pytest 병렬 2묶음 통과(634 passed·23 subtests + 531 passed·3 xfailed = 총 1165 passed·23 subtests·3 xfailed), `keys.js → feedback.js → clean_client` 넘김 확인 통과. `checks/shift_real_keys.py` 는 선생님 사용 중이라 미실행.
 - **관련 파일**: `web/keys.js`, `web/feedback.js`, `feedback.py`, `checks/shift_real_keys.py`, `tests/test_feedback_ui.js`, `tests/test_feedback.py`

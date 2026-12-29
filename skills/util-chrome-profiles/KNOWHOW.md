@@ -1,5 +1,5 @@
 # util-chrome-profiles 노하우
-- 코멧 계정 메뉴를 읽을 때 새로 연 창의 HWND를 계속 추적하고, 해당 창에서 업그레이드 앞의 ExpandCollapse 계정 단추를 찾지 못하면 다른 프로필의 화면을 대신 읽거나 계정 수를 짐작하지 않는다 (→ ISSUE-290)
+- 코멧 계정 단추·전환 항목은 ExpandCollapse가 있으면 Expand, 없으면 Invoke를 쓰고, 메일은 MenuItem.Name과 자식 Text를 함께 읽는다 (→ ISSUE-290)
 - 맡긴 글은 낱말로 고르지 말고 이어가기 말과 총괄 닫는 글을 뺀 마지막 내 글로 삼으며, 번호는 그 글부터 거슬러 찾는다 (→ 286).
 - 글 끝의 접힘 표시·날짜·시각을 떼고 같은 글인지 견준다. 글 가운데 날짜는 보존한다 (→ 286).
 - `work_done --only 1427`의 `안 닫음`이 비거나 `--only claude-web-1427`가 누락됨 → `short_name`을 대역하면 현실 `worker_names` 별칭과 없는 계정 별칭을 확인하지 못함 → 카드 이름·worker_names·SID·SID 앞부분 원본 모양으로 실제 매칭하고 결과는 카드 이름으로 볼 것 (→ ISSUE-075·286)

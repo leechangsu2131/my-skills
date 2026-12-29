@@ -11,6 +11,24 @@ URL_A = "https://claude.ai/chat/aaaa"
 URL_B = "https://claude.ai/chat/bbbb"
 
 
+@pytest.fixture(autouse=True)
+def _screen_is_open(monkeypatch):
+    """시험은 이 PC 화면이 잠겨 있어도 같은 결과여야 한다(ISSUE-077)."""
+    monkeypatch.setattr(fm, "screen_locked", lambda: False)
+
+
+def test_open_card_does_not_open_window_while_screen_locked(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fm, "screen_locked", lambda: True)
+    monkeypatch.setattr(fm, "call", lambda *a, **k: calls.append(a) or {})
+    for hwnd in (0, 7):   # 닫힌 창도, 열렸지만 다른 대화를 보는 창도
+        card, why = fm.open_card({"key": "Profile 1", "name": "164", "hwnd": hwnd, "chat_url": URL_B}, URL_A, force=True)
+        assert card is None and "화면이 잠겨" in why
+    assert calls == []
+    here = {"key": "Profile 1", "name": "164", "hwnd": 7, "chat_url": URL_A}
+    assert fm.open_card(here, URL_A) == (here, "")   # 이미 그 대화면 막지 않는다
+
+
 def test_scene_note_matches_screen_work_without_false_positive_followups():
     alert = "⚠ 화면 일인데 「쓰는 장면」이 없음 — 표를 더하거나(양식 docs/templates/INTENT.md), 필요 없으면 글에 '쓰는 장면: 없음 — 까닭' 한 줄"
     assert fm.scene_note("학생 비밀번호 화면에 확인 칸을 추가해 주세요.") == alert

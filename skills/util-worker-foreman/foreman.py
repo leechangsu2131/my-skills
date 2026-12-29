@@ -1441,11 +1441,27 @@ def on_chat(card: dict, url: str, title: str = "") -> bool:
     return bool(title) and card["viewing"].strip() == title
 
 
+def screen_locked() -> bool:
+    """화면 보호기나 잠금 화면이 떠 있나 — 그동안은 주소창에 글을 못 넣어 대화를 못 옮긴다(ISSUE-077). 풀지는 않는다."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    user32, saver = ctypes.windll.user32, ctypes.c_int(0)
+    for _ in range(2):   # 창이 바뀌는 순간에도 앞 창이 잠깐 0 이라 두 번 본다
+        user32.SystemParametersInfoW(0x0072, 0, ctypes.byref(saver), 0)   # SPI_GETSCREENSAVERRUNNING
+        if not saver.value and user32.GetForegroundWindow():
+            return False
+        time.sleep(0.5)
+    return True
+
+
 def open_card(card: dict, url: str = "", force: bool = False, goto: bool = True, title: str = "") -> tuple[dict | None, str]:
     """닫힌 계정을 열고(매니저 '열기') url(없으면 마지막으로 연 대화)로 옮긴다 — goto=False 면 열기만(새 채팅용).
     (연 카드 또는 None, 까닭)."""
     who = card.get("key") or card.get("name") or ""
     url = (url or (card.get("recent") or {}).get("url") or "") if goto else ""
+    if url and not (card.get("hwnd") and on_chat(card, url, title)) and screen_locked():
+        return None, "안 엶 — 화면이 잠겨 있거나 화면 보호기가 켜져 있어 대화를 못 옮깁니다. 화면을 연 뒤 다시 하세요(초안은 그대로)"
     if not card.get("hwnd"):
         why = open_blocker(card, force)
         if why:

@@ -6,12 +6,14 @@ import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.ImageView
@@ -27,8 +29,7 @@ import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
 import com.mystorybook.reader.core.Fix
-import com.mystorybook.reader.core.GearHold
-import com.mystorybook.reader.core.GearPress
+import com.mystorybook.reader.core.GearSwipe
 import com.mystorybook.reader.core.PageCue
 import com.mystorybook.reader.core.PageMarks
 import com.mystorybook.reader.core.ReaderSession
@@ -40,9 +41,11 @@ import com.mystorybook.reader.core.without
 import com.mystorybook.reader.core.TapGuard
 import com.mystorybook.reader.core.ToddlerSound
 import com.mystorybook.reader.databinding.ActivityMainBinding
+import com.mystorybook.reader.databinding.DialogGearBinding
 import com.mystorybook.reader.databinding.DialogPickBookBinding
 import org.opencv.android.OpenCVLoader
 import kotlin.concurrent.thread
+import kotlin.math.hypot
 
 /** 아기가 쓰는 화면: 표지를 보이면 읽고, 누르면 쉬고, 다 읽으면 멈춘다. 무엇을 할지는 [ReaderSession] 이 정한다. */
 class MainActivity : AppCompatActivity() {
@@ -56,7 +59,7 @@ class MainActivity : AppCompatActivity() {
     /** 읽는 책의 넘김 표시. 표시가 없는 책은 null. */
     private var cue: PageCue? = null
     private val chime = PageChime()
-    /** 읽는 중에 ⚙ 를 1초 누르면 켜지는 '고치며 읽기'. */
+    /** 읽는 중에 ⚙ 창에서 켜는 '고치며 읽기'. */
     private var fixing = false
     /** 이번에 고치며 읽는 동안 고치기 전 것을 이미 남긴 녹음. */
     private val backedUp = HashSet<String>()
@@ -66,9 +69,8 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var shot: ByteArray? = null
     private val sounds = ToddlerSounds()
     private val taps = TapGuard()
-    private val openParent = Runnable { resetParentButton(); startActivity(Intent(this, ParentActivity::class.java)) }
-    /** ⚙ 를 누르고 있는 중. 3초가 되었거나 밖으로 끌면 꺼져서, 떼어도 아무것도 하지 않는다. */
-    private var holdingParent = false
+    /** ⚙ 를 왼쪽으로 밀면 뜨는 창. */
+    private var menu: AlertDialog? = null
     private val watch = object : Runnable {
         override fun run() {
             val title = reading ?: return
@@ -105,15 +107,10 @@ class MainActivity : AppCompatActivity() {
             if (!cameraAllowed()) askCamera.launch(Manifest.permission.CAMERA) else session.onTap()?.let(::run)
             show()
         }
-        ui.parent.setOnClickListener {
-            if (reading == null) return@setOnClickListener
-            if (fixing) stopFixing() else fixing = true
-            showFix()
-        }
         ui.fixTurn.setOnClickListener { fixTurn() }
         ui.fixNot.setOnClickListener { fixNot() }
         ui.fixBook.setOnClickListener { pickBook() }
-        holdToOpenParent()
+        swipeToOpenMenu()
     }
 
     override fun onStart() {
@@ -143,50 +140,83 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         picking?.dismiss(); picking = null
+        menu?.dismiss(); menu = null
         camera?.stop(); camera = null
-        resetParentButton()
+        resetGear()
         leave(); narrator.stop(); session.reset()
     }
 
     override fun onDestroy() { chime.release(); sounds.release(); super.onDestroy() }
 
     /**
-     * ⚙ 는 [GearHold.PARENT_MS] 동안 꾹 눌러야 어른 화면이 열린다. 누르는 동안 단추가 커져 어른이 눌리는 것을 안다.
-     * 그 전에 떼면 누른 시간으로 가른다([GearHold]): 1초부터는 '고치며 읽기', 그보다 짧으면 아무 일 없음.
+     * ⚙ 를 왼쪽으로 밀면([GearSwipe]) 설정 창이 열린다. ⚙ 가 손가락을 따라오고, 지금 떼면 열릴 때 커진다.
+     * 그냥 누르면 아무것도 열리지 않고 ⚙ 가 왼쪽으로 살짝 흔들려 미는 방향만 알려 준다.
      */
     @SuppressLint("ClickableViewAccessibility")
-    private fun holdToOpenParent() {
+    private fun swipeToOpenMenu() {
+        val density = resources.displayMetrics.density
+        var downX = 0f
+        var downY = 0f
+        var moved = false
         ui.parent.setOnTouchListener { view, event ->
+            // ⚙ 자체가 따라 움직이므로 화면 기준 자리(raw)로 잰다.
+            val dx = (event.rawX - downX) / density
+            val dy = (event.rawY - downY) / density
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    holdingParent = true
-                    view.animate().scaleX(1.6f).scaleY(1.6f).alpha(1f).setDuration(GearHold.PARENT_MS)
-                    view.postDelayed(openParent, GearHold.PARENT_MS)
+                    downX = event.rawX; downY = event.rawY; moved = false
+                    view.animate().cancel(); view.translationX = 0f; view.alpha = 1f
                 }
-                MotionEvent.ACTION_MOVE ->
-                    if (event.x < 0 || event.y < 0 || event.x > view.width || event.y > view.height) resetParentButton()
+                MotionEvent.ACTION_MOVE -> {
+                    if (hypot(dx, dy) * density > ViewConfiguration.get(this).scaledTouchSlop) moved = true
+                    view.translationX = dx.coerceIn(-GearSwipe.OPEN_DP * 1.5f, 0f) * density
+                    val size = if (GearSwipe.opens(dx, dy)) 1.6f else 1f
+                    view.scaleX = size; view.scaleY = size
+                }
                 MotionEvent.ACTION_UP -> {
-                    val press = GearHold.decide(event.eventTime - event.downTime, cancelled = !holdingParent)
-                    resetParentButton()
-                    when (press) {
-                        GearPress.TOGGLE_FIX -> view.performClick()
-                        GearPress.OPEN_PARENT -> openParent.run()
-                        GearPress.NOTHING -> {}
-                    }
+                    val open = GearSwipe.opens(dx, dy)
+                    resetGear()
+                    if (open) showMenu() else if (!moved) nudgeGear()
                 }
-                MotionEvent.ACTION_CANCEL -> resetParentButton()
+                MotionEvent.ACTION_CANCEL -> resetGear()
             }
             true
         }
-        // 화면 읽어 주기(접근성)는 위의 터치를 거치지 않는다: 누르기(두 번 두드리기)는 click 으로 '고치며 읽기', 길게 누르기로 어른 화면.
-        ui.parent.setOnLongClickListener { openParent.run(); true }
+        // 화면 읽어 주기(접근성)는 위의 터치를 거치지 않고 누르기(두 번 두드리기)로 연다.
+        ui.parent.setOnClickListener { showMenu() }
+        // 제스처로 뒤로 가는 폰에서 화면 끝의 왼쪽 밀기가 '뒤로 가기'로 먹히지 않게.
+        ui.parent.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ -> v.systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t)) }
     }
 
-    private fun resetParentButton() {
-        holdingParent = false
-        ui.parent.removeCallbacks(openParent)
+    private fun resetGear() {
         ui.parent.animate().cancel()
-        ui.parent.scaleX = 1f; ui.parent.scaleY = 1f; ui.parent.alpha = 0.5f
+        ui.parent.translationX = 0f; ui.parent.scaleX = 1f; ui.parent.scaleY = 1f; ui.parent.alpha = 0.5f
+    }
+
+    private fun nudgeGear() {
+        val step = 16 * resources.displayMetrics.density
+        ui.parent.animate().translationX(-step).setDuration(120).withEndAction { ui.parent.animate().translationX(0f).setDuration(120) }
+    }
+
+    /** [고치며 읽기]·[어른 화면]. 고치며 읽기는 책을 읽는 중에만 켤 수 있다. */
+    private fun showMenu() {
+        if (menu?.isShowing == true || picking != null) return
+        val items = DialogGearBinding.inflate(layoutInflater)
+        val dialog = AlertDialog.Builder(this).setView(items.root).setNegativeButton(R.string.cancel, null).create()
+        items.fixMode.isEnabled = reading != null
+        items.fixMode.setText(when { reading == null -> R.string.fix_only_reading; fixing -> R.string.fix_off; else -> R.string.fix_on })
+        items.fixMode.setOnClickListener {
+            dialog.dismiss()
+            if (reading == null) return@setOnClickListener
+            if (fixing) stopFixing() else fixing = true
+            showFix()
+        }
+        items.adult.setOnClickListener {
+            dialog.dismiss()
+            startActivity(Intent(this, ParentActivity::class.java))
+        }
+        menu = dialog
+        dialog.show()
     }
 
     private fun cameraAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -410,7 +440,7 @@ class MainActivity : AppCompatActivity() {
             session.state == ReaderSession.State.PAUSED -> getString(R.string.paused)
             session.state == ReaderSession.State.FINISHED -> getString(R.string.finished)
             seedProgress != null -> getString(R.string.cover_seeding, seedProgress!!.first, seedProgress!!.second)
-            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup_hold)
+            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup_swipe)
             else -> getString(R.string.show_cover)
         }
     }

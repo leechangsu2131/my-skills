@@ -78,3 +78,4 @@
 - 2026-12-29 10:40 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-cover-gear-keyboard)
 - 2026-12-29 18:04 S8 (personal-storybook-reader) 진행 — 선생님 "추천대로": ISSUE-019(⚙ 밀기)·020(키보드)·018 다시(귀퉁이 맞추기) 계획 적음 / 다음: 검색칸 → ⚙ → 표지 차례로 구현
 - 2026-12-29 18:09 S8 (personal-storybook-reader) 진행 — ① 검색칸 맨 위(어른 화면·다른 책이에요·이름 붙이기·새로 들어온 것·다음 책) 코드 넣음, 앱 빌드는 PR 자동 검사로 확인 / 다음: ⚙ 밀어서 열기 → 귀퉁이 맞추기
+- 2026-12-29 18:10 S8 (personal-storybook-reader) 진행 — ② ⚙ 왼쪽으로 밀어 [고치며 읽기]·[어른 화면] (core GearSwipe 시험 3개, ToddlerRulesTest 6개 통과) / 다음: 귀퉁이 맞추기

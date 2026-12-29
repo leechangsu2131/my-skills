@@ -28,6 +28,9 @@
     <string name="mark_no">아니요</string>
     <string name="mark_restore">고치기 전으로</string>
     <string name="mark_restore_ask">읽어 주며 고치기 전의 표시로 되돌릴까요?</string>
+    <string name="fix_on">고치며 읽기</string>
+    <string name="fix_off">고치며 읽기 끄기</string>
+    <string name="fix_only_reading">고치며 읽기 (책 읽는 중에만)</string>
     <string name="fix_not">방금 소리 아님</string>
     <string name="fix_book">다른 책이에요</string>
     <string name="fix_moved">넘김을 여기로 옮겼어요</string>

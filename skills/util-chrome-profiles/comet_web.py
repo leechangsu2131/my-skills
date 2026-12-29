@@ -8,6 +8,11 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import datetime as dt
+import hashlib
+import json
+import msvcrt
 import os
 import re
 import subprocess
@@ -25,6 +30,7 @@ HUMAN_WORDS = ("verify you are human", "verify you're human", "사람인지 확�
 LIMIT_RE = re.compile(r"한도에 도달|한도를 (?:모두|다) (?:사용|썼)|limit reached|reached your .{0,30}limit", re.I)
 TRUSTED = "신뢰할 수 있는 도메인"
 QUERY_COPY, ANSWER_COPY, STOP = "쿼리 복사", "복사", "응답 중지"
+COMET_DATA = Path(os.environ.get("LOCALAPPDATA", "")) / "Perplexity" / "Comet" / "User Data"
 
 
 class CometWebError(RuntimeError):
@@ -37,6 +43,99 @@ class NotSent(CometWebError):
 
 class NeedsPerson(CometWebError):
     """사람이 그 창에서 해야 함 — 창을 닫지 않는다."""
+
+
+class LimitReached(CometWebError):
+    """코멧이 명시적으로 사용 한도 화면을 보임."""
+
+
+def account_state_path() -> Path:
+    from data_paths import data_dir
+    return data_dir("util-chrome-profiles") / "comet_accounts.json"
+
+
+@contextlib.contextmanager
+def account_lock(path: Path | None = None):
+    """다른 호출이 계정 메뉴를 만지는 동안 기다린다."""
+    lock_path = (path or account_state_path()).with_suffix(".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+b") as f:
+        if f.seek(0, os.SEEK_END) == 0:
+            f.write(b"\0")
+            f.flush()
+        f.seek(0)
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                time.sleep(.2)
+        try:
+            yield
+        finally:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def comet_profiles() -> list[dict[str, str]]:
+    """Local State에서 활성 프로필 키를 읽는다. 이메일·표시 이름은 반환하지 않는다."""
+    state = json.loads((COMET_DATA / "Local State").read_text(encoding="utf-8"))
+    cache = state.get("profile", {}).get("info_cache", {})
+    profiles = []
+    for folder in cache:
+        if folder == "Default":
+            base = "changsu"
+        else:
+            name = str(cache[folder].get("name", "")).strip().casefold()
+            base = "soryeon" if name == "소연" else re.sub(r"[^a-z0-9]+", "-", name).strip("-")
+            base = base or folder.casefold().replace(" ", "-")
+        profiles.append({"folder": folder, "base": base})
+    return profiles
+
+
+def email_hash(email: str) -> str:
+    return hashlib.sha256(email.strip().casefold().encode("utf-8")).hexdigest()
+
+
+def read_account_state(path: Path | None = None) -> dict:
+    try:
+        return json.loads((path or account_state_path()).read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {"accounts": {}, "threads": {}, "limits": {}}
+
+
+def write_account_state(state: dict, path: Path | None = None) -> None:
+    target = path or account_state_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, target)
+
+
+def account_aliases(profiles: list[dict], emails: dict[str, list[str]]) -> list[dict[str, str]]:
+    out = []
+    for profile in profiles:
+        stable = sorted(set(emails.get(profile["folder"], [])), key=email_hash)
+        for index, email in enumerate(stable, 1):
+            out.append({"alias": f"{profile['base']}-{index}", "folder": profile["folder"], "hash": email_hash(email), "email": email})
+    return out
+
+
+def choose_accounts(aliases: list[dict], state: dict, chosen: str = "", now=None) -> list[dict]:
+    now = now or dt.datetime.now().astimezone()
+    by_alias = {item["alias"]: item for item in aliases}
+    if chosen and chosen not in by_alias:
+        raise NotSent(f"계정 별명 {chosen!r}을 찾지 못했습니다.")
+    ordered = [by_alias[chosen]] if chosen else sorted(
+        aliases, key=lambda x: state.get("accounts", {}).get(x["alias"], {}).get("last_used") or "")
+    return [item for item in ordered if not (
+        (until := state.get("accounts", {}).get(item["alias"], {}).get("cooldown_until")) and
+        dt.datetime.fromisoformat(until) > now)]
+
+
+def may_switch_account(existing_windows: set[int], current_email: str, target_email: str) -> bool:
+    """열린 코멧 창이 있을 때는 그 창의 프로필 계정을 바꾸지 않는다."""
+    return not existing_windows or email_hash(current_email) == email_hash(target_email)
 
 
 @dataclass
@@ -210,10 +309,13 @@ def screen_stop(root: Node) -> tuple[str, str] | None:
     return None
 
 
-def write_answer(out: str, url: str, answer: str, sources: list[tuple[str, str]], note: str = "") -> None:
-    body = f"답한 곳: 코멧(퍼플렉시티 검색)\n대화 주소: {url}\n" + (f"주의: {note}\n" if note else "") + f"\n{answer.strip()}\n"
+def write_answer(out: str, url: str, answer: str, sources: list[tuple[str, str]], note: str = "",
+                 alias: str = "", account_email: str = "") -> None:
+    body = f"답한 곳: 코멧(퍼플렉시티 검색)\n" + (f"계정 별명: {alias}\n" if alias else "") + f"대화 주소: {url}\n" + (f"주의: {note}\n" if note else "") + f"\n{answer.strip()}\n"
     if sources:
         body += "\n## 출처 목록\n" + "\n".join(f"- {title} — {href}" for title, href in sources) + "\n"
+    if account_email:
+        body = re.sub(re.escape(account_email), "[메일 숨김]", body, flags=re.I)
     Path(out).expanduser().write_text(body, encoding="utf-8")
 
 
@@ -225,22 +327,43 @@ class Native:
         import uiautomation as auto
         import win32con
         import win32gui
+        import win32api
+        import win32process
         root = Path(__file__).resolve().parents[2]
         sys.path[:0] = [str(root / "skills" / "util-worker-foreman"), str(root / "tools")]
         import chrome_profiles as cp
         import duet_send
         import quiet_window
+        import quiet_view
         self.auto, self.win32con, self.win32gui = auto, win32con, win32gui
+        self.win32api, self.win32process = win32api, win32process
         self.quiet_window, self.duet, self.cp = quiet_window, duet_send, cp
+        self.quiet_view = quiet_view
         self.launch_seconds = 0.0
+        self._account_expanded: set[int] = set()
+        self._account_cache: dict[int, tuple[str, list[tuple[str, Node]]]] = {}
+        self.initial_windows = self.windows()
 
     def windows(self) -> set[int]:
         found: set[int] = set()
+        process_names: dict[int, bool] = {}
         gui = self.win32gui
 
         def add(hwnd, _):
             if gui.IsWindowVisible(hwnd) and gui.GetClassName(hwnd) == "Chrome_WidgetWin_1":
-                found.add(hwnd)
+                pid = self.win32process.GetWindowThreadProcessId(hwnd)[1]
+                if pid not in process_names:
+                    handle = None
+                    try:
+                        handle = self.win32api.OpenProcess(0x0410, False, pid)
+                        process_names[pid] = self.win32process.GetModuleFileNameEx(handle, 0).casefold().endswith("\\comet.exe")
+                    except Exception:
+                        process_names[pid] = False
+                    finally:
+                        if handle:
+                            self.win32api.CloseHandle(handle)
+                if process_names[pid]:
+                    found.add(hwnd)
         gui.EnumWindows(add, None)
         return found
 
@@ -255,7 +378,7 @@ class Native:
                 return int(pid), "--force-renderer-accessibility" in command
         return 0, False
 
-    def launch(self, url: str) -> int:
+    def launch(self, url: str, profile_directory: str | None = None) -> int:
         exe = Path(os.environ.get("LOCALAPPDATA", "")) / "Perplexity" / "Comet" / "Application" / "comet.exe"
         if not exe.is_file():
             raise NotSent("이 PC 에서 코멧을 찾지 못했습니다.")
@@ -265,7 +388,8 @@ class Native:
         before, started, hwnd = self.windows(), time.monotonic(), 0
         box = [pid]                # 이미 켜져 있으면 새 창도 본체의 것이다
         with self.quiet_window.quiet_windows(lambda: box[0]):
-            proc = subprocess.Popen([str(exe), *([] if pid else self.cp.RENDER_FLAGS), "--new-window", url])
+            profile_arg = [f"--profile-directory={profile_directory}"] if profile_directory else []
+            proc = subprocess.Popen([str(exe), *profile_arg, *([] if pid else self.cp.RENDER_FLAGS), "--new-window", url])
             box[0] = pid or proc.pid
             while not hwnd and time.monotonic() - started < 45:
                 time.sleep(.2)
@@ -274,6 +398,124 @@ class Native:
         if not hwnd:
             raise CometWebError("코멧 창이 45초 안에 안 떴습니다. 질문이 갔을 수도 있으니 코멧의 지난 대화부터 봐 주세요.")
         return hwnd
+
+    def _act(self, hwnd: int, node: Node, pattern: str) -> bool:
+        end = time.monotonic() + 60
+        while self.duet.idle() < 1.5:
+            if time.monotonic() >= end:
+                return False
+            time.sleep(.1)
+        def invoke():
+            pid = self.auto.PatternId
+            if pattern in ("ExpandCollapse", "Collapse") and node.raw.GetPattern(pid.ExpandCollapsePattern):
+                action = node.raw.GetExpandCollapsePattern()
+                (action.Collapse if pattern == "Collapse" else action.Expand)(waitTime=0)
+            else:
+                node.raw.GetInvokePattern().Invoke(waitTime=0)
+        try:
+            self.duet.quietly(hwnd, self.win32gui.GetForegroundWindow(), invoke, settle=.2)
+        except SystemExit as exc:
+            raise CometWebError(str(exc)) from exc
+        return True
+
+    def _account_button(self, hwnd: int) -> Node:
+        def candidate(nodes):
+            eligible = [
+                x for i, x in enumerate(nodes)
+                if x.kind == "Button"
+                and any(y.kind == "Button" and y.name == "업그레이드" for y in nodes[i + 1:i + 12])
+                and x.name not in ("세션 작업", "업그레이드")
+            ]
+            return eligible[-1] if eligible else None
+
+        def ready(root):
+            nodes = list(root.walk()) if root is not None else []
+            return (any(x.kind == "Button" and x.name == "검색" for x in nodes)
+                    and candidate(nodes) is not None)
+
+        end = time.monotonic() + 35
+        nudged = False
+        while time.monotonic() < end:
+            root = self.page(hwnd)
+            nodes = list(root.walk())
+            if any(x.kind == "Button" and x.name == "검색" for x in nodes):
+                button = candidate(nodes)
+                if button:
+                    return button
+            if not nudged and time.monotonic() + 29 < end:
+                self.quiet_view.read(
+                    hwnd, lambda: self.page(hwnd),
+                    ready, seconds=8,
+                )
+                nudged = True
+            time.sleep(.25)
+        raise CometWebError("계정 이름 단추를 찾지 못했습니다.")
+
+    def account_menu(self, hwnd: int) -> tuple[str, list[tuple[str, Node]]]:
+        """현재 메일과 선택 가능한 메일을 읽는다. 원문은 호출자 메모리에만 둔다."""
+        if hwnd in self._account_cache:
+            return self._account_cache[hwnd]
+        avatar = self._account_button(hwnd)
+        if not self._act(hwnd, avatar, "ExpandCollapse"):
+            raise CometWebError("계정 이름 단추를 누르지 못했습니다.")
+        time.sleep(1.2)
+        menu = list(self.page(hwnd).walk())
+        # 최근 화면은 계정 MenuItem의 Name에서 '계정 전환' 문구가 빠지고 메일만 노출한다.
+        # 계정 메일이 든 MenuItem 하나만 전환 트리거로 삼는다.
+        switch = next((x for x in menu if x.kind == "MenuItem" and
+                       re.search(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", x.name)), None)
+        if switch is None:
+            raise CometWebError("계정 전환 메뉴를 찾지 못했습니다.")
+        switch_text = " ".join(x.name for x in switch.walk())
+        current_match = re.search(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", switch_text)
+        if not current_match:
+            raise CometWebError("현재 계정 메일을 화면에서 확인하지 못했습니다.")
+        current = current_match.group(0)
+        before = {(x.kind, x.name) for x in menu}
+        if not self._act(hwnd, switch, "ExpandCollapse"):
+            raise CometWebError("계정 전환 목록을 열지 못했습니다.")
+        self._account_expanded.add(hwnd)
+        time.sleep(1.2)
+        nodes = list(self.page(hwnd).walk())
+        choices = []
+        for node in nodes:
+            if node.kind != "MenuItem" or (node.kind, node.name) in before:
+                continue
+            # 어떤 프로필은 MenuItem.Name이 비고 메일이 자식 Text에만 있다.
+            for child in node.walk():
+                for email in re.findall(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", child.name):
+                    if all(email.casefold() != old.casefold() for old, _ in choices):
+                        choices.append((email, node))
+        self._account_cache[hwnd] = (current, choices)
+        return current, choices
+
+    def _collapse_account_menu(self, hwnd: int) -> None:
+        if hwnd not in self._account_expanded:
+            return
+        avatar = self._account_button(hwnd)
+        self._act(hwnd, avatar, "Collapse")
+        self._account_expanded.discard(hwnd)
+        self._account_cache.pop(hwnd, None)
+        time.sleep(.3)
+
+    def select_account(self, hwnd: int, email: str) -> bool:
+        current, choices = self.account_menu(hwnd)
+        if email.casefold() == current.casefold():
+            self._collapse_account_menu(hwnd)
+            return True
+        target = next((node for value, node in choices if value.casefold() == email.casefold()), None)
+        if target is None:
+            raise CometWebError("고른 계정이 화면 목록에 없습니다. 전송하지 않았습니다.")
+        if not self._act(hwnd, target, "Invoke"):
+            raise CometWebError("계정 선택 전에 손이 계속 바빴습니다. 전송하지 않았습니다.")
+        self._account_expanded.discard(hwnd)
+        self._account_cache.pop(hwnd, None)
+        time.sleep(2.5)
+        observed, _ = self.account_menu(hwnd)
+        self._collapse_account_menu(hwnd)
+        if observed.casefold() != email.casefold():
+            raise CometWebError("바뀐 계정을 화면에서 확인하지 못했습니다. 전송하지 않았습니다.")
+        return True
 
     def url(self, hwnd: int) -> str:
         url = self.cp.page_url(hwnd) or ""
@@ -316,6 +558,8 @@ class Native:
         return True
 
     def close(self, hwnd: int) -> None:
+        self._account_expanded.discard(hwnd)
+        self._account_cache.pop(hwnd, None)
         self.win32gui.PostMessage(hwnd, self.win32con.WM_CLOSE, 0, 0)
 
 
@@ -338,7 +582,7 @@ def wait_answer(n, hwnd: int, prompt: str, timeout: float) -> str:
         if stop:
             if stop[0] == "human":
                 web_stop.human_check("comet")
-            raise (CometWebError if stop[0] == "limit" else NeedsPerson)(stop[1])
+            raise (LimitReached if stop[0] == "limit" else NeedsPerson)(stop[1])
         query, answer, done = answer_parts(root)
         if query and first and first not in squash("".join(x.name for x in query.walk() if not x.kids)):
             raise CometWebError("화면의 질문이 보낸 글과 다릅니다. 답을 저장하지 않았습니다.")
@@ -376,7 +620,9 @@ def read_sources(n, hwnd: int) -> tuple[list[tuple[str, str]], str]:
         return [], f"출처 목록을 못 읽음({type(exc).__name__})"
 
 
-def run(prompt: str, out: str, timeout: float = 900, again: bool = False, url: str = "", native=None) -> str:
+def run(prompt: str, out: str, timeout: float = 900, again: bool = False, url: str = "", native=None,
+        profile_directory: str | None = None, alias: str = "", account_email: str = "",
+        on_sent=None) -> str:
     """url 이 있으면 그 대화를 읽기만 한다(보내지 않음)."""
     target = url or search_url(prompt)
     if not url:
@@ -391,7 +637,10 @@ def run(prompt: str, out: str, timeout: float = 900, again: bool = False, url: s
         web_stop.record_failed("comet", prompt)   # 여는 것이 곧 보내기다 — 도중에 꺼져도 두 번 안 가게 먼저 적는다
     try:
         try:
-            hwnd = n.launch(target)
+            hwnd = (n.launch(target, profile_directory=profile_directory)
+                    if profile_directory else n.launch(target))
+            if not url and on_sent:
+                on_sent()
         except NotSent:
             if not url:
                 web_stop.record_success("comet", prompt)
@@ -402,11 +651,11 @@ def run(prompt: str, out: str, timeout: float = 900, again: bool = False, url: s
             chat = n.url(hwnd) or chat
             keep = isinstance(exc, NeedsPerson)
             tail = "" if url else f"\n질문은 이미 갔을 수 있습니다. 다시 보내지 말고 읽어 주세요: read --url {chat}"
-            raise CometWebError(f"{exc}{tail}") from exc
+            raise type(exc)(f"{exc}{tail}") from exc
         chat = n.url(hwnd) or chat
-        write_answer(out, chat, answer, [])        # 출처를 펴다 막혀도 답은 남게
+        write_answer(out, chat, answer, [], alias=alias, account_email=account_email)        # 출처를 펴다 막혀도 답은 남게
         sources, note = read_sources(n, hwnd)
-        write_answer(out, chat, answer, sources, note)
+        write_answer(out, chat, answer, sources, note, alias, account_email)
         if not url:
             web_stop.record_success("comet", prompt)
         tables = len(re.findall(r"^\| ---", answer, re.M))
@@ -417,14 +666,158 @@ def run(prompt: str, out: str, timeout: float = 900, again: bool = False, url: s
             n.close(hwnd)
 
 
+def _open_profile(n: Native, folder: str) -> int:
+    hwnd = n.launch(SITE, profile_directory=folder)
+    try:
+        n._account_button(hwnd)  # 기다릴 때까지 화면이 그려졌는지 확인
+    except Exception:
+        n.close(hwnd)
+        raise
+    return hwnd
+
+
+def refresh_accounts(n=None, state_path: Path | None = None) -> list[dict[str, str]]:
+    n = n or Native()
+    profiles = comet_profiles()
+    visible: dict[str, list[str]] = {}
+    for profile in profiles:
+        hwnd = _open_profile(n, profile["folder"])
+        try:
+            current, choices = n.account_menu(hwnd)
+            visible[profile["folder"]] = list(dict.fromkeys([current, *(email for email, _ in choices)]))
+        finally:
+            n.close(hwnd)
+    aliases = account_aliases(profiles, visible)
+    state = read_account_state(state_path)
+    known = state.get("accounts", {})
+    state["accounts"] = {item["alias"]: {
+        "profile": item["folder"], "email_sha256": item["hash"],
+        "last_used": known.get(item["alias"], {}).get("last_used"),
+        "cooldown_until": known.get(item["alias"], {}).get("cooldown_until"),
+    } for item in aliases}
+    write_account_state(state, state_path)
+    # 화면에 보이는 이메일은 메모리에서만 유지한다.
+    return aliases
+
+
+def account_rows(state_path: Path | None = None) -> list[str]:
+    state = read_account_state(state_path)
+    now = dt.datetime.now().astimezone()
+    rows = []
+    for alias, item in sorted(state.get("accounts", {}).items()):
+        until = item.get("cooldown_until")
+        resting = bool(until and dt.datetime.fromisoformat(until) > now)
+        rows.append(f"{alias} · 마지막 사용 {item.get('last_used') or '없음'} · {'쉼 ' + until if resting else '쉼 아님'}")
+    return rows
+
+
+def ask_account(prompt: str, out: str, timeout: float = 900, again: bool = False,
+                chosen: str = "", native=None, state_path: Path | None = None) -> str:
+    """가장 오래 쉬지 않은 계정을 골라 묻고, 한도일 때만 다음 계정에 한 번 넘긴다."""
+    n = native or Native()
+    with account_lock(state_path):
+        aliases = refresh_accounts(n, state_path)
+        state = read_account_state(state_path)
+        now = dt.datetime.now().astimezone()
+        candidates = choose_accounts(aliases, state, chosen, now)
+        if not candidates:
+            next_times = [v["cooldown_until"] for v in state["accounts"].values() if v.get("cooldown_until")]
+            raise NotSent("모든 코멧 계정이 쉬는 중입니다. 가장 이른 해제 시각: " + (min(next_times) if next_times else "확인 필요"))
+        failures = []
+        for item in candidates:
+            hwnd = _open_profile(n, item["folder"])
+            start_email = ""
+            try:
+                start_email, choices = n.account_menu(hwnd)
+                target = next((email for email, _ in [(start_email, None), *choices]
+                               if email_hash(email) == item["hash"]), "")
+                if not target:
+                    raise NotSent("선택한 계정을 화면에서 찾지 못했습니다. 보내지 않았습니다.")
+                if not may_switch_account(n.initial_windows, start_email, target):
+                    raise NotSent("코멧을 사용 중인 기존 창이 있어 계정을 바꾸지 않았습니다. 다른 프로필의 현재 계정을 선택해 주세요.")
+                n.select_account(hwnd, target)
+                try:
+                    def record_used():
+                        state = read_account_state(state_path)
+                        state["accounts"][item["alias"]]["last_used"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+                        write_account_state(state, state_path)
+
+                    result = run(prompt, out, timeout, again, native=n,
+                                 profile_directory=item["folder"], alias=item["alias"], account_email=target,
+                                 on_sent=record_used)
+                    state = read_account_state(state_path)
+                    state["accounts"][item["alias"]]["cooldown_until"] = None
+                    chat = re.search(r"대화: (https://\S+)", result)
+                    if chat:
+                        state["threads"][chat.group(1)] = {"alias": item["alias"], "last_used": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
+                    write_account_state(state, state_path)
+                    return result
+                except LimitReached as exc:
+                    until = (dt.datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0) + dt.timedelta(days=1))
+                    state = read_account_state(state_path)
+                    state["accounts"][item["alias"]]["cooldown_until"] = until.isoformat(timespec="seconds")
+                    safe_text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[메일 숨김]", str(exc))
+                    state["limits"][item["alias"]] = {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "message": safe_text[:300]}
+                    write_account_state(state, state_path)
+                    failures.append(item["alias"])
+                    # 다음 계정으로 같은 질문은 확인된 한도에서만 딱 한 번씩 진행.
+                    continue
+            finally:
+                try:
+                    if start_email:
+                        try:
+                            n.select_account(hwnd, start_email)
+                        except (CometWebError, SystemExit) as restore_error:
+                            raise CometWebError(f"원래 계정 복귀 확인 실패: {restore_error}") from restore_error
+                finally:
+                    n.close(hwnd)
+        raise NotSent("한도 때문에 시도한 계정이 모두 쉬게 됐습니다: " + ", ".join(failures))
+
+
+def read_account(url: str, out: str, timeout: float, native=None, state_path: Path | None = None) -> str:
+    n = native or Native()
+    with account_lock(state_path):
+        state = read_account_state(state_path)
+        known = state.get("threads", {}).get(url)
+        if not known:
+            raise NotSent("이 대화 주소를 보낸 계정을 기록에서 찾지 못했습니다. 보내지 않았습니다.")
+        aliases = refresh_accounts(n, state_path)
+        item = next((x for x in aliases if x["alias"] == known.get("alias")), None)
+        if item is None:
+            raise NotSent("이 대화를 보낸 계정을 현재 화면에서 확인하지 못했습니다.")
+        hwnd = _open_profile(n, item["folder"])
+        start_email = ""
+        try:
+            start_email, _ = n.account_menu(hwnd)
+            target = next((x["email"] for x in aliases if x["alias"] == item["alias"]), "")
+            if not target:
+                raise NotSent("계정 메일을 확인하지 못했습니다. 대화를 열지 않았습니다.")
+            if not may_switch_account(n.initial_windows, start_email, target):
+                raise NotSent("코멧을 사용 중인 기존 창이 있어 계정을 바꾸지 않았습니다.")
+            n.select_account(hwnd, target)
+            result = run("", out, timeout, url=url, native=n, profile_directory=item["folder"], alias=item["alias"], account_email=target)
+            return result
+        finally:
+            try:
+                if start_email:
+                    try:
+                        n.select_account(hwnd, start_email)
+                    except (CometWebError, SystemExit) as restore_error:
+                        raise CometWebError(f"원래 계정 복귀 확인 실패: {restore_error}") from restore_error
+            finally:
+                n.close(hwnd)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
     ask = sub.add_parser("ask", help="새 질문을 보내고 답을 저장")
     ask.add_argument("--prompt-file", required=True)
     ask.add_argument("--again", action="store_true", help="정말 안 간 것을 확인한 뒤 같은 질문을 다시 보냄")
+    ask.add_argument("--account", help="코멧 계정 별명(생략하면 오래 안 쓴 계정)")
     read = sub.add_parser("read", help="이미 보낸 대화를 읽어 저장(보내지 않음)")
     read.add_argument("--url", required=True)
+    accounts = sub.add_parser("accounts", help="프로필별 코멧 계정·마지막 사용·쉼 상태")
     for each in (ask, read):
         each.add_argument("--out", required=True)
         each.add_argument("--timeout", type=float, default=900)
@@ -432,13 +825,18 @@ def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     try:
-        if args.cmd == "read":
+        if args.cmd == "accounts":
+            with account_lock():
+                refresh_accounts()
+            for row in account_rows():
+                print(row)
+        elif args.cmd == "read":
             if not re.match(r"https://(?:www\.)?perplexity\.ai/(?:session|search|thread)/", args.url):
                 raise NotSent("퍼플렉시티 대화 주소가 아닙니다.")
-            print(run("", args.out, args.timeout, url=args.url))
+            print(read_account(args.url, args.out, args.timeout))
         else:
             prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
-            print(run(prompt, args.out, args.timeout, args.again))
+            print(ask_account(prompt, args.out, args.timeout, args.again, args.account))
         return 0
     except (CometWebError, OSError) as exc:
         print(str(exc))

@@ -192,3 +192,124 @@ def test_limit_word_in_half_written_answer_does_not_stop_but_a_dead_answer_does(
     fake = Fake([page(answer=para(text("오늘 검색 한도에 도달했습니다")), done=False)])
     with pytest.raises(c.CometWebError, match="멈췄습니다.*한도에 도달"):
         c.run("첫 줄 질문", str(tmp_path / "답.md"), native=fake)
+
+
+def test_account_aliases_are_stable_and_store_only_hashes():
+    profiles = [{"folder": "Default", "base": "changsu"}]
+    first = c.account_aliases(profiles, {"Default": ["fake account beta", "fake account alpha"]})
+    second = c.account_aliases(profiles, {"Default": ["fake account alpha", "fake account beta"]})
+    assert [(x["alias"], x["hash"]) for x in first] == [(x["alias"], x["hash"]) for x in second]
+    assert all("@" not in x["hash"] for x in first)
+
+
+def test_account_selection_skips_cooldown_and_uses_oldest(tmp_path):
+    now = c.dt.datetime.now().astimezone()
+    aliases = [{"alias": "changsu-1"}, {"alias": "changsu-2"}, {"alias": "soryeon-1"}]
+    state = {"accounts": {
+        "changsu-1": {"last_used": "2026-12-01T10:00:00+09:00"},
+        "changsu-2": {"last_used": "2026-12-02T10:00:00+09:00", "cooldown_until": (now + c.dt.timedelta(hours=1)).isoformat()},
+        "soryeon-1": {"last_used": None},
+    }}
+    assert [x["alias"] for x in c.choose_accounts(aliases, state, now=now)] == ["soryeon-1", "changsu-1"]
+    state["accounts"]["soryeon-1"]["cooldown_until"] = (now + c.dt.timedelta(hours=2)).isoformat()
+    state["accounts"]["changsu-1"]["cooldown_until"] = (now + c.dt.timedelta(hours=2)).isoformat()
+    assert c.choose_accounts(aliases, state, now=now) == []
+
+
+def test_existing_comet_window_never_switches_its_account():
+    assert c.may_switch_account(set(), "account alpha", "account beta")
+    assert c.may_switch_account({123}, "account alpha", "account alpha")
+    assert not c.may_switch_account({123}, "account alpha", "account beta")
+
+
+def test_ask_account_restores_original_and_persists_no_email(tmp_path, monkeypatch):
+    mail_a, mail_b = "fake account alpha", "fake account beta"
+    aliases = [
+        {"alias": "changsu-1", "folder": "Default", "hash": c.email_hash(mail_a), "email": mail_a},
+        {"alias": "changsu-2", "folder": "Default", "hash": c.email_hash(mail_b), "email": mail_b},
+    ]
+    path = tmp_path / "state.json"
+    c.write_account_state({"accounts": {x["alias"]: {"profile": x["folder"], "email_sha256": x["hash"],
+        "last_used": None, "cooldown_until": None} for x in aliases}, "threads": {}, "limits": {}}, path)
+
+    class Managed:
+        initial_windows = set()
+        current = mail_a
+        selected = []
+        def launch(self, _url, profile_directory=None): return 88
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return self.current, [(mail_a, None), (mail_b, None)]
+        def select_account(self, _hwnd, email):
+            self.selected.append(email)
+            self.current = email
+            return True
+        def close(self, _hwnd): pass
+
+    native = Managed()
+    monkeypatch.setattr(c, "refresh_accounts", lambda _n, _p: aliases)
+    monkeypatch.setattr(c, "run", lambda *_a, **_k: "코멧: 답 저장\n대화: https://www.perplexity.ai/session/test")
+    c.ask_account("짧은 질문", str(tmp_path / "answer.md"), chosen="changsu-2", native=native, state_path=path)
+    assert native.selected == [mail_b, mail_a]
+    saved = path.read_text(encoding="utf-8")
+    assert mail_a not in saved and mail_b not in saved
+    assert "email_sha256" in saved and "changsu-2" in saved
+    assert mail_a not in saved and mail_b not in saved
+
+
+def test_ask_account_retries_only_explicit_limit_and_only_once(tmp_path, monkeypatch):
+    mail_a, mail_b = "fake account alpha", "fake account beta"
+    aliases = [
+        {"alias": "changsu-1", "folder": "Default", "hash": c.email_hash(mail_a), "email": mail_a},
+        {"alias": "changsu-2", "folder": "Default", "hash": c.email_hash(mail_b), "email": mail_b},
+    ]
+    path = tmp_path / "state.json"
+    c.write_account_state({"accounts": {x["alias"]: {"profile": x["folder"], "email_sha256": x["hash"],
+        "last_used": None, "cooldown_until": None} for x in aliases}, "threads": {}, "limits": {}}, path)
+
+    class Managed:
+        initial_windows = set()
+        current = mail_a
+        def launch(self, _url, profile_directory=None): return 88
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return self.current, [(mail_a, None), (mail_b, None)]
+        def select_account(self, _hwnd, email): self.current = email; return True
+        def close(self, _hwnd): pass
+
+    calls = []
+    def fake_run(*_args, **_kwargs):
+        calls.append(native.current)
+        if len(calls) == 1:
+            raise c.LimitReached("사용 한도 안내: 오늘 한도")
+        return "코멧: 답 저장\n대화: https://www.perplexity.ai/session/test"
+    native = Managed()
+    monkeypatch.setattr(c, "refresh_accounts", lambda _n, _p: aliases)
+    monkeypatch.setattr(c, "run", fake_run)
+    c.ask_account("짧은 질문", str(tmp_path / "answer.md"), native=native, state_path=path)
+    assert calls == [mail_a, mail_b]
+    assert native.current == mail_a
+    state = c.read_account_state(path)
+    assert state["accounts"]["changsu-1"]["cooldown_until"]
+    assert "@" not in str(state["limits"])
+
+
+def test_timeout_does_not_retry_account(tmp_path, monkeypatch):
+    mail_a = "fake account alpha"
+    aliases = [{"alias": "changsu-1", "folder": "Default", "hash": c.email_hash(mail_a), "email": mail_a}]
+    path = tmp_path / "state.json"
+    c.write_account_state({"accounts": {"changsu-1": {"profile": "Default", "email_sha256": c.email_hash(mail_a),
+        "last_used": None, "cooldown_until": None}}, "threads": {}, "limits": {}}, path)
+    class Managed:
+        initial_windows = set()
+        current = mail_a
+        def launch(self, _url, profile_directory=None): return 88
+        def _account_button(self, _hwnd): return True
+        def account_menu(self, _hwnd): return self.current, [(mail_a, None)]
+        def select_account(self, _hwnd, email): self.current = email; return True
+        def close(self, _hwnd): pass
+    calls = []
+    native = Managed()
+    monkeypatch.setattr(c, "refresh_accounts", lambda _n, _p: aliases)
+    monkeypatch.setattr(c, "run", lambda *_a, **_k: (calls.append(1), (_ for _ in ()).throw(c.CometWebError("시간 초과")))[1])
+    with pytest.raises(c.CometWebError, match="시간 초과"):
+        c.ask_account("짧은 질문", str(tmp_path / "answer.md"), native=native, state_path=path)
+    assert len(calls) == 1 and native.current == mail_a

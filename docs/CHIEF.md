@@ -35,9 +35,10 @@
 ## PC 마다 한 번 켜기
 1. `~/.claude/CLAUDE.md` 에 이 파일을 불러오는 한 줄: `@<my-skills 폴더>/docs/CHIEF.md` (빗금은 `/`).
 2. `~/.claude/settings.json` 의 `PostToolUse` 에 직접 수정 알림(`skills/util-ai-delegate/direct_work_hook.py`, matcher `Edit|Write|NotebookEdit|Bash|PowerShell`). 저장소들이 `Documents\GitHub` 에 없으면 같은 파일 `env` 에 `DIRECT_WORK_GITHUB_ROOT` 로 그 폴더를 적는다.
-3. 새 대화부터 적용된다. 새 대화에서 "총괄 지침 읽었어?"라고 물어 확인한다.
+3. 같은 파일 `PreToolUse`(matcher `Bash|PowerShell`)에 `skills/util-ai-delegate/direct_screen_hook.py` — 총괄이 나이스·하이톡에 직접 붙는 명령을 실행 전에 막는다. 선생님이 직접 하라고 하신 때만 명령에 `CHIEF_DIRECT_OK="선생님 말씀 그대로"`.
+4. 새 대화부터 적용된다. 새 대화에서 "총괄 지침 읽었어?"라고 물어 확인한다.
 
-| PC | 지침 | 알림 |
+| PC | 지침 | 알림(2번) · 막기(3번) |
 |---|---|---|
-| 학교 PC(저장소가 `.gemini\antigravity\scratch\repos`) | 2026-12-29 켬 | 2026-12-29 켬 |
-| 집 PC | 아직 — 1번 필요 | 12-28 에 켠 것으로 보임(확인 필요) |
+| 학교 PC(저장소가 `.gemini\antigravity\scratch\repos`) | 2026-12-29 켬 | 둘 다 2026-12-29 켬 |
+| 집 PC | 아직 — 1번 필요 | 2번은 12-28 에 켠 것으로 보임(확인 필요), 3번은 아직 |

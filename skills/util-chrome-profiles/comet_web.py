@@ -152,11 +152,6 @@ def choose_accounts(aliases: list[dict], state: dict, chosen: str = "", now=None
         dt.datetime.fromisoformat(until) > now)]
 
 
-def may_switch_account(existing_windows: set[int], current_email: str, target_email: str) -> bool:
-    """열린 코멧 창이 있을 때는 그 창의 프로필 계정을 바꾸지 않는다."""
-    return not existing_windows or email_hash(current_email) == email_hash(target_email)
-
-
 def may_switch_profile(existing_profiles: list[str], target_profile: str, current_email: str, target_email: str) -> bool:
     """사람이 쓰는 프로필은 그대로 두고, 다른 프로필은 계정을 바꿀 수 있다."""
     if email_hash(current_email) == email_hash(target_email):
@@ -802,6 +797,8 @@ def account_rows(state_path: Path | None = None) -> list[str]:
 def ask_account(prompt: str, out: str, timeout: float = 900, again: bool = False,
                 chosen: str = "", native=None, state_path: Path | None = None) -> str:
     """가장 오래 쉬지 않은 계정을 골라 묻고, 한도일 때만 다음 계정에 한 번 넘긴다."""
+    if prompt.count("?") > 3 and not re.search(r"[가-힣ㄱ-ㅎㅏ-ㅣ]", prompt):
+        raise NotSent("질문 파일의 글자가 깨져 있습니다. UTF-8 로 다시 저장해 주세요")
     n = native or Native()
     with account_lock(state_path):
         state = read_account_state(state_path)
@@ -835,7 +832,10 @@ def ask_account(prompt: str, out: str, timeout: float = 900, again: bool = False
                         item["alias"] = fresh["alias"]
                         target = fresh["email"]
                     if not target:
-                        raise NotSent("선택한 계정을 화면에서 찾지 못했습니다. 보내지 않았습니다.")
+                        if chosen:
+                            raise NotSent("선택한 계정을 화면에서 찾지 못했습니다. 보내지 않았습니다.")
+                        failures.append(item["alias"] + "(화면 목록에 없음)")
+                        continue
                 open_profiles = [n.window_profile(existing) for existing in n.initial_windows]
                 if not may_switch_profile(open_profiles, item["folder"], start_email, target):
                     # 이 프로필의 선생님 창은 건드리지 않고 다음 계정 후보로 간다.
@@ -912,11 +912,13 @@ def read_account(url: str, out: str, timeout: float, native=None, state_path: Pa
         hwnd = _open_profile(n, item["folder"])
         start_email, changed = "", False
         try:
-            start_email, _ = n.account_menu(hwnd)
-            target = next((x["email"] for x in aliases if x["alias"] == item["alias"]), "")
+            start_email, choices = n.account_menu(hwnd)
+            visible = [(start_email, None), *choices]
+            target = next((email for email, _ in visible if email_hash(email) == item["hash"]), "")
             if not target:
-                raise NotSent("계정 메일을 확인하지 못했습니다. 대화를 열지 않았습니다.")
-            if not may_switch_account(n.initial_windows, start_email, target):
+                raise NotSent("기록된 계정을 화면 목록에서 찾지 못했습니다. 대화를 열지 않았습니다.")
+            existing_profiles = [n.window_profile(existing) for existing in n.initial_windows]
+            if not may_switch_profile(existing_profiles, item["folder"], start_email, target):
                 raise NotSent("코멧을 사용 중인 기존 창이 있어 계정을 바꾸지 않았습니다.")
             if email_hash(start_email) != item["hash"]:
                 n.select_account(hwnd, target)

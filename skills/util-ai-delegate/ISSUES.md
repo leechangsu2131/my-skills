@@ -9,7 +9,7 @@
 - **상태**: ✅ 해결됨 — `PreToolUse`에서 Bash·PowerShell 명령을 실행 단위로 나누고, 래퍼·변수 경로·따옴표 경로와 같은 폴더의 한 단계 import를 따라 실제 접속 코드인지 검사한다.
 - **증상**: 기존 `PostToolUse` 훅은 저장소 코드 수정량만 세어 임시 스크립트로 9222 Chrome의 나이스·하이톡에 직접 붙는 실행을 막지 못했다.
 - **해결**: `;`·`&&`·`||`·`|`·줄바꿈으로 나눈 각 실행을 검사하고 `env`·환경변수·`timeout`·PowerShell `&`·전체 경로 Python 실행을 읽는다. 한 줄 세미콜론 Python import, 셸 변수 경로, 따옴표 경로의 이웃 모듈도 따라간다. 실행 코드에 포트와 실제 연결 호출, 나이스·하이톡 표식이 함께 있을 때 차단하고 문서 heredoc·주소 문자열만 있는 코드는 통과시킨다. 명시적 `CHIEF_DIRECT_OK` 문구는 통과시키고 말씀·세션·시각만 별도 JSONL에 남긴다. 파일 읽기 1MB 제한, 오류 시 통과.
-- **시험**: `python -m pytest -q skills/util-ai-delegate/test_direct_screen_hook.py skills/util-ai-delegate/test_direct_work_hook.py` 통과. 켜기 전 저장소 스크립트 1585개를 넣어 보고 총괄이 두 가지를 더 고침: `from . import x` 에서 오류가 나 통과하던 구멍, 수업 비서·BAT 런처·지식 받은함·지비톡처럼 늘 켜 두는 도구를 막던 것(`SAFE_SKILLS`). `test_direct_screen_hook.py` 단독은 저장소 루트와 스킬 폴더 양쪽에서 통과. 실제 PreToolUse JSON 표준 입력 프로세스 시험 포함. 외부 `hook_cases.py` 확인용 15개 사례 모두 기대 결과.
+- **시험**: `python -m pytest -q skills/util-ai-delegate/test_direct_screen_hook.py skills/util-ai-delegate/test_direct_work_hook.py` 통과. 켜기 전 저장소 스크립트 1585개를 넣어 보고 총괄이 두 가지를 더 고침: `from . import x` 에서 오류가 나 통과하던 구멍, 수업 비서·BAT 런처·지식 받은함·지비톡처럼 늘 켜 두는 도구를 막던 것(`SAFE_SKILLS`). 켠 뒤 실제로 막히는 것을 보았고, 안내 글이 cp949 로 깨져 표준 입출력을 utf-8 로 고정함. `test_direct_screen_hook.py` 단독은 저장소 루트와 스킬 폴더 양쪽에서 통과. 실제 PreToolUse JSON 표준 입력 프로세스 시험 포함. 외부 `hook_cases.py` 확인용 15개 사례 모두 기대 결과.
 - → 노하우: `SKILL.md` §총괄의 직접 코드 수정 알림.
 - **관련 파일**: `direct_screen_hook.py`, `test_direct_screen_hook.py`, `SKILL.md`.
 

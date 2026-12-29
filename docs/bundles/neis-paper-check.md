@@ -1,7 +1,7 @@
 # 서류점검 — 상신 전에 빠진 것 알려 주고, 결재 끝난 결석을 출결부에 넣기
 
 - 부르는 말: 서류점검, 나이스 서류점검, 출결부 넣기
-- 스킬: teacherlesson-from-neis
+- 스킬: teacherlesson-from-neis, admin-hitalk-sender
 - 끝난 모습: 신청을 상신하기 전에 빠진 것이 그 줄에 보이고, 결재가 끝났는데 출결부에 없는 날을 골라 한 번에 넣는다
 - 설계: [docs/intents/neis-paper-check.md](../intents/neis-paper-check.md)(왜·쓰는 장면 — 먼저 읽기)와 아래 '확인한 사실'·'규칙'
 
@@ -12,6 +12,9 @@
 | T284 | **출결부 읽기** — 고른 달의 출결부를 읽어 `attendanceLedger` 로 저장, 이미 있는 '출결부와 맞춰 보기'에 보이게 (ISSUE-017 2번) | 새 `attendance-ledger.js`, 새 `attendance_ledger.test.js`, `background.js`, `popup.js`, `popup.html` | T283 | 가짜 화면 시험: 앞 달 자료가 남으면 저장 안 함, 다른 반·다른 달이면 멈춤, 모르는 기호는 그대로 넘김, 마감 여부를 담음. 나이스에 쓰는 호출이 하나도 없음 | R · 열림 |
 | T285 | **출결부에 넣기** — 맞춰 본 결과에서 고른 줄만 넣고 칸마다 다시 읽기 (ISSUE-017 3번) | `attendance-ledger.js`, `attendance_ledger.test.js`, `background.js`, `viewer.js`, `viewer.html`, `viewer.css` | T284 | 가짜 화면 시험: 기호가 있는 칸은 안 누름, 마감이면 멈춤, 넣은 뒤 기호가 다르면 거기서 멈추고 어디까지 됐는지 남김, 실패해도 `rdbAtteScCd` 를 00 으로 되돌림, 결재 완결이 아닌 신청은 고를 수 없음 | R · 열림 |
 | T286 | **서류점검 마무리** — 실제 나이스에서 확인, 설명 문서·버전·이슈 | `manifest.json`, `SKILL.md`, `README.md`, `student-status.md`, `ISSUES.md`, `CATALOG.md` | T285 | 학교 PC 에서 의도 쪽지 3번을 순서대로(읽기부터, 출결부 넣기는 선생님과 한 건만), 결과를 의도 쪽지 6번에 | P · 열림 |
+| T287 | **회수 길 확인** — 실제 한 건을 선생님과 회수하며 상태가 어떻게 바뀌고 학부모가 고칠 수 있는지 기록 (ISSUE-010 의 모르는 점) | `neis.md`, `ISSUES.md` | | 회수 앞뒤의 결재·접수 상태, 접수취소가 또 필요한지, 학부모 쪽에서 고치기·새로 내기 중 무엇이 되는지가 아래 '확인한 사실'에 적힘 | P · 열림 |
+| T288 | **하이톡 한 분께 보내기** — 학생 한 명과 글을 받아 채우고 멈춤, 확인하면 보냄 | 새 `send_one.py`, 새 `test_send_one.py`, `hitalk_sender.py` | | 아래 '하이톡 규칙'마다 시험. 받는 분이 하나로 안 정해지면 안 보냄, `--confirm` 없이는 보내는 단추를 안 누름, 같은 글을 두 번 안 보냄. 실제로 보내지 않음 | R · 열림 |
+| T289 | **회수하고 알리기 단추** — 결재 중 구역, 회수 → 다시 읽기 → 하이톡 | 새 `recall-workflow.js`, 새 `recall_workflow.test.js`, `popup.js`, `popup.html`, `popup.css`, `background.js` | T285, T287, T288 | 의도 쪽지 둘째 표를 가짜 자료 시험으로. 회수가 확인 안 되면 하이톡을 안 부름, 다시 눌러도 두 번 회수하지 않음 | R · 열림 |
 
 ## 확인한 사실 (2026-12-29 학교 PC 나이스에서 칸 이름과 글자 수만 읽음 — 작업자는 나이스를 못 보니 여기 적힌 것만 믿고, 없는 것은 '확인 필요'로 남긴다)
 
@@ -20,6 +23,8 @@
 - ⚠ `fileRefrnId` 는 신청서·보고서·결석신고 27건 모두 빈 값이었다. 붙임이 있다는 그 신청서도 비어 있다. **이 칸으로 붙임이 있다·없다를 판단하지 않는다.**
 - 결석신고 목록(`dsStdntListForAbe`)의 사유는 `abeRsnCn`, 담임의견은 `shlOpiCn`(지금 코드가 `teacher_reason` 으로 읽음), 추가 요청은 `spmDmndCn`. 완결된 것 중 사유가 병명 두 글자뿐인 것도 있다 → **짧다고 경고하지 않는다.**
 - 출결부 화면·칸·함정은 `docs/knowhow/neis.md` §7 '출결관리(일일출결)'와 §3, 이미 실제로 돌아간 읽기·넣기 코드는 `skills/classmanage-semester-grading/scripts/neis_grading.py` 의 `att_month`·`att_put`(공용 코드로 묶지 말고 읽고 옮겨 쓴다). 신청서 화면을 연 뒤에는 출결관리가 `자료권한이 존재하지 않습니다.[CM000]` 를 낸다 → 그 탭을 닫고 다시 연다.
+- 회수: 상신함은 `wam_woapm01_m00`, 단추 `btnBndeRtrvl`(회수), 목록 `dsMain`, 회수할 줄은 `dsBndeRtrvl` 에 담긴다. 행의 `bndeRtrvlPslYn`·`atrzStsCd=1` 일 때만 된다. `btnBfrAtrzDoctRtrcn`(기결문서취소)·`btnDelete`(삭제)는 다른 기능이니 부르지 않는다. 신청 목록의 `artzSn`(철자 그대로)이 상신함 `atrzSn` 과 같은 번호로 보인다 — 값이 실제로 같은지는 T287 에서 확인.
+- 2026-08-26 에 학부모가 "결재가 올라가서 첨부가 안 되고, 새로 내려면 이번 건이 없어져야 한다"고 하셨다 → 회수만으로 고칠 수 있는지, 접수취소가 또 필요한지 모른다(T287).
 - `attendanceLedger` 의 모양은 `attendance-compare.js` 와 `attendance_compare.test.js` 가 정해 두었다. 그대로 맞춘다.
 
 ## 규칙 (T282)
@@ -34,6 +39,14 @@
 
 - `submit-check.js` 는 `attendance-compare.js` 처럼 브라우저와 Node 시험 둘 다에서 불러오게 한다. 시험 보기는 '학생A' 꼴.
 - 학부모께 보낼 글: 정중하게, 탓하지 않게, 학생 이름 자리는 팝업이 화면에서 채움. '학교 서식을 쓰셔도 된다'를 함께.
+
+## 하이톡 규칙 (T288)
+
+- `send_one.py fill --student <이름> --body-file 글.txt` → 대화방을 찾아 글을 채우고 멈춤, 받는 분 이름·글·막힌 까닭을 JSON 한 줄로. `send --confirm SEND_HITALK` → 채워 둔 그 글만 보냄. `cancel` → 칸을 비움. 모양은 `skills/admin-gbetalk/send_note.py` 의 fill/send 를 본뜬다.
+- 이미 되는 부분(`attach`·`search_student`·`click_student`·`type_message_with_newlines`)은 가져다 쓴다. 지금 있는 여러 명 보내기의 움직임은 바꾸지 않는다.
+- **엉뚱한 분께 가는 것이 가장 나쁘다**: 이름이 똑같은 학부모 방이 정확히 하나일 때만 고르고, 고른 뒤 대화방 머리글을 다시 읽어 같은지 본다. 이름 일부만 같음(김민 · 김민서), 둘 이상, 머리글이 다름, 학생 방뿐임 → 멈추고 까닭. 보내기 직전에 머리글과 글을 한 번 더 본다.
+- 이미 쓰고 있던 글이 칸에 있으면 지우지 말고 멈춘다. 로그인이 풀렸거나 크롬이 없으면 무엇을 하면 되는지 한 줄.
+- 보낸 기록은 `data_dir()` 아래에만. 학생 이름·글을 저장소·로그에 남기지 않는다. 화면 요소는 저장소의 `dom_selectors.json`·지금 코드에 있는 것만 쓰고, 모르는 것은 '확인 필요'.
 
 ## 다른 묶음과 겹치는 곳
 - 수업창 묶음([neis-panel.md](neis-panel.md)) T279·T280 도 `popup.js`·`background.js`·`viewer.js` 를 고친다. 도구가 같은 파일을 동시에 주지 않지만 **묶음이 다르면 못 볼 수 있다** → 잡기 전에 `python tools/pr_queue.py` 로 그 파일을 고치는 열린 PR 이 있나 보고, 있으면 합쳐진 뒤 시작한다. T282 는 새 파일뿐이라 바로 된다.

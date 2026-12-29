@@ -88,7 +88,7 @@ def classify(title: str, name: str) -> str:
     목록 모양은 「이름 학부모(별명)」(2026-12-29 학교 PC). '학부모'에 붙은 괄호만 별명으로 보고 떼고 본다
     (띄어 쓴 괄호는 모르는 모양). 별명이 다른 학부모 둘은 둘 다 parent 라 pick_room 이 고르지 않는다."""
     t = " ".join((title or "").split())
-    t = re.sub(rf"({PARENT}|학생)\(.*\)$", r"\1", t)
+    t = re.sub(rf"({PARENT}|학생)\((?:[^()]|\([^()]*\))*\)$", r"\1", t)      # 짝이 맞는 괄호 하나만
     n = re.escape(name)
     if re.fullmatch(rf"{n}\s*(?:학생\s*)?(?:{PARENT}|\(\s*{PARENT}\s*\)|\[\s*{PARENT}\s*\])", t):
         return "parent"

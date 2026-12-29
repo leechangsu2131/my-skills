@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "transcribe_file.py"
+spec = importlib.util.spec_from_file_location("transcribe_file", SCRIPT)
+tf = importlib.util.module_from_spec(spec)
+assert spec.loader
+spec.loader.exec_module(tf)
+
+
+def wav(path: Path, seconds=10):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(b"\0\0" * 8000 * seconds)
+    return path
+
+
+def webm(path: Path, seconds=6):
+    import imageio_ffmpeg
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "sine=frequency=440:sample_rate=24000", "-t", str(seconds),
+                    "-c:a", "libopus", "-f", "webm", str(path)], check=True,
+                   capture_output=True, timeout=30)
+    return path
+
+
+class FakeClova:
+    def __init__(self, blocks=None, left=500, statuses=None):
+        self.blocks = blocks if blocks is not None else [{"start": 9000, "end": 9900, "text": "안녕하세요", "speakerId": "1"}]
+        self.left = left
+        self.statuses = list(statuses or ["DONE"])
+        self.uploads = []
+        self.closed = False
+        self.note_id = "note-123"
+
+    def remaining(self):
+        return self.left, "2027-01-01"
+
+    def upload(self, audio):
+        self.uploads.append(Path(audio).name)
+        return self.note_id
+
+    def transcript(self, note_id):
+        state = self.statuses.pop(0) if self.statuses else "DONE"
+        return state, ""
+
+    def note(self, note_id):
+        return {"script": {"blockList": self.blocks}}
+
+    def close(self):
+        self.closed = True
+
+
+def run(path, tmp_path, client, **kwargs):
+    return tf.transcribe(path, state_path=tmp_path / "notes.json", client=client, poll_seconds=0, **kwargs)
+
+
+def test_first_upload_and_same_content_does_not_upload_again(tmp_path):
+    audio = wav(tmp_path / "한글 빈칸 녹음.wav")
+    client = FakeClova()
+    first = run(audio, tmp_path, client)
+    second = run(audio, tmp_path, client)
+    assert first["status"] == second["status"] == "통과"
+    assert len(client.uploads) == 1
+    assert "[00:00:09] 말한 사람 1: 안녕하세요" in Path(first["path"]).read_text(encoding="utf-8")
+    assert Path(first["path"]).parent != audio.parent or Path(first["path"]) != audio
+
+
+def test_interrupted_after_upload_resumes_saved_note_id(tmp_path):
+    audio = wav(tmp_path / "voice.wav")
+    client = FakeClova(statuses=["PROCESSING"])
+    with pytest.raises(RuntimeError, match="아직 끝나지"):
+        run(audio, tmp_path, client, timeout=0)
+    saved = json.loads((tmp_path / "notes.json").read_text(encoding="utf-8"))
+    assert saved
+    client.statuses = ["DONE"]
+    result = run(audio, tmp_path, client)
+    assert result["status"] == "통과" and len(client.uploads) == 1
+
+
+def test_login_lost_is_reported_without_upload(tmp_path, monkeypatch):
+    audio = wav(tmp_path / "voice.wav")
+    class LoginLost:
+        def remaining(self): raise RuntimeError("로그인이 풀렸어요")
+    c = LoginLost()
+    with pytest.raises(RuntimeError, match="로그인이 풀렸어요"):
+        run(audio, tmp_path, c)
+
+
+def test_quota_shortage_stops_before_upload(tmp_path):
+    audio = wav(tmp_path / "voice.wav", seconds=20)
+    client = FakeClova(left=0.1)
+    with pytest.raises(RuntimeError, match="올리지 않았어요"):
+        run(audio, tmp_path, client)
+    assert not client.uploads
+
+
+def test_empty_transcript_is_failure(tmp_path):
+    audio = wav(tmp_path / "voice.wav")
+    client = FakeClova(blocks=[])
+    with pytest.raises(RuntimeError, match="비어 있어요"):
+        run(audio, tmp_path, client)
+
+
+def test_short_last_time_is_confirmation_needed_not_failure(tmp_path):
+    audio = wav(tmp_path / "voice.wav", seconds=90)
+    client = FakeClova(blocks=[{"start": 10000, "text": "말", "speakerId": "2"}])
+    result = run(audio, tmp_path, client)
+    assert result["status"] == "확인 필요"
+    assert result["reason"]
+    assert Path(result["path"]).is_file()
+
+
+def test_unknown_duration_stops_before_upload(tmp_path):
+    audio = tmp_path / "이름 있는 파일.m4a"
+    audio.write_bytes(b"not audio")
+    client = FakeClova()
+    with pytest.raises(ValueError, match="길이를 확인하지 못했어요"):
+        run(audio, tmp_path, client)
+    assert not client.uploads
+
+
+def test_clova_180_minute_limit_stops_before_upload(tmp_path, monkeypatch):
+    audio = wav(tmp_path / "long.wav")
+    monkeypatch.setattr(tf, "audio_duration", lambda _path: 180 * 60 + 1)
+    client = FakeClova()
+    with pytest.raises(ValueError, match="180분"):
+        run(audio, tmp_path, client)
+    assert not client.uploads
+
+
+def test_unconfirmed_format_stops_before_upload(tmp_path, monkeypatch):
+    audio = tmp_path / "voice.flac"
+    audio.write_bytes(b"data")
+    monkeypatch.setattr(tf, "audio_duration", lambda _path: 5)
+    client = FakeClova()
+    with pytest.raises(ValueError, match="클로바 업로드 화면에서 확인한 형식"):
+        run(audio, tmp_path, client)
+    assert not client.uploads
+
+
+def test_cli_failure_has_nonzero_and_one_line_reason(tmp_path, capsys):
+    code = tf.main([str(tmp_path / "없음.wav")])
+    output = capsys.readouterr()
+    assert code != 0 and "전사 실패:" in output.err and len(output.err.strip().splitlines()) == 1
+
+
+def test_output_cannot_overwrite_original(tmp_path):
+    audio = wav(tmp_path / "원본.wav")
+    client = FakeClova()
+    with pytest.raises(ValueError, match="원본을 보존"):
+        tf.transcribe(audio, audio, state_path=tmp_path / "notes.json", client=client)
+    assert not client.uploads and audio.is_file()
+
+
+def test_real_webm_converts_to_m4a_with_matching_duration_and_deletes_after_pass(tmp_path, monkeypatch):
+    audio = webm(tmp_path / "short.webm")
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name: tmp_path / "data")
+    client = FakeClova()
+    result = run(audio, tmp_path, client)
+    converted = tmp_path / "data" / "upload" / f"{tf._hash(audio)[:16]}.m4a"
+    assert abs(tf.audio_duration(audio) - 6) < 0.5
+    assert result["status"] == "통과" and result["method"] == "clova (webm→m4a)"
+    assert len(client.uploads) == 1 and client.uploads[0].endswith(".m4a")
+    assert audio.is_file() and not converted.exists()
+
+
+def test_accepted_format_is_uploaded_without_conversion(tmp_path):
+    audio = wav(tmp_path / "already.wav")
+    path, method = tf._upload_audio(audio, "unused", tf.audio_duration(audio))
+    assert path == audio and method == "clova"
+
+
+def test_duration_mismatch_stops_before_upload(tmp_path, monkeypatch):
+    audio = webm(tmp_path / "wrong-length.webm")
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name: tmp_path / "data")
+    durations = iter([6, 10])
+    monkeypatch.setattr(tf, "audio_duration", lambda _path: next(durations))
+    client = FakeClova()
+    with pytest.raises(ValueError, match="2초 넘게 달라요.*올리지 않았어요"):
+        run(audio, tmp_path, client)
+    assert not client.uploads
+
+
+def test_upload_rejection_message_is_propagated_without_polling(tmp_path):
+    audio = wav(tmp_path / "rejected.wav")
+    class Rejected(FakeClova):
+        def upload(self, path):
+            self.uploads.append(Path(path).name)
+            raise RuntimeError("지원하지 않는 파일 형식입니다. 지원 형식: .m4a, .mp3, .aac, .amr, .wav")
+    client = Rejected()
+    with pytest.raises(RuntimeError, match="지원하지 않는 파일 형식입니다"):
+        run(audio, tmp_path, client)
+    assert len(client.uploads) == 1
+
+
+def test_account_selection_skips_short_quota_for_next_account(tmp_path, monkeypatch):
+    audio = wav(tmp_path / "meeting.wav", seconds=20)
+    clients = {1: FakeClova(left=0.1), 2: FakeClova(left=40)}
+    monkeypatch.setattr(tf, "_accounts", lambda: [1, 2])
+    monkeypatch.setattr(tf, "_client", lambda account=1: clients[account])
+    result = tf.transcribe(audio, state_path=tmp_path / "notes.json", poll_seconds=0)
+    saved = json.loads((tmp_path / "notes.json").read_text(encoding="utf-8"))[tf._hash(audio)]
+    assert result["status"] == "통과" and saved["account"] == 2
+    assert not clients[1].uploads and len(clients[2].uploads) == 1
+
+
+def test_saved_account_is_reopened_for_resume(tmp_path, monkeypatch):
+    audio = wav(tmp_path / "meeting.wav")
+    digest = tf._hash(audio)
+    ledger = tmp_path / "notes.json"
+    ledger.write_text(json.dumps({digest: {"note_id": "note-123", "account": 2}}), encoding="utf-8")
+    used = []
+    client = FakeClova()
+    monkeypatch.setattr(tf, "_client", lambda account=1: used.append(account) or client)
+    result = tf.transcribe(audio, state_path=ledger, poll_seconds=0)
+    assert result["status"] == "통과" and used == [2] and not client.uploads
+
+
+def test_legacy_note_id_is_searched_and_upgraded_without_upload(tmp_path, monkeypatch):
+    audio = wav(tmp_path / "meeting.wav")
+    digest = tf._hash(audio)
+    ledger = tmp_path / "notes.json"
+    ledger.write_text(json.dumps({digest: "note-123"}), encoding="utf-8")
+    clients = {1: FakeClova(), 2: FakeClova()}
+    monkeypatch.setattr(tf, "_accounts", lambda: [1, 2])
+    monkeypatch.setattr(tf, "_client", lambda account=1: clients[account])
+    tf.transcribe(audio, state_path=ledger, poll_seconds=0)
+    saved = json.loads(ledger.read_text(encoding="utf-8"))[digest]
+    assert saved == {"note_id": "note-123", "account": 1}
+    assert not clients[1].uploads and not clients[2].uploads
+
+
+def test_existing_note_does_not_convert_webm_and_deletes_leftover_even_when_unconfirmed(tmp_path, monkeypatch):
+    audio = webm(tmp_path / "meeting.webm", seconds=90)
+    digest = tf._hash(audio)
+    data = tmp_path / "data"
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name: data)
+    leftover = data / "upload" / f"{digest[:16]}.m4a"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"converted copy")
+    ledger = tmp_path / "notes.json"
+    ledger.write_text(json.dumps({digest: "note-123"}), encoding="utf-8")
+    client = FakeClova(blocks=[{"start": 10000, "text": "?"}])
+    result = tf.transcribe(audio, state_path=ledger, client=client, poll_seconds=0)
+    assert result["status"] == "확인 필요" and not leftover.exists()
+    assert not client.uploads and audio.is_file()

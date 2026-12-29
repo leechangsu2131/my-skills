@@ -135,3 +135,25 @@ When the user asks for 학습지도 권유, 보충프로그램 안내, 상담 �
 - Do not skip `--dry-run`.
 - Use `--rehearsal` before real send when selectors or template content changed.
 - Keep recipient scope tight when the request mentions only a few students.
+
+## 한 분께 보내기 (`send_one.py`)
+
+한 학생의 학부모에게 글 하나를 보낼 때. 채우고 멈춘 뒤, 받는 분과 글을 선생님이 보고 확인해야 보낸다.
+
+```powershell
+python send_one.py fill --student 학생A --body-file 글.txt
+python send_one.py send --confirm SEND_HITALK
+python send_one.py cancel
+```
+
+- 결과는 JSON 한 줄: `filled` · `sent` · `unknown`(보냈는지 확인 못 함) · `cancelled` · `blocked`(`message` 에 까닭).
+- 받는 분은 이름이 똑같은 학부모 방이 정확히 하나일 때만. 이름 일부만 같음, 둘 이상, 학생 방뿐, 머리글이 다름이면 보내지 않는다.
+- `unknown` 이면 하이톡에서 확인한다. 저절로 다시 보내지 않는다. 같은 글을 다시 보내기로 했을 때만 `fill --again`.
+- 기록은 `data_dir("admin-hitalk-sender")/send_one` 에만.
+
+## 고칠 때
+
+- 한 분께 보내기에는 `click_student` 를 쓰지 않는다 — 이름 일부만 같아도 누른다. `send_one.py` `pick_room` (→ ISSUE-001)
+- 방 제목은 `이름 학부모(별명)`, 머리글은 `이름 학부모 (별명)`. 글 칸은 contenteditable DIV (→ ISSUE-001)
+- DIV 칸: 값만 바꾸면 '보내기'가 안 켜진다 → `execCommand` 로 한 줄씩 + `insertLineBreak`. 칸의 글은 `document.body.innerText` 에 섞이므로 '보냄' 확인에서 뺀다 (→ ISSUE-001)
+- 가짜 화면은 실제 모양(별명·DIV 칸·꺼지는 단추)으로. 늘 `blocked` 면 조건을 느슨하게 하기 전에 실제 글자를 먼저 본다 (→ ISSUE-001)

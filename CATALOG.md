@@ -1,7 +1,7 @@
 # 스킬 카탈로그
 
 > 이 파일은 `python tools/build_catalog.py`로 자동 생성된다. 직접 고치지 말고 각 스킬의 `SKILL.md` 앞머리(`metadata`)를 고친 뒤 다시 실행한다.
-> 생성일: 2026-12-27 · 스킬 79개
+> 생성일: 2026-12-29 · 스킬 79개
 
 ## 빠른 찾기
 
@@ -41,7 +41,7 @@
 | `classmanage-iscream-evaluate` | ✅ 운영 | - | Supabase의 학생 관찰 기록 및 평가 문장을 바탕으로 i-Scream 과목별 평가 페이지 입력을 자동화한다. | [SKILL](skills/classmanage-iscream-evaluate/SKILL.md) · [이슈](skills/classmanage-iscream-evaluate/ISSUES.md) |
 | `classmanage-notion-sync` | ✅ 운영 | - | Notion 데이터베이스의 레코드와 속성을 Supabase 테이블로 옮긴다. | [SKILL](skills/classmanage-notion-sync/SKILL.md) · [이슈](skills/classmanage-notion-sync/ISSUES.md) |
 | `classmanage-record-viewer` | ✅ 운영 | v0.1.0 | 여러 학생이 포함된 수업 기록을 학생별로 나눠 필터링해 보는 웹 앱이다. | [SKILL](skills/classmanage-record-viewer/SKILL.md) · [이슈](skills/classmanage-record-viewer/ISSUES.md) · [README](skills/classmanage-record-viewer/README.md) |
-| `classmanage-semester-grading` | 🔧 개발 | v0.1.0 | 학기말 성적처리 종합 흐름 — 학교 평가계획·나이스 평가 항목을 기준으로 수행평가지·단원평가·관찰 기록·1학기 글을 학생별로 모아 성취수준·평어·행발·창체 초안을 만들고, 점검한 뒤 나이스에 넣는다. | [SKILL](skills/classmanage-semester-grading/SKILL.md) · [이슈](skills/classmanage-semester-grading/ISSUES.md) 🔵9 |
+| `classmanage-semester-grading` | 🔧 개발 | v0.1.0 | 학기말 성적처리 종합 흐름 — 학교 평가계획·나이스 평가 항목을 기준으로 수행평가지·단원평가·관찰 기록·1학기 글을 학생별로 모아 성취수준·평어·행발·창체 초안을 만들고, 점검한 뒤 나이스에 넣는다. | [SKILL](skills/classmanage-semester-grading/SKILL.md) · [이슈](skills/classmanage-semester-grading/ISSUES.md) 🔵10 |
 | `classmanage-student-classifier` | ✅ 운영 | - | 클로바노트·자유 메모·폼 응답에서 학생별 기록을 분류하고 날짜/과목/분야 등을 구조화해 Notion 입력용으로 만든다. | [SKILL](skills/classmanage-student-classifier/SKILL.md) · [이슈](skills/classmanage-student-classifier/ISSUES.md) |
 | `classmanage-student-eval-generator` | ✅ 운영 | - | 학생 누적 기록을 바탕으로 학기말 교과 평가와 종합발달상황 문장을 생성한다. | [SKILL](skills/classmanage-student-eval-generator/SKILL.md) · [이슈](skills/classmanage-student-eval-generator/ISSUES.md) |
 | `classmanage-student-photo-organizer` | ✅ 운영 | - | 학생 작품·활동 사진을 학생별 폴더로 분류하고 파일명을 정리한다. | [SKILL](skills/classmanage-student-photo-organizer/SKILL.md) · [이슈](skills/classmanage-student-photo-organizer/ISSUES.md) |
@@ -53,12 +53,12 @@
 | 스킬 | 상태 | 버전 | 할 수 있는 일 | 문서 |
 |---|---|---|---|---|
 | `picture-book-library` | ✅ 운영 | - | 볼트의 책 카드와 원드라이브 수업 자료를 합쳐 책을 추천하고 검색 화면·색인·작업자용 자료 목록을 새로 만든다. | [SKILL](skills/picture-book-library/SKILL.md) · [이슈](skills/picture-book-library/ISSUES.md) 🔵1 |
-| `teacher-3dprint` | 🔧 개발 | - | 수업 아이디어·물체·지형을 실제 출력 가능한 STL로 설계한다. 실측 지형, 기능 부품, 식품 몰드 참고 절차와 독도 지형 예제가 있다. STL 을 뱀부 P2S 용으로 슬라이싱해 USB 에 이름 붙여 저장한다. | [SKILL](skills/teacher-3dprint/SKILL.md) · [이슈](skills/teacher-3dprint/ISSUES.md) |
+| `teacher-3dprint` | 🔧 개발 | - | 수업 아이디어·물체·지형을 실제 출력 가능한 STL로 설계한다. 실측 지형, 기능 부품, 식품 몰드 참고 절차와 독도 지형 예제가 있다. STL 을 뱀부 P2S 용으로 슬라이싱해 USB 에 이름 붙여 저장한다. | [SKILL](skills/teacher-3dprint/SKILL.md) · [이슈](skills/teacher-3dprint/ISSUES.md) 🔵1 |
 | `teacherlesson-aiep-courseware` | ✅ 운영 | - | 상위 공통 수업꾸러미의 AIEP 어댑터. 경북 AIEP의 성취기준, LCMS·파일/링크 배치, 공개 범위와 학습 순서를 반영해 꾸러미를 만들고 학습자 미리보기를 점검한다. | [SKILL](skills/teacherlesson-aiep-courseware/SKILL.md) · [이슈](skills/teacherlesson-aiep-courseware/ISSUES.md) · [README](skills/teacherlesson-aiep-courseware/README.md) |
 | `teacherlesson-assistant` | 🔧 개발 | v0.1.0 | 진도표·지도서·출판사 사이트·녹음·메모를 묶은 교시별 수업 진행 화면과, 수업 뒤 메모를 정리해 다음 수업에 반영하는 Claude 작업 절차. | [SKILL](skills/teacherlesson-assistant/SKILL.md) · [이슈](skills/teacherlesson-assistant/ISSUES.md) 🔵27 · [노하우](skills/teacherlesson-assistant/KNOWHOW.md) · [README](skills/teacherlesson-assistant/README.md) |
 | `teacherlesson-classtool-courseware` | ✅ 운영 | - | 클래스툴의 내 수업 보관함에서 수업자료를 설계하고, 링크·콘텐츠·OX·객관식·주관식·화이트보드 활동을 구성한다. 교사 자료실 공개와 학생 클래스 배포, 실시간 응답 흐름을 구분한다. | [SKILL](skills/teacherlesson-classtool-courseware/SKILL.md) · [이슈](skills/teacherlesson-classtool-courseware/ISSUES.md) |
 | `teacherlesson-courseware-builder` | ✅ 운영 | - | 플랫폼 공통 수업 패키지와 자료를 설계하고, AIEP·클래스툴 등 사이트별 어댑터로 콘텐츠 배치, 학생 응답 방식, 공개/배포 범위를 구분해 제작한다. 새 플랫폼은 어댑터와 카탈로그 항목으로 확장한다. | [SKILL](skills/teacherlesson-courseware-builder/SKILL.md) · [이슈](skills/teacherlesson-courseware-builder/ISSUES.md) |
-| `teacherlesson-from-neis` | ✅ 운영 | Chrome 확장 v1.7.8 | NEIS 수업내용과 학생 출결·신청 현황을 조회해 뷰어에 표시하고, 신청 내용을 확인해 선택한 결석신고서만 결석 구분과 Chrome에 저장한 유형별 결재선을 적용해 접수·승인요청한다. 최종 결재는 하지 않는다. | [SKILL](skills/teacherlesson-from-neis/SKILL.md) · [이슈](skills/teacherlesson-from-neis/ISSUES.md) 🔵5 · [README](skills/teacherlesson-from-neis/README.md) |
+| `teacherlesson-from-neis` | ✅ 운영 | Chrome 확장 v1.7.9 | NEIS 수업내용과 학생 출결·신청 현황을 조회해 뷰어에 표시하고, 신청 내용을 확인해 선택한 결석신고서만 결석 구분과 Chrome에 저장한 유형별 결재선을 적용해 접수·승인요청한다. 최종 결재는 하지 않는다. | [SKILL](skills/teacherlesson-from-neis/SKILL.md) · [이슈](skills/teacherlesson-from-neis/ISSUES.md) 🔵3 · [README](skills/teacherlesson-from-neis/README.md) |
 | `teacherlesson-guide` | ✅ 운영 | v1.0.0 | 출판사 지도서 PDF 받기 → 차시별 분할 → 진도표 행 생성·업로드를 한 스킬로 묶은 지도서 처리 흐름. (옛 guide-splitter·guide-mapper·수업 비서의 지도서 받기를 합침) | [SKILL](skills/teacherlesson-guide/SKILL.md) · [이슈](skills/teacherlesson-guide/ISSUES.md) 🔵1 |
 | `teacherlesson-schedule` | ✅ 운영 | v1.0.0 | Google Sheets 기반 교사 수업 진도·수업 배치 관리와 자동 시간표 계획 기능을 다룬다. | [SKILL](skills/teacherlesson-schedule/SKILL.md) · [이슈](skills/teacherlesson-schedule/ISSUES.md) · [README](skills/teacherlesson-schedule/README.md) |
 | `teacherlesson-update-app` | ✅ 운영 | v0.0.1 | 초등 교사를 위한 Update 앱의 프런트엔드 코드와 가이드라인이다. | [SKILL](skills/teacherlesson-update-app/SKILL.md) · [이슈](skills/teacherlesson-update-app/ISSUES.md) · [README](skills/teacherlesson-update-app/README.md) |
@@ -90,12 +90,12 @@
 | `personal-record-trade` | 📦 보관 | - | 이전 Google Sheets 매매일지 입력 절차와 2_add_trade.py 사용법을 보관한다. 현재 신규 기록에는 사용하지 않는다. | [SKILL](skills/personal-record-trade/SKILL.md) · [이슈](skills/personal-record-trade/ISSUES.md) · [README](skills/personal-record-trade/README.md) |
 | `personal-samguk-art` | 🔧 개발 | v0.1.0 | 삼국지 14·삼국지 전략판·삼국지 전기판·코에이 일러스트를 검색해 로컬 갤러리로 수집한다. | [SKILL](skills/personal-samguk-art/SKILL.md) · [이슈](skills/personal-samguk-art/ISSUES.md) |
 | `personal-samguk-camp` | 🔧 개발 | v0.20.1 | 작업자 관리와 내 할 일을 삼국지 관리형 게임처럼 — 장수 뽑기·군영, 저장소 할 일을 성으로 보여 주는 천하 지도와 쉬운 말 미션(읽기만). | [SKILL](skills/personal-samguk-camp/SKILL.md) · [이슈](skills/personal-samguk-camp/ISSUES.md) |
-| `personal-storybook-reader` | 🔧 개발 | v0.2.0 | 구형 폰 카메라로 그림책 표지를 알아보고 가족 녹음 또는 AI 음성으로 읽어 주는 가족용 리더(클로바 램프 대체). | [SKILL](skills/personal-storybook-reader/SKILL.md) · [이슈](skills/personal-storybook-reader/ISSUES.md) 🔵6 · [노하우](skills/personal-storybook-reader/KNOWHOW.md) |
+| `personal-storybook-reader` | 🔧 개발 | v0.2.0 | 구형 폰 카메라로 그림책 표지를 알아보고 가족 녹음 또는 AI 음성으로 읽어 주는 가족용 리더(클로바 램프 대체). | [SKILL](skills/personal-storybook-reader/SKILL.md) · [이슈](skills/personal-storybook-reader/ISSUES.md) 🔵7 · [노하우](skills/personal-storybook-reader/KNOWHOW.md) |
 | `personal-thek-word-quiz` | ✅ 운영 | v0.1.0 | The-K 매거진 월말고사(wordQuiz.php) 이벤트를 브라우저로 열고 퀴즈를 풀어 응모 폼까지 진행합니다. | [SKILL](skills/personal-thek-word-quiz/SKILL.md) · [이슈](skills/personal-thek-word-quiz/ISSUES.md) |
 | `personal-vba-book` | 📦 보관 | - | 과거 Excel VBA 도서 크롤러 원본과 Python 마크다운 서재 마이그레이션 아카이브를 보관한다 (실운영은 picture-book-library). | [SKILL](skills/personal-vba-book/SKILL.md) · [이슈](skills/personal-vba-book/ISSUES.md) |
 | `personal-video-note` | ✅ 운영 | v0.2.8 | YouTube 자막을 우선 활용해 슬라이드·시간표시 전사·Obsidian 노트와 구체적인 강의별 요약을 로컬 생성한다. 원하면 NotebookLM 보강용 전달 자료와 검증 절차를 준비한다. | [SKILL](skills/personal-video-note/SKILL.md) · [이슈](skills/personal-video-note/ISSUES.md) 🔵1 · [노하우](skills/personal-video-note/KNOWHOW.md) · [README](skills/personal-video-note/README.md) |
 | `personal-video-url` | ✅ 운영 | - | `krcls.kr` 강의 미디어 URL 수집과 YouTube Data API v3 또는 yt-dlp 기반 특정 유튜브 채널 영상 목록 추출(CSV/Markdown/JSON)을 지원한다. 영상은 다운로드하지 않는다. | [SKILL](skills/personal-video-url/SKILL.md) · [이슈](skills/personal-video-url/ISSUES.md) |
-| `personal-youtube-desk` | 🔧 개발 | v0.1.0 | 유튜브에서 ○○ 봤는데 △△ 하자고 하면 좋아요·재생목록에서 영상을 찾고, 자동 자막과 화면 자막으로 대본을 만들고, 화면을 찍어 다음 일로 잇는다. 다른 영상 스킬의 입구. | [SKILL](skills/personal-youtube-desk/SKILL.md) · [이슈](skills/personal-youtube-desk/ISSUES.md) 🔵1 |
+| `personal-youtube-desk` | 🔧 개발 | v0.1.0 | 유튜브에서 ○○ 봤는데 △△ 하자고 하면 좋아요·재생목록에서 영상을 찾고, 자동 자막과 화면 자막으로 대본을 만들고, 화면을 찍어 다음 일로 잇는다. 다른 영상 스킬의 입구. | [SKILL](skills/personal-youtube-desk/SKILL.md) · [이슈](skills/personal-youtube-desk/ISSUES.md) 🔵2 |
 | `personal-youtube-gemini-kakao-automation` | ✅ 운영 | - | 체슬리 모닝 브리프 YouTube 영상의 Gemini 요약 파이프라인을 실행하고 중단 기간의 요약 백로그를 처리한다. | [SKILL](skills/personal-youtube-gemini-kakao-automation/SKILL.md) · [이슈](skills/personal-youtube-gemini-kakao-automation/ISSUES.md) |
 | `personal-youtube-transcript-kakao-bot` | 📦 보관 | - | 유튜브 재생목록의 새 영상 자막을 매일 자동으로 가져와 저장하고, 카카오톡 '나에게 보내기'(또는 디스코드 웹훅)로 알려주는 깃허브 액션 자동화를 만들고, 설정하고, 고쳐 쓰는 스킬. | [SKILL](skills/personal-youtube-transcript-kakao-bot/SKILL.md) · [이슈](skills/personal-youtube-transcript-kakao-bot/ISSUES.md) |
 
@@ -104,7 +104,7 @@
 | 스킬 | 상태 | 버전 | 할 수 있는 일 | 문서 |
 |---|---|---|---|---|
 | `ego-browser` | 🔧 개발 | - | Ego Lite의 `ego-browser` CLI로 브라우저를 조작하고, 사용자 탭과 관리형 TaskSpace 창의 차이를 확인하며 작업 기록·스크린샷을 과업별 폴더에 정리한다. | [SKILL](skills/ego-browser/SKILL.md) · [이슈](skills/ego-browser/ISSUES.md) · [README](skills/ego-browser/README.md) |
-| `util-ai-delegate` | 🔧 개발 | v0.1.0 | Codex와 Antigravity CLI 계정을 관리하고 사용량 제한이 생기면 다음 계정으로 작업을 이어 맡긴다. | [SKILL](skills/util-ai-delegate/SKILL.md) · [이슈](skills/util-ai-delegate/ISSUES.md) 🔵26 |
+| `util-ai-delegate` | 🔧 개발 | v0.1.0 | Codex와 Antigravity CLI 계정을 관리하고 사용량 제한이 생기면 다음 계정으로 작업을 이어 맡긴다. | [SKILL](skills/util-ai-delegate/SKILL.md) · [이슈](skills/util-ai-delegate/ISSUES.md) 🔵27 |
 | `util-bat-launcher` | 🔧 개발 | v0.3.0 | 저장소의 모든 bat·cmd 를 분야·스킬별로 모아 보여 주고 더블클릭으로 실행하는 실행기. 찾기, 즐겨찾기, 최근 실행, 실행 중인 것 보기·끄기, 아침 묶음 한꺼번에 켜기, 바탕화면 바로가기. | [SKILL](skills/util-bat-launcher/SKILL.md) · [이슈](skills/util-bat-launcher/ISSUES.md) 🔵3 |
 | `util-chrome-profiles` | 🔧 개발 | v0.1.0 | Chrome·Edge 프로필을 그룹으로 묶어 클릭으로 열고, 열린 창을 미리보기로 보며 일괄 입력·변화 없음 감시·타이머 알림을 주는 Windows 앱. 로그인 상태는 그대로 유지된다. | [SKILL](skills/util-chrome-profiles/SKILL.md) · [이슈](skills/util-chrome-profiles/ISSUES.md) · [노하우](skills/util-chrome-profiles/KNOWHOW.md) · [README](skills/util-chrome-profiles/README.md) |
 | `util-discord-memo` | ✅ 운영 | - | Discord 메모 채널의 내용을 요약해 공지/리포트로 정리하는 대화형 워크플로를 설명한다. | [SKILL](skills/util-discord-memo/SKILL.md) · [이슈](skills/util-discord-memo/ISSUES.md) |
@@ -118,7 +118,7 @@
 | `util-storagemap` | ✅ 운영 | 패키지 v2.1.0; README는 V3 표기 | 물건 위치와 공간별 2D 배치를 관리하는 Supabase 기반 웹앱이다. README의 V3와 `package.json` 버전 표기가 서로 다르다. | [SKILL](skills/util-storagemap/SKILL.md) · [이슈](skills/util-storagemap/ISSUES.md) · [README](skills/util-storagemap/README.md) |
 | `util-web-scraper` | 🔧 개발 | - | URL의 페이지를 수집해 EduSearch 로컬 검색 인덱스를 갱신한다. | [SKILL](skills/util-web-scraper/SKILL.md) · [이슈](skills/util-web-scraper/ISSUES.md) |
 | `util-webtoguide` | ✅ 운영 | - | 웹페이지, 특히 네이버 블로그의 글·이미지를 추출해 출처 링크가 포함된 Markdown 가이드로 변환한다. | [SKILL](skills/util-webtoguide/SKILL.md) · [이슈](skills/util-webtoguide/ISSUES.md) |
-| `util-worker-foreman` | 🔧 개발 | v0.3.0 | 작업자들의 긴 답을 그룹별 브리핑으로 뽑아 로컬 Codex·Antigravity 가 해석·답·PC 명령 실행·실기기 대리 확인까지 하고 크롬 프로필 매니저로 보낸다. 선생님 판단만 선생님 몫. | [SKILL](skills/util-worker-foreman/SKILL.md) · [이슈](skills/util-worker-foreman/ISSUES.md) 🔵24 · [노하우](skills/util-worker-foreman/KNOWHOW.md) |
+| `util-worker-foreman` | 🔧 개발 | v0.3.0 | 작업자들의 긴 답을 그룹별 브리핑으로 뽑아 로컬 Codex·Antigravity 가 해석·답·PC 명령 실행·실기기 대리 확인까지 하고 크롬 프로필 매니저로 보낸다. 선생님 판단만 선생님 몫. | [SKILL](skills/util-worker-foreman/SKILL.md) · [이슈](skills/util-worker-foreman/ISSUES.md) 🔵31 · [노하우](skills/util-worker-foreman/KNOWHOW.md) |
 | `workflow-hub-main` | ✅ 운영 | - | Antigravity(기획)→Cursor(구현)→Codex(점검) 삼각 협업과 GitHub 중심 AI 워크플로우 규칙·프로젝트 템플릿 모음. | [SKILL](skills/workflow-hub-main/SKILL.md) · [이슈](skills/workflow-hub-main/ISSUES.md) · [README](skills/workflow-hub-main/README.md) |
 
 ## 범례

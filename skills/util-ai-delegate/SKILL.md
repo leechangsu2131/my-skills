@@ -201,6 +201,8 @@ Edit·Write·NotebookEdit은 도구 입력의 파일과 내용으로 계산합�
 Bash·PowerShell 집계도 켜져 있습니다(12-28, matcher에 두 도구 이름이 있음). 끄려면 `PostToolUse` 아래 해당 등록을 지우면 됩니다.
 집계 파일은 `my-skills-data/util-ai-delegate/direct_work/` 아래에 있고 7일 뒤 정리됩니다.
 
+나이스·하이톡 화면에 직접 붙는 실행은 `PreToolUse` 훅으로 막습니다(학교 PC 는 2026-12-29 켬). Claude 설정에서 `PreToolUse` matcher 를 `Bash|PowerShell`로 두고 `direct_screen_hook.py`를 실행하세요. 선생님이 직접 하라고 하신 경우 명령에 `CHIEF_DIRECT_OK="선생님 말씀 그대로"`를 넣으면 통과하며, 말씀과 세션만 `screen_ok.jsonl`에 남습니다.
+
 ## 문서
 
 - [ISSUES.md](ISSUES.md) — 확인이 남은 일

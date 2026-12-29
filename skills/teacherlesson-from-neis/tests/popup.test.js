@@ -19,6 +19,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'extension', 'popup.js'), 'utf8');
+const CHECK_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'extension', 'submit-check.js'), 'utf8');
 const RealDate = Date;
 
 // 어떤 속성을 불러도 아무 일 안 하는 함수가 나오는 가짜 화면 요소. 값을 넣으면 그대로 저장한다.
@@ -82,6 +83,7 @@ async function load({ stored = {}, now = [2026, 10, 25, 12, 0, 0] } = {}) {
     constructor(...args) { super(...(args.length ? args : now)); }
   }
   const context = vm.createContext({ document, chrome, Date: FakeDate, console });
+  vm.runInContext(CHECK_SOURCE, context, { filename: 'submit-check.js' });   // popup.html 과 같은 순서
   vm.runInContext(SOURCE, context, { filename: 'popup.js' });
   const get = (code) => vm.runInContext(code, context);
   await get('approvalProfilesReady');
@@ -282,8 +284,8 @@ test('updateAbsenceSelection: 선택이 없거나 실행 중이면 실행 단추
 test('setAbsenceSelection: 막힌(disabled) 칸은 건드리지 않고 나머지만 모두 선택·해제한 뒤 요약을 갱신한다', async () => {
   const { get, elements } = await load();
   get(`absenceWorkCandidates = [
-    { key: 'K1', application_id: 'A1', kind: '결석신고', status: '접수대기', student: '학생A', start_date: '2026-11-24', end_date: '2026-11-24' },
-    { key: 'K2', application_id: 'A2', kind: '결석신고', status: '접수대기', student: '학생B', start_date: '2026-11-24', end_date: '2026-11-24' },
+    { key: 'K1', application_id: 'A1', kind: '결석신고', status: '접수대기', student: '학생A', start_date: '2026-11-24', end_date: '2026-11-24', reason: '감기' },
+    { key: 'K2', application_id: 'A2', kind: '결석신고', status: '접수대기', student: '학생B', start_date: '2026-11-24', end_date: '2026-11-24', reason: '감기' },
   ]`);
   const open = checkbox('K1', { checked: false });
   const locked = checkbox('K2', { checked: false, disabled: true });
@@ -321,4 +323,318 @@ test('updateCandidateProfileLabels: 결재선이 있으면 "저장됨", 없으�
   assert.equal(two.status.textContent, "'교외체험학습' 결재선 미등록 — 아래 결재선 설정에 저장하세요");
   assert.equal(two.status.classList.contains('missing'), true);
   assert.equal(gone.status.textContent, '');
+});
+
+// ---- 상신 전 서류점검 화면 (T283, 의도 쪽지 neis-paper-check.md 3번 표 1~7줄) ----
+
+// 목록을 실제로 그려 보기 위한 작은 가짜 화면. popup.js 가 쓰는 선택자 모양만 안다.
+function miniMatches(node, selector) {
+  return selector.split(',').some((part) => {
+    const found = /^\s*([a-z]+)?((?:\.[\w-]+)*)(\[[\w-]+="[^"]*"\])?(:checked)?\s*$/.exec(part);
+    if (!found) throw new Error(`가짜 화면이 모르는 선택자: ${part}`);
+    const [, tag, classes, attribute, checked] = found;
+    if (tag && node.tagName !== tag) return false;
+    if (classes && !classes.slice(1).split('.').every((name) => node.className.split(' ').includes(name))) return false;
+    if (attribute) {
+      const [, key, value] = /\[([\w-]+)="([^"]*)"\]/.exec(attribute);
+      const actual = key === 'data-application-id' ? node.dataset.applicationId : node[key];
+      if (actual !== value) return false;
+    }
+    return !checked || Boolean(node.checked);
+  });
+}
+
+function miniElement(tagName, page) {
+  const node = {
+    tagName, className: '', dataset: {}, style: {}, children: [], parent: null, listeners: {},
+    textContent: '', value: '', hidden: false, disabled: false, checked: false,
+    classList: {
+      add(name) { if (!node.className.split(' ').includes(name)) node.className = `${node.className} ${name}`.trim(); },
+      remove(name) { node.className = node.className.split(' ').filter((item) => item !== name).join(' '); },
+      contains(name) { return node.className.split(' ').includes(name); },
+      toggle(name, force) { if (force) this.add(name); else this.remove(name); },
+    },
+    append(...items) { for (const item of items) if (item && typeof item === 'object') { item.parent = node; node.children.push(item); } },
+    replaceChildren(...items) { node.children = []; node.append(...items); },
+    addEventListener(type, handler) { (node.listeners[type] ||= []).push(handler); },
+    async fire(type) { for (const handler of node.listeners[type] || []) await handler({ target: node }); },
+    querySelectorAll(selector) {
+      const found = [];
+      const walk = (parent) => { for (const child of parent.children) { if (miniMatches(child, selector)) found.push(child); walk(child); } };
+      walk(node);
+      return found;
+    },
+    querySelector(selector) { return node.querySelectorAll(selector)[0] || null; },
+    matches(selector) { return miniMatches(node, selector); },
+    closest(selector) { let at = node; while (at && !miniMatches(at, selector)) at = at.parent; return at; },
+    focus() { page.focused = node; },
+    scrollIntoView() {},
+    setAttribute(key, value) { node[key] = value; },
+    remove() {},
+  };
+  return node;
+}
+
+async function loadScreen({ clipboardFails = false } = {}) {
+  const page = { focused: null, copied: [], stored: [], sent: [] };
+  const elements = new Map();
+  const document = {
+    querySelector(selector) {
+      if (!elements.has(selector)) elements.set(selector, miniElement('div', page));
+      return elements.get(selector);
+    },
+    createElement(tag) { return miniElement(tag, page); },
+  };
+  const chrome = {
+    storage: {
+      local: {
+        get: async () => ({ teacherlessonNeisApprovalProfiles: { 결석신고: ['담임'] } }),
+        set: async (value) => { page.stored.push(value); },
+        remove: async () => {},
+      },
+      onChanged: { addListener() {} },
+    },
+    action: { setBadgeText: async () => {} },
+    tabs: { create() {}, query: async () => [{ id: 1, url: 'https://x.neis.go.kr/' }] },
+    runtime: { getURL: (p) => p, sendMessage: async (message) => { page.sent.push(message); return { ok: true }; } },
+    scripting: { executeScript: async () => [{ result: { ok: true, candidates: page.candidates } }] },
+  };
+  const navigator = {
+    clipboard: { writeText: async (value) => { if (clipboardFails) throw new Error('거절'); page.copied.push(value); } },
+  };
+  const context = vm.createContext({ document, chrome, navigator, console, CSS: { escape: (value) => value } });
+  vm.runInContext(CHECK_SOURCE, context, { filename: 'submit-check.js' });
+  vm.runInContext(SOURCE, context, { filename: 'popup.js' });
+  const get = (code) => vm.runInContext(code, context);
+  await get('approvalProfilesReady');
+  const node = (selector) => document.querySelector(selector);
+  const list = node('#actionCandidates');
+  const row = (key) => list.querySelector(`[data-application-id="${key}"]`);
+  return {
+    page, get, node, context,
+    row,
+    issues: (key) => row(key).querySelectorAll('.check-issue').map((item) => item.textContent),
+    checkbox: (key) => row(key).querySelector('input[type="checkbox"]'),
+    reason: (key) => row(key).querySelector('textarea.teacher-reason-input'),
+    async show(candidates) {
+      page.candidates = candidates;
+      await node('#reviewAbsenceButton').fire('click');
+    },
+  };
+}
+
+const absenceItem = (key, extra = {}) => ({
+  key, application_id: key, kind: '결석신고', kind_label: '결석신고서', student: '학생A', class_name: '3-1',
+  start_date: '2026-10-05', end_date: '2026-10-05', status: '접수대기', approval_status: '', selectable: true,
+  absence_category_code: '01', absence_category: '질병결석', reason: '감기', teacher_reason: '', ...extra,
+});
+const tripItem = (key, content, extra = {}) => ({
+  key, application_id: key, kind: '체험학습신청서', kind_label: '체험학습 신청서', student: '학생B', class_name: '3-1',
+  start_date: '2026-10-06', end_date: '2026-10-07', status: '접수대기', approval_status: '', selectable: true,
+  reason: '장소A', teacher_reason: '', content, ...extra,
+});
+const LONG = '가'.repeat(80);
+
+test('popup.html 은 submit-check.js 를 popup.js 보다 먼저 불러온다', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'extension', 'popup.html'), 'utf8');
+  assert.ok(html.indexOf('submit-check.js') > 0);
+  assert.ok(html.indexOf('submit-check.js') < html.indexOf('popup.js'));
+});
+
+test('장면 1·2: 목록을 읽으면 저절로 점검, 맨 위 건수와 그 줄 아래 까닭, 문제없는 줄은 조용함', async () => {
+  const screen = await loadScreen();
+  await screen.show([
+    absenceItem('ok'),
+    absenceItem('visit', { reason: '병원 진료' }),
+    absenceItem('flu', { reason: '독감' }),
+    tripItem('empty', ''),
+    tripItem('full', LONG),
+  ]);
+  const summary = screen.node('#checkSummary');
+  assert.equal(summary.hidden, false);
+  assert.equal(summary.textContent, '고칠 것 2건 · 확인할 것 1건');   // 한 건에 경고가 둘이어도 한 건
+  assert.deepEqual(screen.issues('ok'), []);
+  assert.deepEqual(screen.issues('full'), []);
+  assert.match(screen.issues('visit')[0], /^고칠 것 · .*병원에 간다는 말만.*담임의견에 증상이나 병명/);
+  assert.match(screen.issues('visit')[1], /^확인할 것 · .*증빙서류/);
+
+  await screen.show([absenceItem('ok')]);
+  assert.equal(summary.hidden, true);
+  assert.equal(summary.textContent, '');
+});
+
+test('장면 3: 경고를 누르면 담임 사유 칸으로 가고, 적으면 바로 사라짐. 칸은 다시 그리지 않고 지어 채우지 않음', async () => {
+  const screen = await loadScreen();
+  await screen.show([absenceItem('visit', { reason: '병원 진료' })]);
+  const input = screen.reason('visit');
+  const hint = screen.row('visit').querySelector('.teacher-reason-hint');
+  assert.equal(hint.hidden, true);
+  await screen.row('visit').querySelector('button.check-issue').fire('click');
+  assert.equal(screen.page.focused, input);
+  assert.equal(hint.hidden, false);
+  assert.equal(input.placeholder, '예: 결막염으로 안과 진료');
+  assert.equal(input.value, '');
+
+  input.value = '병원 진료';                       // 간다는 말뿐이면 남는다
+  await input.fire('input');
+  assert.equal(screen.issues('visit').length, 2);
+  input.value = '결막염으로 안과 진료';
+  await input.fire('input');
+  assert.deepEqual(screen.issues('visit'), []);
+  assert.equal(screen.node('#checkSummary').hidden, true);
+  assert.equal(screen.reason('visit'), input);   // 같은 칸 → 커서를 잃지 않음
+  input.value = '';
+  await input.fire('input');
+  assert.equal(screen.node('#checkSummary').textContent, '고칠 것 1건');
+});
+
+test('결석 구분을 바꾸면(줄마다·한꺼번에) 경고와 맨 위 건수가 함께 바뀜', async () => {
+  const screen = await loadScreen();
+  await screen.show([absenceItem('a', { reason: '대회 참가' })]);
+  const select = screen.row('a').querySelector('select.absence-category-select');
+  select.value = '02';
+  await select.fire('change');
+  assert.equal(screen.node('#checkSummary').textContent, '확인할 것 1건');
+  assert.match(screen.issues('a')[0], /증빙서류/);
+
+  screen.checkbox('a').checked = true;
+  const bulk = screen.node('#actionCandidates').querySelector('select.absence-bulk-select');
+  bulk.value = '01';
+  await bulk.fire('change');
+  assert.deepEqual(screen.issues('a'), []);
+  assert.equal(screen.node('#checkSummary').hidden, true);
+});
+
+test('장면 4·5: 빈 체험학습은 안내와 글 복사. 이름을 채우고, 붙임을 단정하지 않음', async () => {
+  const screen = await loadScreen();
+  await screen.show([tripItem('empty', '  ')]);
+  assert.match(screen.issues('empty')[0], /내용 칸이 비어 있어요.*학교 서식을 붙였으면 괜찮아요.*붙임을 열어/);
+  assert.doesNotMatch(screen.issues('empty')[0], /붙임이 (있|없)/);
+  const button = screen.row('empty').querySelector('button.parent-message-button');
+  await button.fire('click');
+  assert.equal(screen.page.copied.length, 1);
+  assert.match(screen.page.copied[0], /학생B 학생의/);
+  assert.doesNotMatch(screen.page.copied[0], /\{학생\}/);
+  for (const word of ['목적', '내용', '학습계획']) assert.ok(screen.page.copied[0].includes(word));
+  assert.match(button.textContent, /복사했어요/);
+  assert.deepEqual(screen.page.sent, []);          // 보내지 않음
+});
+
+test('글 복사가 안 되면 안 됐다고 알리고 글을 보여 줌', async () => {
+  const screen = await loadScreen({ clipboardFails: true });
+  await screen.show([tripItem('empty', '')]);
+  const button = screen.row('empty').querySelector('button.parent-message-button');
+  await button.fire('click');
+  const holder = screen.row('empty').querySelector('.parent-message-holder');
+  assert.match(holder.children[0].textContent, /복사하지 못했어요/);
+  assert.match(holder.children[1].value, /학생B 학생의/);
+  assert.doesNotMatch(button.textContent, /복사했어요/);
+});
+
+test('내용 칸을 못 읽은 것(null·없음)은 비었다고 하지 않음', async () => {
+  const screen = await loadScreen();
+  const missing = tripItem('missing', '');
+  delete missing.content;
+  await screen.show([tripItem('unread', null), missing]);
+  for (const key of ['unread', 'missing']) {
+    assert.equal(screen.issues(key).length, 1);
+    assert.match(screen.issues(key)[0], /^확인할 것 · 내용을 읽지 못했어요.*나이스에서/);
+    assert.doesNotMatch(screen.issues(key)[0], /비어/);
+    assert.equal(screen.row(key).querySelector('button.parent-message-button'), null);
+  }
+});
+
+test('장면 6: 모두 선택은 고칠 것만 빼고 몇 건인지 말함. 직접 체크하면 상신 대상에 들어감', async () => {
+  const screen = await loadScreen();
+  await screen.show([
+    absenceItem('ok'), absenceItem('visit', { reason: '병원 진료' }), absenceItem('flu', { reason: '독감' }), tripItem('empty', ''),
+  ]);
+  await screen.node('#selectAllAbsenceButton').fire('click');
+  assert.deepEqual(['ok', 'visit', 'flu', 'empty'].map((key) => screen.checkbox(key).checked), [true, false, true, false]);
+  assert.match(screen.node('#selectionNotice').textContent, /2건은 빼고/);
+
+  screen.checkbox('visit').checked = true;
+  await screen.checkbox('visit').fire('change');
+  assert.equal(screen.node('#selectionNotice').hidden, true);
+  assert.equal(screen.node('#actionExecuteButton').disabled, false);
+  await screen.node('#actionExecuteButton').fire('click');
+  const sent = screen.page.sent.find((message) => message.type === 'PROCESS_SELECTED_ABSENCE_WORK');
+  assert.deepEqual(plain(sent.payload.batches[0].applicationIds), ['ok', 'visit', 'flu']);
+  assert.equal(screen.node('#checkSummary').hidden, true);   // 목록을 비우면 건수도 지움
+});
+
+test('장면 7: 접수된 건은 여기서 못 고친다고 말하고 칸으로 보내지 않음', async () => {
+  const screen = await loadScreen();
+  await screen.show([absenceItem('done', { reason: '병원 진료', status: '접수', approval_status: '미상신', absence_category_code: '', absence_category: '인정결석' })]);
+  assert.match(screen.issues('done')[0], /접수된 뒤라 여기서는 못 고쳐요\. 나이스 결석신고서관리에서 확인해 주세요/);
+  assert.equal(screen.row('done').querySelector('button.check-issue'), null);
+  assert.equal(screen.reason('done').disabled, true);
+
+  // 접수된 건의 구분은 화면의 기본값(질병)이 아니라 나이스에서 읽은 값으로 본다.
+  await screen.show([absenceItem('kept', { reason: '대회 참가', status: '접수', approval_status: '미상신', absence_category_code: '', absence_category: '인정결석' })]);
+  assert.match(screen.issues('kept')[0], /증빙서류/);
+});
+
+test('체험학습 내용은 저장소에도 상신 자료에도 들어가지 않음', async () => {
+  const secret = '비밀표지내용';
+  const screen = await loadScreen();
+  screen.get('approvalProfiles = { 결석신고: ["담임"], 체험학습신청서: ["담임"] }');
+  await screen.show([tripItem('trip', secret)]);
+  screen.checkbox('trip').checked = true;
+  await screen.checkbox('trip').fire('change');
+  await screen.node('#actionExecuteButton').fire('click');
+  assert.ok(screen.page.sent.some((message) => message.type === 'PROCESS_SELECTED_ABSENCE_WORK'));
+  assert.ok(!JSON.stringify(screen.page.sent).includes(secret));
+  assert.ok(!JSON.stringify(screen.page.stored).includes(secret));
+});
+
+// 나이스 화면 안에서 도는 목록 읽기를 가짜 화면으로 돌려, content 에 무엇이 담기는지 본다.
+async function scanTrips(rows, columns) {
+  const { get, context } = await load();
+  const dataset = (list) => ({
+    getRowCount: () => list.length,
+    getValue: (row, column) => list[row][column],
+    ...(columns ? { getColumnNames: () => columns } : {}),
+  });
+  const appIds = ['ae03_m01', 'ae01_m01', 'ae02_m01'].map((end) => `edu/sa/eds/eaa/ae/eds_eaaae${end.slice(2)}`);
+  const apps = appIds.map((id) => ({
+    app: { id },
+    lookup(name) {
+      if (name === 'btnSearch') return { click() {} };
+      if (name === 'dsStdntListForAply') return dataset(rows);
+      if (name.startsWith('ds')) return dataset([]);
+      return { dispatchEvent() {} };
+    },
+  }));
+  context.window = { cpr: { core: { Platform: { INSTANCE: { getAllRunningAppInstances: () => apps } } } } };
+  context.performance = {
+    now: () => 0,
+    clearResourceTimings() {},
+    setResourceTimingBufferSize() {},
+    getEntriesByType: () => ['03', '01', '02'].map((n) => ({ startTime: 1, responseEnd: 2, name: `https://x/eds_eaa_ae${n}_002.do` })),
+  };
+  context.location = { href: 'https://x/' };
+  context.URL = URL;
+  context.setTimeout = (done) => { done(); };
+  const result = plain(await get('scanAbsenceWorkQueueOnNeis')({ monthStart: '2026-10-01', monthEnd: '2026-10-31' }));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  return result.candidates;
+}
+
+test('목록 읽기: experLrnCn 을 content 로 넘기고, 칸이 없으면 null(빈 칸과 구분)', async () => {
+  const base = { eduActPrcsStsNm: '접수대기', experLrnBgngDt: '20261006', experLrnEndDt: '20261007', stuFlnm: '학생A' };
+  const rows = [
+    { ...base, ousExperLrnAplyId: '1', experLrnCn: '목적과 계획' },
+    { ...base, ousExperLrnAplyId: '2', experLrnCn: '' },
+    { ...base, ousExperLrnAplyId: '3' },
+  ];
+  assert.deepEqual((await scanTrips(rows)).map((item) => item.content), ['목적과 계획', '', null]);
+  // 칸 이름 목록을 알 수 있으면 그것을 믿는다: 칸은 있는데 값이 없으면 빈 것
+  assert.deepEqual((await scanTrips(rows, ['experLrnCn'])).map((item) => item.content), ['목적과 계획', '', '']);
+  assert.deepEqual((await scanTrips([{ ...base, ousExperLrnAplyId: '4' }], ['stuFlnm'])).map((item) => item.content), [null]);
+});
+
+test('hidden 으로 감춘 보기 글·빈 경고 칸은 스타일이 다시 보이게 하지 않음', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'extension', 'popup.css'), 'utf8');
+  assert.match(css, /\.action-candidate \.teacher-reason-hint\[hidden\], \.check-issues\[hidden\] \{ display: none; \}/);
 });

@@ -76,3 +76,4 @@
 - 2026-12-28 13:40 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-todo-gear-hold)
 - 2026-12-28 13:40 S8(personal-storybook-reader) PR 올림 — 선생님 할 일의 ⚙ '짧게' 안내를 1초 누르기로 바로잡는 줄 추가(GearHold 코드 1000·3000ms 확인), 얕은 복제 도구 문제 한 줄. 문서만, build_catalog --check 통과
 - 2026-12-29 10:40 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-cover-gear-keyboard)
+- 2026-12-29 18:04 S8 (personal-storybook-reader) 진행 — 선생님 "추천대로": ISSUE-019(⚙ 밀기)·020(키보드)·018 다시(귀퉁이 맞추기) 계획 적음 / 다음: 검색칸 → ⚙ → 표지 차례로 구현

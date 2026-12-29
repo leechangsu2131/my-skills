@@ -1,0 +1,194 @@
+"""코멧에 묻고 답을 받는 도구 (ISSUE-289). 화면 모양은 2026-12-30 실제 화면에서 본 것."""
+import pytest
+
+import comet_web as c
+from comet_web import Node as N
+
+
+def text(name):
+    return N("Text", name)
+
+
+def link(name, href):
+    return N("Hyperlink", name, href=href, kids=[text(name)])
+
+
+def para(*kids):
+    return N("Group", cls="my-2 [&+p]:mt-4", kids=list(kids))
+
+
+def cell(*kids):
+    return N("DataItem", "칸 이름은 안 씀" if kids else "", kids=list(kids))
+
+
+TABLE = N("Table", kids=[
+    N("DataItem", kids=[cell(text("돈을 댄 쪽")), cell(text("몫"))]),
+    N("DataItem", kids=[cell(text("연금")), cell(text("42 "), N("Group", "보고서 제목", kids=[link("신뢰할 수 있는 도메인 federalreserve", "https://fed.gov/a.htm?x=1&utm_source=p")]))]),
+    N("DataItem", kids=[cell(text("합계")), cell()]),
+])
+ANSWER = N("Group", kids=[
+    para(text("첫 문단. "), text("사용 한도에 도달했다는 말이 든 답")),
+    N("Text", "1. 제목", cls="font-semibold leading-tight", kids=[text("1. 제목")]),
+    TABLE,
+    N("List", kids=[N("ListItem", "이름", kids=[text("• "), para(text("주소: "), link("원문", "https://example.com/x"))]),
+                    N("ListItem", "이름", kids=[text("2. "), para(text("둘째"))])]),
+])
+
+
+def page(question="첫 줄 질문\n둘째 줄", answer=ANSWER, done=True, busy=False, extra=()):
+    thread = [N("Button", "쿼리 복사"), para(*[text(x) for x in question.splitlines()]),
+              N("Group", kids=[N("Button", "완료됨 56초", kids=[text("완료됨")])]), answer]
+    if done:
+        thread += [N("Button", "복사"), N("Group", kids=[N("Button", "2개 출처")])]
+    side = N("List", kids=[N("ListItem", "지난 질문: 로그인", kids=[link("지난 질문", "https://www.perplexity.ai/session/old"), text("로그인")])])
+    return N("Page", kids=[side, N("Group", kids=thread), *([N("Button", "응답 중지(Esc)")] if busy else []), *extra])
+
+
+SOURCES = N("Window", kids=[N("Button", "출처"), N("Group", kids=[
+    N("Hyperlink", "긴 이름", href="https://fed.gov/a.htm?utm_source=p", kids=[text("federalreserve"), text("보고서 제목")]),
+    N("Hyperlink", "긴 이름", href="https://fed.gov/b.htm", kids=[text("federalreserve"), text("둘째 보고서")])])])
+
+
+class Fake:
+    launch_seconds = 0.1
+
+    def __init__(self, pages, error=None):
+        self.pages, self.error = list(pages), error
+        self.launched, self.closed, self.pressed = [], 0, 0
+
+    def launch(self, url):
+        self.launched.append(url)
+        if self.error:
+            raise self.error
+        return 7
+
+    def url(self, hwnd):
+        return "https://www.perplexity.ai/session/abc"
+
+    def page(self, hwnd):
+        item = self.pages.pop(0) if len(self.pages) > 1 else self.pages[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def press(self, hwnd, node):
+        self.pressed += 1
+        self.pages = [page(extra=[SOURCES])]
+        return True
+
+    def close(self, hwnd):
+        self.closed += 1
+
+
+@pytest.fixture(autouse=True)
+def quiet(monkeypatch, tmp_path):
+    log = {"failed": [], "ok": [], "human": []}
+    monkeypatch.setattr(c.time, "sleep", lambda s: None)
+    monkeypatch.setattr(c.web_stop, "blocked", lambda site: None)
+    monkeypatch.setattr(c.web_stop, "repeat_blocked", lambda site, prompt: prompt in log["failed"])
+    monkeypatch.setattr(c.web_stop, "record_failed", lambda site, prompt: log["failed"].append(prompt))
+    monkeypatch.setattr(c.web_stop, "record_success", lambda site, prompt: (log["ok"].append(prompt), log["failed"].remove(prompt)))
+    monkeypatch.setattr(c.web_stop, "human_check", lambda site: log["human"].append(site))
+    return log
+
+
+def test_answer_becomes_markdown_with_table_and_real_addresses():
+    md = c.answer_md(ANSWER)
+    assert "## 1. 제목" in md
+    assert "| 돈을 댄 쪽 | 몫 |\n| --- | --- |\n| 연금 | 42 [federalreserve](https://fed.gov/a.htm?x=1) |\n| 합계 |  |" in md
+    assert "- 주소: [원문](https://example.com/x)\n2. 둘째" in md
+    assert "utm_" not in md and "신뢰할 수 있는 도메인" not in md
+
+
+def test_only_text_between_question_and_copy_button_is_the_answer(tmp_path, quiet):
+    out = tmp_path / "답.md"
+    msg = c.run("첫 줄 질문\n둘째 줄", str(out), native=Fake([page()]))
+    saved = out.read_text(encoding="utf-8")
+    assert "지난 질문" not in saved and "완료됨" not in saved and "첫 줄 질문" not in saved
+    assert "https://www.perplexity.ai/session/abc" in saved and "보고서 제목 — https://fed.gov/a.htm" in saved
+    assert "표 1개 · 출처 2개" in msg and quiet["failed"] == []
+
+
+def test_does_not_finish_while_answering_or_while_text_changes(tmp_path):
+    half = N("Group", kids=[para(text("쓰는 중"))])
+    fake = Fake([page(answer=half, done=False, busy=True), page(answer=half, busy=True), page(answer=half), page(), page()])
+    out = tmp_path / "답.md"
+    c.run("첫 줄 질문", str(out), native=fake)
+    assert "쓰는 중" not in out.read_text(encoding="utf-8")
+
+
+def test_screen_error_while_drawing_is_read_again_without_resending(tmp_path):
+    fake = Fake([c.CometWebError("COM"), page(), page()])
+    c.run("첫 줄 질문", str(tmp_path / "답.md"), native=fake)
+    assert len(fake.launched) == 1
+
+
+def test_question_goes_in_address_whole_and_too_long_is_not_sent(tmp_path, quiet):
+    fake = Fake([page()])
+    c.run("첫 줄 질문\n둘째 줄 & 100%", str(tmp_path / "답.md"), native=fake)
+    query = c.urllib.parse.parse_qs(c.urllib.parse.urlsplit(fake.launched[0]).query)
+    assert query["q"] == ["첫 줄 질문\n둘째 줄 & 100%"]
+    long = Fake([page()])
+    with pytest.raises(c.NotSent, match="너무 깁니다"):
+        c.run("가" * 2000, str(tmp_path / "답.md"), native=long)
+    assert long.launched == [] and quiet["failed"] == []
+
+
+def test_timeout_keeps_question_from_being_sent_twice(tmp_path, quiet):
+    fake = Fake([page(done=False, busy=True)])
+    with pytest.raises(c.CometWebError, match="read --url https://www.perplexity.ai/session/abc"):
+        c.run("첫 줄 질문", str(tmp_path / "답.md"), timeout=0.01, native=fake)
+    assert quiet["failed"] == ["첫 줄 질문"] and fake.closed == 1
+    with pytest.raises(c.NotSent, match="이미 보냈는데"):
+        c.run("첫 줄 질문", str(tmp_path / "답.md"), native=fake)
+    assert len(fake.launched) == 1
+
+
+def test_open_comet_that_cannot_be_read_is_not_counted_as_sent(tmp_path, quiet):
+    with pytest.raises(c.NotSent, match="닫고"):
+        c.run("첫 줄 질문", str(tmp_path / "답.md"), native=Fake([page()], c.NotSent("코멧 창을 모두 닫고 다시")))
+    assert quiet["failed"] == []
+
+
+@pytest.mark.parametrize("words,kind,closed", [
+    ("Verify you are human", "사람 확인", 0), ("로그인", "로그인이 풀렸", 0), ("검색 한도에 도달했습니다", "사용 한도", 1)])
+def test_stops_on_person_check_login_and_limit(tmp_path, quiet, words, kind, closed):
+    fake = Fake([page(done=False, extra=[text(words)])])
+    with pytest.raises(c.CometWebError, match=kind):
+        c.run("첫 줄 질문", str(tmp_path / "답.md"), native=fake)
+    assert fake.closed == closed   # 사람이 할 일이 있으면 그 창을 남긴다
+    assert bool(quiet["human"]) == (kind == "사람 확인")
+
+
+def test_words_in_answer_or_sidebar_do_not_stop():
+    assert c.screen_stop(page()) is None
+
+
+def test_other_question_on_screen_is_not_saved(tmp_path):
+    out = tmp_path / "답.md"
+    with pytest.raises(c.CometWebError, match="보낸 글과 다릅니다"):
+        c.run("전혀 다른 물음", str(out), native=Fake([page()]))
+    assert not out.exists()
+
+
+def test_answer_stays_when_sources_cannot_be_opened(tmp_path, quiet):
+    fake = Fake([page()])
+    fake.press = lambda hwnd, node: False
+    out = tmp_path / "답.md"
+    c.run("첫 줄 질문", str(out), native=fake)
+    saved = out.read_text(encoding="utf-8")
+    assert "주의: 손이 계속 바빠" in saved and "| 연금 |" in saved and quiet["failed"] == []
+
+
+def test_reading_old_chat_records_nothing_and_sends_nothing(tmp_path, quiet):
+    fake = Fake([page()])
+    c.run("", str(tmp_path / "답.md"), url="https://www.perplexity.ai/session/abc", native=fake)
+    assert fake.launched == ["https://www.perplexity.ai/session/abc"] and quiet["ok"] == []
+    assert c.main(["read", "--url", "https://example.com/", "--out", str(tmp_path / "x.md")]) == 1
+
+
+def test_limit_word_in_half_written_answer_does_not_stop_but_a_dead_answer_does(tmp_path):
+    assert c.screen_stop(page(done=False)) is None
+    fake = Fake([page(answer=para(text("오늘 검색 한도에 도달했습니다")), done=False)])
+    with pytest.raises(c.CometWebError, match="멈췄습니다.*한도에 도달"):
+        c.run("첫 줄 질문", str(tmp_path / "답.md"), native=fake)

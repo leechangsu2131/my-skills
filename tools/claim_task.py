@@ -647,8 +647,9 @@ def merged_numbers() -> frozenset[str]:
     return frozenset(re.findall(r"\btask/(T\d{1,3})-", log))
 
 
-def row_done(row: dict) -> bool:
-    return "완료" in row["status"] or row["no"] in merged_numbers()
+def row_done(row: dict, merged: set[str] | frozenset[str] | None = None) -> bool:
+    """묶음 줄 완료 판정. 넘긴 합친 번호 스냅샷이 있으면 순수 판정으로 쓴다."""
+    return "완료" in row["status"] or row["no"] in (merged if merged is not None else merged_numbers())
 
 
 def bundle_pr_matches(branch: str, bundle_path: str, numbers: set[str], extra: set[int], skills: set[str], files: list[dict]) -> bool:

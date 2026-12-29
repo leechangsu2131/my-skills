@@ -154,4 +154,6 @@ python send_one.py cancel
 ## 고칠 때
 
 - 한 분께 보내기에는 `click_student` 를 쓰지 않는다 — 이름 일부만 같아도 누른다. `send_one.py` `pick_room` (→ ISSUE-001)
-- 방 제목·머리글·보내기 단추의 실제 모양은 확인 필요. 늘 `blocked` 가 나오면 조건을 느슨하게 하기 전에 실제 글자를 먼저 본다 (→ ISSUE-001)
+- 방 제목은 `이름 학부모(별명)`, 머리글은 `이름 학부모 (별명)`. 글 칸은 contenteditable DIV (→ ISSUE-001)
+- DIV 칸: 값만 바꾸면 '보내기'가 안 켜진다 → `execCommand` 로 한 줄씩 + `insertLineBreak`. 칸의 글은 `document.body.innerText` 에 섞이므로 '보냄' 확인에서 뺀다 (→ ISSUE-001)
+- 가짜 화면은 실제 모양(별명·DIV 칸·꺼지는 단추)으로. 늘 `blocked` 면 조건을 느슨하게 하기 전에 실제 글자를 먼저 본다 (→ ISSUE-001)

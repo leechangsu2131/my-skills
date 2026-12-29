@@ -49,7 +49,7 @@ python chrome_profiles.py --check
 | 설정 저장 위치·여러 PC, 자동화 모드, 새 판으로 다시 켜기, 창 수 제한, 절전, 상태 기록(`state_log.py`), 진단 로그·확인 판정(`confirm_check.py`) | [references/settings.md](references/settings.md) |
 | 새 프로필 만들기·첫 설정(`new_profile.py`), Gemini 웹에 그림·PDF(`gemini_web.py`), ChatGPT 그림(`chatgpt_web.py`), 짝 명령 창(`shell_pair.py`), 대화에서 만든 파일 찾아 받기(`chat_files.py`) | [references/cli-tools.md](references/cli-tools.md) |
 | 클로드 웹에 새 대화로 조용히 질문하고 답 저장 | `python claude_web.py ask --profile "Profile 1" --think max --prompt-file 질문.md --out 답.md [--timeout 3600] [--trial]` — `--trial` 은 넣고 지우기만 한 뒤 이 도구가 연 창을 닫음 |
-| 코멧(퍼플렉시티)에 조용히 묻고 답·표·원문 주소 저장 | `python comet_web.py accounts --refresh` 로 목록 갱신 · `ask --prompt-file 질문.txt --out 답.md [--timeout 900] [--account <별명>]` (생략하면 오래 안 쓴 계정부터; 대상 프로필만 열고 끝나면 원래 계정으로 복귀) · `read --url <대화 주소> --out 답.md` 는 보낸 계정으로 다시 읽고, 기록이 없으면 현재 계정에서 확인. 사람이 쓰는 프로필은 건너뜀 |
+| 코멧(퍼플렉시티)에 조용히 묻고 답·표·원문 주소 저장 | `python comet_web.py accounts --refresh` 로 목록 갱신 · `ask --prompt-file 질문.txt --out 답.md [--timeout 900] [--account <별명>]` (생략하면 오래 안 쓴 계정부터; 대상 프로필만 열고 끝나면 원래 계정으로 복귀) · `read --url <대화 주소> --out 답.md` 는 보낸 계정으로 다시 읽고, 기록이 없으면 현재 계정에서 확인. 사람이 쓰는 프로필은 건너뜀. 질문 파일은 UTF-8 로 저장. "화면을 읽을 수 없습니다"가 나오면 코멧 창을 모두 닫고 다시 |
 | 총괄이 받아들인 웹 작업 끝내기 | `python dashboard.py work_done <그룹> <번호> [--only 1427,171] [--why 글] [--dry-run] [--undo] [--force]` — 사용량이 찬 계정도 먼저 기록. 작업반장 `foreman.py done` 도 같은 판정을 부른다([util-worker-foreman](../util-worker-foreman/SKILL.md)). |
 
 ## 주의

@@ -814,3 +814,53 @@ def test_picture_book_recordings_are_not_transcribed(tmp_path):
     st = {"baseline": "2000-01-01", "files": {}}
     for shared in (True, False):
         assert [p.name for p in collect.new_audio(tmp_path, st, shared)] == ["그림책수업 협의.m4a", "수업 그림책 읽기.m4a", "일기.m4a"]
+
+
+# ── 올리다 실패하면 남는 0분짜리 빈 노트 (ISSUE-012) ──
+
+class BrokenClova(FakeClova):
+    """올리기가 fails 번 실패하고, 실패할 때마다 같은 이름의 0분짜리 빈 노트가 남는다."""
+    def __init__(self, fails, **kw):
+        super().__init__(**kw)
+        self.fails = fails
+
+    def upload(self, path):
+        super().upload(path)
+        if self.fails:
+            self.fails -= 1
+            self.notes.append({"noteId": f"N-empty{self.fails}", "noteName": Path(path).stem, "audioDuration": 0})
+            raise RuntimeError("올리기가 끝나지 않았어요")
+        return "N-new"
+
+
+def _broken(env, monkeypatch, fails, runs):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    monkeypatch.setattr(collect, "gpu_ready", lambda: False)
+    (env["kakao"] / "음성.m4a").write_bytes(b"x")
+    fake = BrokenClova(fails)
+    st = collect.load_state(env["data"] / "state.json")
+    for _ in range(runs):
+        collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=fake)
+    return fake, st["items"][0]
+
+
+def test_empty_note_from_failed_upload_is_uploaded_again(env, monkeypatch):
+    fake, it = _broken(env, monkeypatch, fails=1, runs=2)
+    assert len(fake.uploads) == 2 and it["note_id"] == "N-new" and it["status"] == "대기"
+    assert "error" not in it and "upload_tries" not in it
+
+
+def test_upload_failing_twice_stops_making_empty_notes(env, monkeypatch):
+    fake, it = _broken(env, monkeypatch, fails=5, runs=4)
+    assert len(fake.uploads) == 2 and len(fake.notes) == 2
+    assert it["status"] == "클로바 대기" and "두 번 실패" in it["error"] and "note_id" not in it
+
+
+def test_note_with_audio_wins_over_empty_note_of_same_name(env, monkeypatch):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    (env["kakao"] / "음성.m4a").write_bytes(b"x")
+    fake = FakeClova(notes=[{"noteId": "N-full", "noteName": "음성", "audioDuration": 60_000},
+                            {"noteId": "N-empty", "noteName": "음성", "audioDuration": 0}])
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=fake)
+    assert fake.uploads == [] and st["items"][0]["note_id"] == "N-full"

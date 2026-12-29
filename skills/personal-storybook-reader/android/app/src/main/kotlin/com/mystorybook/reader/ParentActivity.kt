@@ -50,6 +50,7 @@ class ParentActivity : AppCompatActivity() {
     @Volatile private var destroyed = false
     @Volatile private var importing = false
     private var failedImports = 0
+    private lateinit var search: SearchBox
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) { library.setFolder(uri); load() }
@@ -62,7 +63,7 @@ class ParentActivity : AppCompatActivity() {
 
     /** 새 표지를 저장하고 돌아왔으면 앞 책을 찾던 검색어는 지운다. */
     private val register = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == RESULT_OK) ui.search.text.clear()
+        if (it.resultCode == RESULT_OK) search.stop()
     }
 
     override fun onCreate(state: Bundle?) {
@@ -88,6 +89,14 @@ class ParentActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() { Toast.makeText(this@ParentActivity, R.string.import_back_blocked, Toast.LENGTH_SHORT).show() }
         }.also { backGuard = it })
+        // 뒤로 가기를 누르면 화면을 나가기 전에 찾기부터 끝낸다.
+        val leaveSearch = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = search.stop()
+        }.also { onBackPressedDispatcher.addCallback(this, it) }
+        search = SearchBox(ui.search, ui.searchClose, ui.screen) { searching ->
+            ui.tools.visibility = if (searching) View.GONE else View.VISIBLE
+            leaveSearch.isEnabled = searching
+        }
     }
 
     private lateinit var backGuard: OnBackPressedCallback

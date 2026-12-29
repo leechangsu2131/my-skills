@@ -13,6 +13,8 @@
     <string name="pick_folder">폰에 있는 폴더 쓰기</string>
     <string name="flip_camera">카메라 앞뒤 바꾸기</string>
     <string name="search_hint">책 이름 찾기</string>
+    <string name="search_close">닫기</string>
+    <string name="pick_book_guide">다른 책이에요 · 맞는 책을 누르세요</string>
     <string name="take_cover">표지 찍기</string>
     <string name="use_photo">이걸로 하기</string>
     <string name="retake">다시 찍기</string>

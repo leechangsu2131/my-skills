@@ -10,3 +10,4 @@
 - 2026-12-28 08:17 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-feelings-blocklist)
 - 2026-12-28 08:17 S8 (personal-daily-intake) PR 올림 — PR #313 사후 검토: 덧붙일 때 앞머리 속성 깨짐(ISSUE-013) 고침, .env.example 의 일기 DB 칸 삭제. 시험 31개 통과, 카탈로그 점검 통과
 - 2026-12-28 11:01 docs/storybook-pc-naming-note PR 올림 — #322 검토에서 본 주의점을 ISSUE-017 로 적음(문서만), build_catalog --check 확인
+- 2026-12-29 14:16 T288 시작 (브랜치 task/T288-work)

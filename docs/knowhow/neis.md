@@ -28,6 +28,7 @@
   - 업무포털 탭이 막혔거나 첫 화면이 아니면 **로그인된 나이스 탭의 주소만 빌려** 새 전용 탭을 연다(그 탭 자체는 건드리지 않음). (neis-bot#016, 진행기록 12-03)
   - 구현 예: `skills/classmanage-semester-grading/scripts/neis_grading.py` 의 `open_own_tab`·`own_tab_id`, `skills/admin-neis-bot/neis_student_athlete.py`(`data_dir/student_athlete/tab.txt`).
 - **붙을 때 8초 안에 답하는지 시험하고, 답이 없으면 건너뛴다.** 다른 세션 탭이 알림창(alert)에 막혀 있으면 CDP 가 아예 답하지 않아(120초 타임아웃) 탭 목록을 도는 스크립트가 통째로 멈춘다. 남의 탭이므로 알림창도 닫지 않는다. → `neis_grading.py` 의 `Tab(target, probe=8)`. (neis-bot#016)
+- **탭이 얼었을 때**: 오래 안 쓴 탭은 `Runtime.evaluate` 가 시간 초과, `Page.captureScreenshot` 이 `-32603 Internal error` → `Page.setWebLifecycleState({state:"active"})` 로 창 전환·새로고침 없이 깨운다. 깨운 뒤 `app/cmn/alert` 에 「세션이 종료되었습니다」가 있으면 로그인부터다. (서류점검 T287, 2026-12-29 한 번 확인)
 - **가려진 창**: Chrome 이 VS Code 등에 가려지면 모든 탭이 `document.visibilityState === "hidden"` → 나이스가 새 MDI 화면·그리드·상세창을 그리지 않고, 5분이 지나면 타이머가 1분 단위로 느려진다. NEIS 탭 연결마다 `Emulation.setFocusEmulationEnabled({enabled:true})` 를 켜고 끝날 때까지 연결을 유지한다. (from-neis#005, 기억 neis-cdp-hidden-window)
   - **하지 말 것**: 새 창을 따로 띄우기(`newWindow`), `Page.bringToFront`. 가려진 채 만든 창은 나이스 초기화가 실패하고(`isOpenMenuId` TypeError), Windows 는 창을 앞으로 가져오는 것을 막는다. 교사 요구: "9222 열린 세션에서 바로 되어야 한다."
 - **연결 방식**: Playwright `connect_over_cdp` 는 확장 대상이 많은 프로필에서 120초 넘게 멈춘다 → `/json` 의 페이지 `webSocketDebuggerUrl` 에 웹소켓으로 직접 붙는다(`skills/_shared/cdp_tab.py` 또는 `neis_grading.py` 의 `Tab`). 60초 넘는 작업은 페이지 안에서 비동기로 돌리고 `window.__변수` 에 결과를 남겨 폴링한다. (neis-bot#001)

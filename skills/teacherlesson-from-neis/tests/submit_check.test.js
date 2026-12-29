@@ -65,6 +65,24 @@ test('규칙 3: 담임의견을 적으면 사라지고, 지우면 다시 걸림'
     assert.deepEqual(codes(absence('병원 진료', { teacher_reason: '결막염', selected_teacher_reason: '' })), VISIT);
 });
 
+test('규칙 3: 실제로 되돌아온 표현', () => {
+    for (const reason of ['병원 다녀올게요', '병원을 다녀오겠습니다.', '검진과 진료', '진료와 검사']) {
+        assert.deepEqual(codes(absence(reason)), VISIT, reason);
+    }
+    assert.deepEqual(codes(absence('눈병 의심')), []);
+    for (const reason of ['안과 진료', '내과 진료', '외과 진료', '치과 진료', '안과 검진과 진료']) {
+        assert.deepEqual(codes(absence(reason)), [], reason);
+    }
+});
+
+test('규칙 3: 담임의견도 간다는 말뿐이면 경고가 남음', () => {
+    for (const opinion of ['병원 진료', '병원 다녀올게요', '검진과 진료', '-']) {
+        assert.deepEqual(codes(absence('병원 진료', { teacher_reason: opinion })), VISIT, opinion);
+        assert.deepEqual(codes(absence('병원 진료', { selected_teacher_reason: opinion })), VISIT, opinion);
+    }
+    assert.deepEqual(codes(absence('병원 진료', { selected_teacher_reason: '결막염으로 안과 진료' })), []);
+});
+
 test('규칙 4: 사유와 담임의견이 모두 비면 고칠 것', () => {
     for (const reason of ['', '  ', '\n', undefined]) {
         assert.deepEqual(codes(absence(reason)), ['fix:absence_reason_empty'], JSON.stringify(reason));

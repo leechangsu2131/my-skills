@@ -34,8 +34,11 @@
         "아이", "학생", "자녀", "가족", "부모님", "엄마", "아빠", "함께", "같이",
         "입니다", "요", "니다", "습니다",
     ];
-    const VISIT_WORD_SET = new Set(VISIT_WORDS);
-    const LONGEST_VISIT_WORD = Math.max(...VISIT_WORDS.map((word) => word.length));
+    // '과·와'는 홀로 낱말로 두지 않고 방문 낱말 뒤에 붙은 꼴만 인정한다. 홀로 두면 '안과'가 '안'+'과'로 읽힌다.
+    const JOINED_WORDS = ["병원", "검진", "진료", "진찰", "치료", "검사", "상담", "방문"]
+        .flatMap((word) => [`${word}과`, `${word}와`]);
+    const VISIT_WORD_SET = new Set([...VISIT_WORDS, ...JOINED_WORDS]);
+    const LONGEST_VISIT_WORD = Math.max(...[...VISIT_WORD_SET].map((word) => word.length));
 
     function clean(value) {
         return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -87,7 +90,9 @@
         const issues = [];
         const reason = clean(item.reason);
         const opinion = clean(item.selected_teacher_reason ?? item.teacher_reason);
-        const hospitalOnly = !opinion && VISIT_PATTERN.test(reason) && onlyVisitWords(reason);
+        // 담임의견도 '병원 진료'처럼 간다는 말뿐이면 증상·병명을 적은 것이 아니다.
+        const opinionSaysNothing = !opinion || onlyVisitWords(opinion);
+        const hospitalOnly = opinionSaysNothing && VISIT_PATTERN.test(reason) && onlyVisitWords(reason);
 
         if (hospitalOnly) {
             issues.push(issue("fix", "absence_reason_visit_only",

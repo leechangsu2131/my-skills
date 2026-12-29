@@ -11,6 +11,38 @@ URL_A = "https://claude.ai/chat/aaaa"
 URL_B = "https://claude.ai/chat/bbbb"
 
 
+def test_scene_note_matches_screen_work_without_false_positive_followups():
+    alert = "⚠ 화면 일인데 「쓰는 장면」이 없음 — 표를 더하거나(양식 docs/templates/INTENT.md), 필요 없으면 글에 '쓰는 장면: 없음 — 까닭' 한 줄"
+    assert fm.scene_note("학생 비밀번호 화면에 확인 칸을 추가해 주세요.") == alert
+    assert fm.scene_note("화면에서 버튼을 누르면 안내를 보이게 고쳐 주세요. 쓰는 장면: 학생이 로그인") == ""
+    assert fm.scene_note("로그인 화면의 버튼을 고쳐 주세요. 쓰는 장면: 없음 — 교사가 한 번만 씀") == ""
+    assert fm.scene_note("화면에 버튼을 추가해 주세요. docs/intents/T210.md 에 장면을 적었습니다.") == ""
+    assert fm.scene_note("T205 이어서. 화면 파일을 확인하고 합쳐 주세요.") == ""
+    assert fm.scene_note("이전 일 이어받기 규칙대로 화면 변경을 마무리해 주세요.") == ""
+    assert fm.scene_note("T207 배포 승인입니다. 시험 파일만 고치고 사이트에 반영합니다.") == ""
+    assert fm.scene_note("다음 일로 T37(tools/claim_task.py 를 고치기)을 이어받아 주세요. 앞서 화면 확인을 했습니다.") == ""
+    assert fm.scene_note("학생 작품 화면을 보고 떠 있는 부품 원인을 조사해 주세요.") == ""
+    assert fm.scene_note("앞서 검토한 PR을 마저 끝내 주세요. 화면 동작 5가지를 확인해 주세요.") == ""
+    assert fm.scene_note("T127 시험 전용 작업입니다. 화면 시험을 고쳐 주세요.") == ""
+    assert fm.scene_note("학생용 사전 찾기 연습 페이지를 새로 만들고 메뉴에 카드를 추가해 주세요.") == alert
+    assert fm.scene_note("T207 을 검토하고 합쳐 주세요. 시험 화면을 확인했습니다.") == ""
+    assert fm.scene_note("docs/templates/INTENT.md 문장을 고쳐 주세요.") == ""
+    assert fm.scene_note("") == ""
+    # 진짜 글의 모양: 앞머리에 화면 말이 없고, 뒤에 배포·합치기·이어받기 안내가 붙어도 놓치지 않는다
+    long = ("T209 학생 비밀번호 만들 때 두 번 입력·안내 (선생님 요청)." + "\n확인한 사실을 적습니다." * 20
+            + "\n3. 「👁 보기」 단추로 쓴 것을 확인할 수 있게 합니다.\n서버는 배포하지 말고 합치지 마세요. 소진되면 이어받기 쉽게 저장합니다.")
+    assert fm.scene_note(long) == alert
+    assert fm.scene_note("PR #325 를 재검토해 주세요. 화면에 단추를 더한 고침입니다.") == ""
+
+
+def test_scene_note_does_not_change_check_send_result():
+    text = "로그인 화면에 확인 칸을 추가해 주세요."
+    card = {"hwnd": 1, "chat_url": URL_A, "can_reply": True}
+    draft = {"title": "T210", "text": text, "url": URL_A, "why": "화면 고치기"}
+    assert fm.scene_note(text)
+    assert fm.check_send(draft, card) == ""
+
+
 @pytest.fixture(autouse=True)
 def _own_plans_dir(tmp_path, monkeypatch):
     """시험이 이 PC 의 진짜 OneDrive 작전판을 읽지 않게(ISSUE-041)."""
@@ -1223,13 +1255,14 @@ def test_drafts_fill_creates_new_and_checks_send(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(fm, "call", lambda *_a, **_k: fake_state)
 
     fm.cmd_drafts(["168", "--new", "--subject", "T125 새 작업", "--why", "작전판 다음 일",
-                   "--new-why", "다른 일", "--text", "T125 를 구현해 주세요.",
+                   "--new-why", "다른 일", "--text", "로그인 화면에 확인 칸을 추가해 주세요.",
                    "--file", str(attach), "--approve"])
     out = capsys.readouterr().out
     assert "(시험) 168: 보낼 수 있음" in out
+    assert out.count("⚠ 화면 일인데") == 1
     d = fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
     assert d["url"] == fm.NEW_CHAT and d["subject"] == "T125 새 작업" and d["why"] == "작전판 다음 일"
-    assert d["new_why"] == "다른 일" and d["text"] == "T125 를 구현해 주세요."
+    assert d["new_why"] == "다른 일" and d["text"] == "로그인 화면에 확인 칸을 추가해 주세요."
     assert d["files"] == [str(attach)] and d["approved"]
 
     # 채우기 옵션에 이름 2개 또는 없는 옵션은 실패
@@ -2199,3 +2232,9 @@ def test_held_handover_is_recorded_once_after_it_is_really_sent(tmp_path, monkey
     fm.settle_waiting()
     fm.settle_waiting()
     assert done() == [DONE_163] * count
+
+
+@pytest.mark.parametrize("dry,result", [(True, ""), (False, "✉ 첫 메시지를 보냈습니다")])
+def test_send_scene_note_prints_once_for_trial_and_real_send(tmp_path, monkeypatch, capsys, dry, result):
+    _handover(tmp_path, monkeypatch, text="로그인 화면에 확인 칸을 추가해 주세요.", dry=dry, result=result)
+    assert capsys.readouterr().out.count("⚠ 화면 일인데") == 1

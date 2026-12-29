@@ -797,7 +797,7 @@ def account_rows(state_path: Path | None = None) -> list[str]:
 def ask_account(prompt: str, out: str, timeout: float = 900, again: bool = False,
                 chosen: str = "", native=None, state_path: Path | None = None) -> str:
     """가장 오래 쉬지 않은 계정을 골라 묻고, 한도일 때만 다음 계정에 한 번 넘긴다."""
-    if prompt.count("?") > 3 and not re.search(r"[가-힣ㄱ-ㅎㅏ-ㅣ]", prompt):
+    if prompt.count("??") > 3 and not re.search(r"[가-힣ㄱ-ㅎㅏ-ㅣ]", prompt):
         raise NotSent("질문 파일의 글자가 깨져 있습니다. UTF-8 로 다시 저장해 주세요")
     n = native or Native()
     with account_lock(state_path):

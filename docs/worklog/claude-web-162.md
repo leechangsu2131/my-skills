@@ -101,3 +101,4 @@
 - 2026-12-29 14:12 T283 시작 (브랜치 task/T283-work)
 - 2026-12-29 14:15 T283 합칠 준비 — 팝업 서류점검 화면(장면 1~7), node --test 113 통과, build_catalog --check 통과, 가짜 자료로 Chrome 에서 확인 / 다음: PR
 - 2026-12-29 14:15 T283 PR 올림 — 서류점검 화면, node --test 113 통과·build_catalog --check 통과
+- 2026-12-29 14:18 T284 시작 (브랜치 task/T284-work)

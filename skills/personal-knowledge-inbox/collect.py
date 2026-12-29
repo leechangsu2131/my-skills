@@ -703,7 +703,8 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
         return
     try:
         notes = c.recent_notes()
-        by_name = {norm_stem(x.get("noteName", "")): x for x in notes}
+        # 이름이 같은 노트가 여럿이면 소리가 든 노트를 고른다(길이 0 인 빈 노트가 가리지 않게)
+        by_name = {norm_stem(x.get("noteName", "")): x for x in sorted(notes, key=lambda x: bool(x.get("audioDuration")))}
         try:
             left, refill = c.remaining()
         except Exception:  # noqa: BLE001 — 남은 시간을 못 읽으면 예전처럼 그냥 올려 본다
@@ -712,6 +713,14 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
         for it in waiting:
             same = by_name.get(norm_stem(it["source"]))
             need = it.get("minutes")
+            # 올리다 실패하면 클로바에 0분짜리 빈 노트가 남는다(2026-12-24) → '이미 올림'으로 보지 않고 한 번만 다시 올림
+            if same and it.get("upload_tries") and not same.get("audioDuration") and c.status(same) != "DONE":
+                if it["upload_tries"] > 1:
+                    it["error"] = f"{who} 올리기가 두 번 실패해 빈 노트만 남음 — python collect.py whisper 로 받아쓰기"
+                    log(f"  {it['source']}: {it['error']}")
+                    continue
+                log(f"  앞서 올리다 실패한 빈 노트가 있어 다시 올려요({who}): {it['source']}")
+                same = None
             if same:  # 휴대폰에서 올렸거나 이미 올라간 녹음 — 다시 올리지 않음
                 it["note_id"] = same["noteId"]
             elif it.get("path") and Path(it["path"]).is_file():
@@ -720,7 +729,10 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
                     log(f"  {it['source']}: {it['error']}")
                     continue
                 try:
+                    it["upload_tries"] = it.get("upload_tries", 0) + 1
+                    save_state(st)  # 올리다 PC 가 꺼져도 다음 실행이 알 수 있게 먼저 적음
                     it["note_id"] = c.upload(Path(it["path"]))
+                    it.pop("upload_tries")
                     uploaded = True
                     if left is not None:
                         left -= need or 0

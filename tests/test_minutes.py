@@ -57,7 +57,7 @@ def test_line_accounting_failure_is_fatal():
 
 def test_no_decisions_gets_explicit_marker():
     result = minutes._ensure_no_decision("# 회의 정리\n\n## 더 논의할 것\n- [00:01:00] 여러 의견이 나왔다.\n")
-    assert "## 정한 것\n- [시각 확인 필요] 정한 것 없음" in result
+    assert "## 정한 것\n- 정한 것 없음" in result
 
 
 def test_no_decisions_marker_is_restored_if_review_removes_it():
@@ -65,7 +65,7 @@ def test_no_decisions_marker_is_restored_if_review_removes_it():
     final, _ = minutes._apply_review(
         draft,
         '[{"line":1,"result":"틀림","fix":"","section":"정한 것"}]')
-    assert "## 정한 것\n- [시각 확인 필요] 정한 것 없음" in final
+    assert "## 정한 것\n- 정한 것 없음" in final
 
 
 def test_rejected_only_decision_candidate_becomes_no_decision_marker_without_losing_a_line():
@@ -73,8 +73,8 @@ def test_rejected_only_decision_candidate_becomes_no_decision_marker_without_los
     final, report = minutes._apply_review(
         draft,
         '[{"line":1,"result":"틀림","fix":"","section":"정한 것"}]')
-    assert "## 정한 것\n- [시각 확인 필요] 정한 것 없음" in final
-    assert "점검에서 틀림으로 판정되어 제외" not in report
+    assert "## 정한 것\n- 정한 것 없음" in final
+    assert "점검에서 틀림으로 판정되어 제외" in report
     assert len(minutes._timed_rows(draft)) == sum(
         1 for line in final.splitlines() if line.startswith("- "))
 
@@ -88,11 +88,16 @@ def test_uncertain_opinion_stays_in_discussion_not_confirmation():
     assert "## 확인 필요한 것" not in final
 
 
-def test_trim_discussion_reduces_text_without_touching_decisions():
-    draft = "# 회의 정리\n\n## 정한 것\n- [00:01:00] decision\n\n## 더 논의할 것\n" + "- [00:02:00] " + ("x" * 100) + "\n"
-    trimmed = minutes._trim_discussion(draft, 100)
-    assert "decision" in trimmed
-    assert len(trimmed) <= 100
+def test_many_discussion_topics_are_combined_without_dropping_the_last_one():
+    draft = "# 회의 정리\n\n## 정한 것\n- [00:01:00] decision\n\n## 더 논의할 것\n" + "\n".join(
+        f"- [00:02:{i:02}] topic {i}" for i in range(9))
+    def combine(prompt, engine):
+        assert "topic 8" in prompt
+        return '{"minutes":"## 더 논의할 것\\n- [00:02:00] topics 0-4\\n- [00:02:05] topics 5-8"}'
+    combined = minutes._compress_discussion(draft, combine, "test")
+    assert "decision" in combined
+    assert "topics 5-8" in combined
+    assert combined.count("- [") == 3
 
 
 def test_cap_sections_limits_confirmation_and_discussion_only():

@@ -548,6 +548,7 @@ def _apply_review(markdown: str, answer: str, dropped: list[dict] | None = None,
         if "정한 것 없음" in original:
             status = "맞음"
             section = "정한 것"
+            original = re.sub(r"^(\s*[-*]\s*)\[시각 확인 필요\]\s*", r"\1", original)
         fix = str(item.get("fix") or "").strip()
         action = "유지"
         if status == "의견":

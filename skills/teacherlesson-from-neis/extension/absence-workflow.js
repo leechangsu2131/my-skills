@@ -1,16 +1,14 @@
 /* Main-world function injected by the extension service worker. */
-
-function isEligibleAbsenceWorkRow(row) {
-    return Boolean(row && (row.status === "접수대기"
-        || (row.status === "접수취소" && row.kind === "체험학습신청서" && ["미상신", "상신취소"].includes(row.approval_status))
-        || (row.status === "접수" && ["미상신", "상신취소"].includes(row.approval_status))));
-}
-
-function hasSubmittedApprovalCode(row) {
-    return Boolean(row && ["1", "4"].includes(row.approval_status_code));
-}
-
 async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches }) {
+    // executeScript는 이 함수 하나만 MAIN 세계로 옮기므로 판단 함수도 함께 넣는다.
+    function isEligibleAbsenceWorkRow(row) {
+        return Boolean(row && (row.status === "접수대기"
+            || (row.status === "접수취소" && row.kind === "체험학습신청서" && ["미상신", "상신취소"].includes(row.approval_status))
+            || (row.status === "접수" && ["미상신", "상신취소"].includes(row.approval_status))));
+    }
+    function hasSubmittedApprovalCode(row) {
+        return Boolean(row && ["1", "4"].includes(row.approval_status_code));
+    }
     const platform = window.cpr?.core?.Platform?.INSTANCE;
     if (!platform) return { ok: false, error: "NEIS 업무 화면이 열려 있지 않습니다." };
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -590,7 +588,7 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
                     && row.status === "접수"
                     && ["미상신", "상신취소"].includes(row.approval_status));
             if (eligibleForSubmission.length !== batch.applicationIds.length) {
-                throw new Error(`신청 유형 '${batch.kind}'의 선택 건이 모두 접수·미상신 상태가 아니어서 승인요청을 보내지 않았습니다.`);
+                throw new Error(`신청 유형 '${batch.kind}'의 선택 건이 모두 승인요청 가능한 접수 상태(미상신·상신취소)가 아니어서 승인요청을 보내지 않았습니다.`);
             }
 
             const grid = instance.lookup("grdMain");

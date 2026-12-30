@@ -551,7 +551,7 @@ test('장면 6: 모두 선택은 고칠 것만 빼고 몇 건인지 말함. 직�
   ]);
   await screen.node('#selectAllAbsenceButton').fire('click');
   assert.deepEqual(['ok', 'visit', 'flu', 'empty'].map((key) => screen.checkbox(key).checked), [true, false, true, false]);
-  assert.match(screen.node('#selectionNotice').textContent, /2건은 빼고/);
+  assert.match(screen.node('#selectionNotice').textContent, /고칠 것이 있어 2건을 뺐어요/);
 
   screen.checkbox('visit').checked = true;
   await screen.checkbox('visit').fire('change');
@@ -672,9 +672,9 @@ test('접수·상신취소는 승인요청 대상으로 표시하고 완료·진
   assert.equal(found[0].row_note, '회수한 것');
 });
 
-test('접수취소·상신취소 보고서는 표시하되 고를 수 없다고 알린다', async () => {
+test('접수취소 보고서는 결재 상태와 관계없이 표시하되 고를 수 없다고 알린다', async () => {
   const { get, context } = await load();
-  const row = { ousExperLrnRltId: 'report-cancelled', eduActPrcsStsNm: '접수취소', atrzStsNm: '상신취소', experLrnBgngDt: '20261010', experLrnEndDt: '20261010', stuFlnm: '학생A' };
+  const row = { ousExperLrnRltId: 'report-cancelled', eduActPrcsStsNm: '접수취소', atrzStsNm: '미상신', experLrnBgngDt: '20261010', experLrnEndDt: '20261010', stuFlnm: '학생A' };
   const dataset = { getRowCount: () => 1, getValue: (_row, column) => row[column] };
   const apps = [
     { app: { id: 'edu/sa/eds/eaa/ae/eds_eaaae03_m01' }, lookup: (name) => name === 'btnSearch' ? { click() {} } : name === 'dsStdntListForAbe' ? { getRowCount: () => 0 } : { getRowCount: () => 0 } },
@@ -690,6 +690,10 @@ test('접수취소·상신취소 보고서는 표시하되 고를 수 없다고 
   const report = result.candidates.find((item) => item.kind === '체험학습보고서');
   assert.equal(report?.selectable, false);
   assert.equal(report?.row_note, '나이스에서 직접 확인해 주세요');
+  const screen = await loadScreen();
+  await screen.show([tripItem('report-cancelled', '내용', report)]);
+  assert.equal(screen.checkbox('체험학습보고서:report-cancelled').disabled, true);
+  assert.match(screen.row('체험학습보고서:report-cancelled').querySelector('small').textContent, /나이스에서 직접 확인해 주세요/);
 });
 
 test('hidden 으로 감춘 보기 글·빈 경고 칸은 스타일이 다시 보이게 하지 않음', () => {

@@ -771,7 +771,7 @@ async function scanAbsenceWorkQueueOnNeis({ monthStart, monthEnd }) {
                 const approvalStatusCode = text(valueAt(dataset, row, "atrzStsCd"), 2);
                 const resubmitted = !absence && screen.kind === "체험학습신청서" && status === "접수취소" && ["미상신", "상신취소"].includes(approvalStatus);
                 const recalled = status === "접수" && approvalStatus === "상신취소";
-                const unsupportedCanceled = screen.kind !== "체험학습신청서" && status === "접수취소" && approvalStatus === "상신취소";
+                const unsupportedCanceled = screen.kind !== "체험학습신청서" && status === "접수취소";
                 if (status !== "접수대기" && !(status === "접수" && ["미상신", "상신취소"].includes(approvalStatus)) && !resubmitted && !unsupportedCanceled) continue;
                 const applicationId = text(valueAt(dataset, row, screen.idColumn), 80);
                 if (!applicationId) {
@@ -1210,7 +1210,7 @@ function renderAbsenceWorkCandidates(items) {
     clearAbsenceSelectionButton.disabled = !items.some((item) => item.selectable);
 
     if (!items.length) {
-        actionStatus.textContent = "접수대기·미상신, 다시 온 체험학습 신청서, 회수한 건을 포함해 처리할 신청이 없습니다. 접수취소·상신취소된 결석신고서와 보고서는 나이스에서 직접 확인해 주세요.";
+        actionStatus.textContent = "다시 온 체험학습 신청서, 접수대기·미상신·상신취소 건을 포함해 처리할 신청이 없습니다. 접수취소된 결석신고서와 체험학습 보고서는 나이스에서 직접 확인해 주세요.";
         return;
     }
 
@@ -1247,15 +1247,15 @@ function renderAbsenceWorkCandidates(items) {
     if (hasAbsence) actionCandidatesNode.append(bulkCategory);
 
     const groups = [];
+    groups.push(["체험학습 신청서 · 다시 온 것 · 접수 후 승인요청까지", items.filter((item) => item.kind === "체험학습신청서" && item.status === "접수취소" && ["미상신", "상신취소"].includes(item.approval_status))]);
     for (const kind of ["결석신고", "체험학습신청서", "체험학습보고서"]) {
         const ofKind = items.filter((item) => item.kind === kind);
         if (!ofKind.length) continue;
         const label = ofKind[0].kind_label || kind;
         groups.push([`${label} · 접수대기 · 접수 후 승인요청까지`, ofKind.filter((item) => item.status === "접수대기")]);
-        if (kind === "체험학습신청서") groups.push([`${label} · 다시 온 것 · 접수 후 승인요청까지`, ofKind.filter((item) => item.status === "접수취소" && ["미상신", "상신취소"].includes(item.approval_status))]);
         groups.push([`${label} · 접수 · 미상신 · 승인요청 대상`, ofKind.filter((item) => item.status === "접수" && item.approval_status === "미상신")]);
         groups.push([`${label} · 접수 · 상신취소 · 승인요청 대상`, ofKind.filter((item) => item.status === "접수" && item.approval_status === "상신취소")]);
-        if (kind !== "체험학습신청서") groups.push([`${label} · 접수취소 · 상신취소 · 나이스에서 직접 확인`, ofKind.filter((item) => item.status === "접수취소" && item.approval_status === "상신취소")]);
+        if (kind !== "체험학습신청서") groups.push([`${label} · 접수취소 · 나이스에서 직접 확인`, ofKind.filter((item) => item.status === "접수취소")]);
     }
     for (const [title, rows] of groups) {
         if (!rows.length) continue;
@@ -1535,15 +1535,22 @@ async function executeSelectedAbsenceWork() {
 
 function setAbsenceSelection(selected) {
     let excluded = 0;
+    let unknownParentEditCount = 0;
     actionCandidatesNode.querySelectorAll('input[type="checkbox"]').forEach((input) => {
         if (input.disabled) return;
         const item = absenceWorkCandidates.find((candidate) => candidate.key === input.dataset.applicationId);
         // 고칠 것이 있는 건은 '모두 선택'에서만 뺀다. 직접 체크하면 올릴 수 있다(선생님 결정 2026-12-29).
-        const skip = selected && item && (hasFixIssue(item) || (item.status === "접수취소" && item.kind === "체험학습신청서" && item.parent_modified !== true));
-        if (skip) excluded += 1;
+        const fixSkip = selected && item && hasFixIssue(item);
+        const unknownParentEdit = selected && item && item.status === "접수취소" && item.kind === "체험학습신청서" && item.parent_modified !== true;
+        if (fixSkip) excluded += 1;
+        if (unknownParentEdit) unknownParentEditCount += 1;
+        const skip = fixSkip || unknownParentEdit;
         input.checked = selected && !skip;
     });
-    setSelectionNotice(excluded ? `고칠 것이 있거나 학부모가 고쳤는지 확인하지 못한 ${excluded}건은 빼고 골랐어요. 올리려면 직접 체크해 주세요.` : "");
+    const notes = [];
+    if (excluded) notes.push(`고칠 것이 있어 ${excluded}건을 뺐어요`);
+    if (unknownParentEditCount) notes.push(`학부모가 고쳤는지 몰라 ${unknownParentEditCount}건을 뺐어요`);
+    setSelectionNotice(notes.length ? `${notes.join(". ")}. 올리려면 직접 체크해 주세요.` : "");
     updateAbsenceSelection();
 }
 

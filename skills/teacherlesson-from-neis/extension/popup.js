@@ -768,7 +768,11 @@ async function scanAbsenceWorkQueueOnNeis({ monthStart, monthEnd }) {
             for (let row = 0; row < dataset.getRowCount() && found.length < 1000; row += 1) {
                 const status = text(valueAt(dataset, row, "eduActPrcsStsNm"), 30);
                 const approvalStatus = text(valueAt(dataset, row, "atrzStsNm"), 30);
-                if (status !== "접수대기" && !(status === "접수" && approvalStatus === "미상신")) continue;
+                const approvalStatusCode = text(valueAt(dataset, row, "atrzStsCd"), 2);
+                const resubmitted = !absence && screen.kind === "체험학습신청서" && status === "접수취소" && ["미상신", "상신취소"].includes(approvalStatus);
+                const recalled = status === "접수" && approvalStatus === "상신취소";
+                const unsupportedCanceled = screen.kind !== "체험학습신청서" && status === "접수취소" && approvalStatus === "상신취소";
+                if (status !== "접수대기" && !(status === "접수" && ["미상신", "상신취소"].includes(approvalStatus)) && !resubmitted && !unsupportedCanceled) continue;
                 const applicationId = text(valueAt(dataset, row, screen.idColumn), 80);
                 if (!applicationId) {
                     skippedMissingId += 1;
@@ -794,6 +798,12 @@ async function scanAbsenceWorkQueueOnNeis({ monthStart, monthEnd }) {
                 const namedClass = text(valueAt(dataset, row, "clsNm"), 24);
                 const grade = text(valueAt(dataset, row, "grd"), 8);
                 const classNo = text(valueAt(dataset, row, "clsNo"), 8);
+                let parentModified = null;
+                if (resubmitted) {
+                    const modifiedBy = text(valueAt(dataset, row, "mdfrId"), 80);
+                    const parentId = text(valueAt(dataset, row, "schpaDtcNo"), 80);
+                    if (modifiedBy && parentId) parentModified = modifiedBy === parentId;
+                }
                 found.push({
                     key: `${screen.kind}:${applicationId}`,
                     application_id: applicationId,
@@ -810,9 +820,13 @@ async function scanAbsenceWorkQueueOnNeis({ monthStart, monthEnd }) {
                     ...(absence ? {} : { content }),
                     status,
                     approval_status: approvalStatus,
+                    approval_status_code: approvalStatusCode,
+                    ...(resubmitted ? { parent_modified: parentModified } : {}),
+                    ...(recalled ? { row_note: "회수한 것" } : {}),
+                    ...(unsupportedCanceled ? { selectable: false, row_note: "나이스에서 직접 확인해 주세요" } : {}),
                 });
             }
-            for (const candidate of found) candidate.selectable = seenIds.get(candidate.application_id) === 1;
+            for (const candidate of found) candidate.selectable = candidate.selectable !== false && seenIds.get(candidate.application_id) === 1;
             duplicates += [...seenIds.values()].filter((count) => count > 1).length;
             candidates.push(...found);
         } catch (error) {
@@ -1196,7 +1210,7 @@ function renderAbsenceWorkCandidates(items) {
     clearAbsenceSelectionButton.disabled = !items.some((item) => item.selectable);
 
     if (!items.length) {
-        actionStatus.textContent = "접수대기 또는 접수 후 미상신 상태인 결석신고서(이 달)·체험학습 신청서·보고서가 없습니다.";
+        actionStatus.textContent = "접수대기·미상신, 다시 온 체험학습 신청서, 회수한 건을 포함해 처리할 신청이 없습니다. 접수취소·상신취소된 결석신고서와 보고서는 나이스에서 직접 확인해 주세요.";
         return;
     }
 
@@ -1238,7 +1252,10 @@ function renderAbsenceWorkCandidates(items) {
         if (!ofKind.length) continue;
         const label = ofKind[0].kind_label || kind;
         groups.push([`${label} · 접수대기 · 접수 후 승인요청까지`, ofKind.filter((item) => item.status === "접수대기")]);
+        if (kind === "체험학습신청서") groups.push([`${label} · 다시 온 것 · 접수 후 승인요청까지`, ofKind.filter((item) => item.status === "접수취소" && ["미상신", "상신취소"].includes(item.approval_status))]);
         groups.push([`${label} · 접수 · 미상신 · 승인요청 대상`, ofKind.filter((item) => item.status === "접수" && item.approval_status === "미상신")]);
+        groups.push([`${label} · 접수 · 상신취소 · 승인요청 대상`, ofKind.filter((item) => item.status === "접수" && item.approval_status === "상신취소")]);
+        if (kind !== "체험학습신청서") groups.push([`${label} · 접수취소 · 상신취소 · 나이스에서 직접 확인`, ofKind.filter((item) => item.status === "접수취소" && item.approval_status === "상신취소")]);
     }
     for (const [title, rows] of groups) {
         if (!rows.length) continue;
@@ -1264,7 +1281,10 @@ function renderAbsenceWorkCandidates(items) {
             name.textContent = `${item.class_name} ${item.student}`.trim();
             body.append(name);
             const detail = document.createElement("small");
-            detail.textContent = `${item.kind_label || item.kind}${item.kind !== "결석신고" && item.absence_category ? ` (${item.absence_category})` : ""} · ${period} · ${item.status}${item.approval_status ? ` / ${item.approval_status}` : ""}`;
+            const resubmissionNote = item.status === "접수취소" && item.kind === "체험학습신청서"
+                ? item.parent_modified === true ? " · 학부모가 고쳐 올린 것으로 보여요" : item.parent_modified === false ? " · 아직 고치지 않은 것으로 보여요" : " · 고쳤는지 확인하지 못했어요"
+                : "";
+            detail.textContent = `${item.kind_label || item.kind}${item.kind !== "결석신고" && item.absence_category ? ` (${item.absence_category})` : ""} · ${period} · ${item.status}${item.approval_status ? ` / ${item.approval_status}` : ""}${item.row_note ? ` · ${item.row_note}` : ""}${resubmissionNote}`;
             body.append(detail);
             const reason = document.createElement("small");
             reason.textContent = `${item.kind === "결석신고" ? "신청 내용" : "장소"} · ${item.reason || "기재 없음"}`;
@@ -1431,7 +1451,7 @@ function renderLastAbsenceActionStatus(last) {
         return;
     }
     if (last.status === "reviewed") {
-        actionStatus.textContent = "이전 실행 뒤 대상 목록을 다시 조회했습니다. 현재 표시된 접수대기·미상신 건만 검토할 수 있습니다.";
+        actionStatus.textContent = "이전 실행 뒤 대상 목록을 다시 조회했습니다. 현재 표시된 접수대기·미상신, 다시 온 신청서, 회수한 건을 확인해 주세요.";
         return;
     }
     const summary = `최근 처리 결과 · 접수 ${last.receiptCount || 0}건 · 승인요청 ${last.submittedCount || 0}건`;
@@ -1519,11 +1539,11 @@ function setAbsenceSelection(selected) {
         if (input.disabled) return;
         const item = absenceWorkCandidates.find((candidate) => candidate.key === input.dataset.applicationId);
         // 고칠 것이 있는 건은 '모두 선택'에서만 뺀다. 직접 체크하면 올릴 수 있다(선생님 결정 2026-12-29).
-        const skip = selected && item && hasFixIssue(item);
+        const skip = selected && item && (hasFixIssue(item) || (item.status === "접수취소" && item.kind === "체험학습신청서" && item.parent_modified !== true));
         if (skip) excluded += 1;
         input.checked = selected && !skip;
     });
-    setSelectionNotice(excluded ? `고칠 것이 있는 ${excluded}건은 빼고 골랐어요. 올리려면 직접 체크해 주세요.` : "");
+    setSelectionNotice(excluded ? `고칠 것이 있거나 학부모가 고쳤는지 확인하지 못한 ${excluded}건은 빼고 골랐어요. 올리려면 직접 체크해 주세요.` : "");
     updateAbsenceSelection();
 }
 

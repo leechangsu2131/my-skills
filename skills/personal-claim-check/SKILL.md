@@ -72,7 +72,7 @@ python claimcheck.py after    prices.csv --col ^GSPC --when "c <= peak(c)*0.9" -
 python claimcheck.py report   "결과폴더" "https://…/report.pdf" --grep "moat|margin"
 ```
 
-KB 리서치 목록만 갱신: `python kb_reports.py list --days 7` (분류는 `--kind 산업/기업`). 로컬 PDF를 쪽 표시와 함께 묶기: `python kb_reports.py bundle --days 7`. PDF 받기는 원본 파일이 `rc.kbsec.com` 안에서 제공되는지 확인한 뒤 사용한다.
+KB 리서치 목록만 갱신: `python kb_reports.py list --days 7` (분류는 `--kind 산업/기업`). PDF 받기: `python kb_reports.py get --days 7 --limit 5`; 이미 받은 문서는 건너뛰고 문서 번호를 파일명에 붙인다. 허용 주소는 `rc.kbsec.com`, `rcv.kbsec.com`, `rdata.kbsec.com`이며, 다른 호스트로 향하는 요청·리다이렉트는 막는다. 뷰어에서 암호·저장 제한 안내가 보이면 멈춘다. 로컬 PDF 묶기: `python kb_reports.py bundle --days 7` (갈래별 글자 수·낱말 수·그림뿐 PDF 표시 포함).
 
 ## 입력 / 출력
 - 입력: 영상 주소·분석가 이름, 또는 종목과 확인할 주장

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import os
 import re
@@ -9,13 +10,14 @@ import sys
 import time
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "skills" / "_shared"))
 from skill_env import data_dir, load_env  # noqa: E402
 
 BASE = "https://rc.kbsec.com"
+ALLOWED_HOSTS = {"rc.kbsec.com", "rcv.kbsec.com", "rdata.kbsec.com"}
 CSV_FIELDS = ["documentid", "날짜", "제목", "쓴 사람", "종목", "갈래", "목표가", "의견", "목록주소"]
 
 
@@ -39,6 +41,47 @@ def app_data() -> Path:
     return data_dir("personal-claim-check", "KB리서치")
 
 
+def _guard_route(route) -> None:
+    parsed = urlparse(route.request.url)
+    if parsed.scheme not in {"http", "https"} or parsed.hostname not in ALLOWED_HOSTS or parsed.username or parsed.password:
+        route.abort()
+        return
+    route.continue_()
+
+
+def _safe_url(value: str) -> str:
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or parsed.hostname not in ALLOWED_HOSTS or parsed.username or parsed.password:
+        raise RuntimeError(f"URL host is not allowed: {parsed.hostname or 'unknown'}")
+    return value
+
+
+def _redirect_url(current: str, location: str) -> str:
+    if not location:
+        raise RuntimeError("Redirect has no Location")
+    return _safe_url(urljoin(current, location))
+
+
+def document_filename(day: str, title: str, document_id: str) -> str:
+    return f"{day}_{safe_filename(title)}__{safe_filename(document_id)}.pdf"
+
+
+def write_pdf_atomically(payload: bytes, target: Path) -> None:
+    if not payload.startswith(b"%PDF"):
+        raise ValueError("PDF signature missing")
+    from pypdf import PdfReader
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(target.name + ".part")
+    try:
+        temp.write_bytes(payload)
+        PdfReader(str(temp), strict=True)
+        temp.replace(target)
+    except Exception:
+        temp.unlink(missing_ok=True)
+        raise
+
+
 def _browser_state():
     from playwright.sync_api import sync_playwright
 
@@ -48,7 +91,10 @@ def _browser_state():
 
 
 def _open_report_list(page, context, state: Path) -> None:
+    page.route("**/*", _guard_route)
     page.goto(BASE + "/report/reportList.able", wait_until="networkidle", timeout=60000)
+    if urlparse(page.url).hostname not in ALLOWED_HOSTS:
+        raise RuntimeError("Report list redirected outside allowed hosts")
     if "/login.able" not in page.url:
         return
     load_env(skill="personal-claim-check")
@@ -56,6 +102,8 @@ def _open_report_list(page, context, state: Path) -> None:
     if not user or not password:
         raise RuntimeError("KB_ID/KB_Password를 찾지 못했습니다.")
     page.goto(BASE + "/login.able", wait_until="domcontentloaded", timeout=60000)
+    if urlparse(page.url).hostname not in ALLOWED_HOSTS:
+        raise RuntimeError("Login page redirected outside allowed hosts")
     page.locator("#unionLoginId").fill(user)
     page.locator("#pw").fill(password)
     page.get_by_role("button", name="로그인 하기").first.click()
@@ -66,6 +114,8 @@ def _open_report_list(page, context, state: Path) -> None:
     if blocked:
         raise RuntimeError(blocked.group(0).strip())
     page.goto(BASE + "/report/reportList.able", wait_until="networkidle", timeout=60000)
+    if urlparse(page.url).hostname not in ALLOWED_HOSTS:
+        raise RuntimeError("Login redirected outside allowed hosts")
     if "/login.able" in page.url:
         raise RuntimeError("로그인 뒤에도 보고서 목록이 열리지 않습니다.")
     context.storage_state(path=str(state))
@@ -89,7 +139,7 @@ def read_reports(days: int, kind: str | None = None) -> list[dict]:
             "keyword": "", "templateid": "", "lowTempId": "", "folderid": "",
             "callGbn": "RCLIST",
         }
-        response = context.request.post(BASE + "/ajax/rcCategoryReportList.json", data={"pageNo": 1, **query}, timeout=60000)
+        response = context.request.post(BASE + "/ajax/rcCategoryReportList.json", data={"pageNo": 1, **query}, timeout=60000, max_redirects=0)
         if response.status != 200:
             browser.close()
             raise RuntimeError(f"목록 API 응답 오류: HTTP {response.status}")
@@ -99,7 +149,7 @@ def read_reports(days: int, kind: str | None = None) -> list[dict]:
         page_no = 2
         while len(items) >= (page_no - 1) * 60 and page_no <= 100:
             time.sleep(0.25)
-            response = context.request.post(BASE + "/ajax/rcCategoryReportList.json", data={"pageNo": page_no, **query}, timeout=60000)
+            response = context.request.post(BASE + "/ajax/rcCategoryReportList.json", data={"pageNo": page_no, **query}, timeout=60000, max_redirects=0)
             if response.status != 200:
                 break
             rows = response.json().get("response", {}).get("reportList", [])
@@ -148,21 +198,71 @@ def append_csv(items: list[dict], path: Path) -> int:
     return len(fresh)
 
 
-def get_pdfs(items: list[dict], limit: int = 20) -> int:
-    """PDF 주소가 허용 도메인 밖이면 중단한다. 현재 사이트는 PDF를 외부 호스트로 보낸다."""
-    for item in items[:limit]:
-        folder = safe_filename(str(item.get("갈래", "기타")).split(" / ")[0])
-        target = app_data() / "pdf" / folder / f"{item.get('날짜', '')}_{safe_filename(item.get('제목', ''))}.pdf"
-        if target.is_file():
-            continue
-        raw = item.get("_raw", {})
-        encoded = raw.get("urlLink", "")
-        # urlLink는 rcv.kbsec.com PDF 뷰어이며 원본도 rdata.kbsec.com이다.
-        host = urlparse(encoded).hostname
-        if host and host != "rc.kbsec.com":
-            raise RuntimeError(f"PDF 받기 중단: 보고서 PDF가 허용 범위 밖 호스트({host})를 사용합니다.")
-        raise RuntimeError("PDF 주소를 rc.kbsec.com 안에서 확인할 수 없어 받기를 중단합니다.")
-    return 0
+def get_pdfs(items: list[dict], limit: int = 20, pause: float = 2.0) -> int:
+    """허용된 뷰어에서 저장 제한을 확인하고 원본 PDF를 원자적으로 저장한다."""
+    manager, state = _browser_state()
+    count = 0
+    viewer_checked = False
+    with manager as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(storage_state=str(state) if state.is_file() else None)
+        page = context.new_page()
+        page.route("**/*", _guard_route)
+        _open_report_list(page, context, state)
+        for item in items[:limit]:
+            folder = safe_filename(str(item.get("갈래", "기타")).split(" / ")[0])
+            target = app_data() / "pdf" / folder / document_filename(
+                str(item.get("날짜", "")), str(item.get("제목", "report")), str(item.get("documentid", "unknown"))
+            )
+            if target.is_file() and target.read_bytes()[:4] == b"%PDF":
+                continue
+            viewer_url = _safe_url(str(item.get("_raw", {}).get("urlLink", "")))
+            if urlparse(viewer_url).hostname != "rcv.kbsec.com":
+                raise RuntimeError("PDF viewer host must be rcv.kbsec.com")
+            page.goto(viewer_url, wait_until="domcontentloaded", timeout=60000)
+            if urlparse(page.url).hostname not in ALLOWED_HOSTS:
+                raise RuntimeError("Viewer redirected outside allowed hosts")
+            page.wait_for_timeout(1200)
+            body = page.locator("body").inner_text()
+            restriction = re.search(
+                r"[^\n]*(?:암호|저장.{0,12}(?:불가|금지|제한)|다운로드.{0,12}(?:불가|금지|제한))[^\n]*", body
+            )
+            if restriction:
+                raise RuntimeError("Viewer restriction: " + restriction.group(0).strip())
+            # Viewer toolbar text is observed before retrieving its explicit rdata PDF URL.
+            labels = page.locator("a").all_inner_texts()
+            has_save_control = any(re.search(r"저장|다운로드", label, re.I) for label in labels)
+            if not viewer_checked:
+                print("뷰어 저장 단추:", "있음" if has_save_control else "없음")
+                viewer_checked = True
+            encoded = parse_qs(urlparse(viewer_url).query).get("url", [""])[0]
+            try:
+                pdf_url = base64.urlsafe_b64decode(encoded + "===").decode("utf-8")
+            except Exception as exc:
+                raise RuntimeError("Viewer did not provide a valid PDF address") from exc
+            pdf_url = _safe_url(pdf_url)
+            if urlparse(pdf_url).hostname != "rdata.kbsec.com":
+                raise RuntimeError("PDF host must be rdata.kbsec.com")
+            for _ in range(5):
+                response = context.request.get(pdf_url, timeout=60000, max_redirects=0)
+                if response.status not in {301, 302, 303, 307, 308}:
+                    break
+                location = response.headers.get("location", "")
+                pdf_url = _redirect_url(pdf_url, location)
+                if urlparse(pdf_url).hostname != "rdata.kbsec.com":
+                    raise RuntimeError("PDF redirect left rdata.kbsec.com")
+            else:
+                raise RuntimeError("Too many PDF redirects")
+            if response.status != 200 or urlparse(response.url).hostname != "rdata.kbsec.com":
+                raise RuntimeError(f"PDF response failed: HTTP {response.status}")
+            payload = response.body()
+            if not payload.startswith(b"%PDF"):
+                raise RuntimeError("PDF signature missing")
+            write_pdf_atomically(payload, target)
+            count += 1
+            time.sleep(max(2.0, pause))
+        browser.close()
+    return count
 
 
 def bundle_pdfs(days: int = 7) -> list[Path]:
@@ -194,9 +294,18 @@ def bundle_pdfs(days: int = 7) -> list[Path]:
                 f"- 날짜: {row.get('날짜', day)}\n- 쓴 사람: {row.get('쓴 사람', '확인 안 됨')}\n"
                 f"- 문서 번호: {row.get('documentid', '확인 안 됨')}\n\n"
             )
+            page_texts = []
             for number, page in enumerate(reader.pages, 1):
                 text = (page.extract_text() or "").strip()
+                page_texts.append(text)
                 chunks.append(f"〔p.{number}〕\n{text}\n\n")
+            combined = "\n".join(page_texts)
+            char_count = len("".join(combined.split()))
+            word_count = len(combined.split())
+            image_only = char_count < 100
+            chunks.append(
+                f"- 추출 글자 수: {char_count}; 낱말 수: {word_count}; 이미지뿐 PDF: {'예' if image_only else '아니요'}\n\n"
+            )
         if chunks:
             target = app_data() / f"{safe_filename(folder.name)}.md"
             target.write_text("".join(chunks), encoding="utf-8")
@@ -222,7 +331,12 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == "bundle":
-            for path in bundle_pdfs(args.days): print(path)
+            for path in bundle_pdfs(args.days):
+                content = path.read_text(encoding="utf-8")
+                chars = sum(map(int, re.findall(r"추출 글자 수: (\d+)", content)))
+                words = sum(map(int, re.findall(r"낱말 수: (\d+)", content)))
+                image_only = content.count("이미지뿐 PDF: 예")
+                print(f"{path} | {path.stat().st_size} bytes | 글자 {chars} | 낱말 {words} | 그림뿐 {image_only}건")
             return 0
         items = read_reports(args.days, args.kind)
         if args.command == "list":
@@ -232,7 +346,8 @@ def main() -> int:
         if args.match:
             items = [item for item in items if args.match.casefold() in item["제목"].casefold()]
         print(f"대상 {min(len(items), args.limit)}건")
-        get_pdfs(items, args.limit)
+        saved = get_pdfs(items, args.limit)
+        print(f"PDF 저장 {saved}건")
     except (RuntimeError, PlaywrightError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

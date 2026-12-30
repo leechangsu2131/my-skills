@@ -72,6 +72,8 @@ python claimcheck.py after    prices.csv --col ^GSPC --when "c <= peak(c)*0.9" -
 python claimcheck.py report   "결과폴더" "https://…/report.pdf" --grep "moat|margin"
 ```
 
+KB 리서치 목록만 갱신: `python kb_reports.py list --days 7` (분류는 `--kind 산업/기업`). 로컬 PDF를 쪽 표시와 함께 묶기: `python kb_reports.py bundle --days 7`. PDF 받기는 원본 파일이 `rc.kbsec.com` 안에서 제공되는지 확인한 뒤 사용한다.
+
 ## 입력 / 출력
 - 입력: 영상 주소·분석가 이름, 또는 종목과 확인할 주장
 - 출력: 자막 전문(`<ID>.txt`), 화면 묶음(`slides/`), 가격·경제 자료(csv), 센 결과(화면), 확인 표

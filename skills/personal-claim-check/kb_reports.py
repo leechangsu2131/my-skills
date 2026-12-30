@@ -19,6 +19,26 @@ from skill_env import data_dir, load_env  # noqa: E402
 BASE = "https://rc.kbsec.com"
 ALLOWED_HOSTS = {"rc.kbsec.com", "rcv.kbsec.com", "rdata.kbsec.com"}
 CSV_FIELDS = ["documentid", "날짜", "제목", "쓴 사람", "종목", "갈래", "목표가", "의견", "목록주소"]
+MAX_BUNDLE_WORDS = 450_000
+
+
+class KBLoginBlocked(RuntimeError):
+    """Login or identity verification needs a person; do not continue requests."""
+
+
+def bundle_exclusion_reason(item: dict, include_daily: bool = False) -> str:
+    """Return the reason to omit repeated short market notes from a bundle."""
+    title = str(item.get("제목", ""))
+    category = str(item.get("갈래", ""))
+    if "시황코멘트" in category and re.search(r"모닝코멘트|장마감코멘트", title):
+        return "아침·장마감 시황 코멘트"
+    if (
+        not include_daily
+        and "KB데일리" in category
+        and re.search(r"^\d{4}년\s*\d{1,2}월\s*\d{1,2}일.*KB\s*데일리", title)
+    ):
+        return "날짜별 KB 데일리"
+    return ""
 
 
 def unique_reports(items: list[dict], known: set[str] | None = None) -> list[dict]:
@@ -112,7 +132,7 @@ def _open_report_list(page, context, state: Path) -> None:
     body = page.locator("body").inner_text()
     blocked = re.search(r"[^\n]*(?:아이디.{0,20}비밀번호|비밀번호.{0,20}변경|잠금|본인 확인|동의)[^\n]*", body)
     if blocked:
-        raise RuntimeError(blocked.group(0).strip())
+        raise KBLoginBlocked("KB 로그인 오류 또는 추가 확인이 필요합니다.")
     page.goto(BASE + "/report/reportList.able", wait_until="networkidle", timeout=60000)
     if urlparse(page.url).hostname not in ALLOWED_HOSTS:
         raise RuntimeError("Login redirected outside allowed hosts")
@@ -198,7 +218,7 @@ def append_csv(items: list[dict], path: Path) -> int:
     return len(fresh)
 
 
-def get_pdfs(items: list[dict], limit: int = 20, pause: float = 2.0) -> int:
+def get_pdfs(items: list[dict], limit: int = 20, pause: float = 2.0, failures: list[dict] | None = None) -> int:
     """허용된 뷰어에서 저장 제한을 확인하고 원본 PDF를 원자적으로 저장한다."""
     manager, state = _browser_state()
     count = 0
@@ -218,56 +238,81 @@ def get_pdfs(items: list[dict], limit: int = 20, pause: float = 2.0) -> int:
             )
             if target.is_file() and target.read_bytes()[:4] == b"%PDF":
                 continue
-            viewer_url = _safe_url(str(item.get("_raw", {}).get("urlLink", "")))
-            if urlparse(viewer_url).hostname != "rcv.kbsec.com":
-                raise RuntimeError("PDF viewer host must be rcv.kbsec.com")
-            page.goto(viewer_url, wait_until="domcontentloaded", timeout=60000)
-            if urlparse(page.url).hostname not in ALLOWED_HOSTS:
-                raise RuntimeError("Viewer redirected outside allowed hosts")
-            page.wait_for_timeout(1200)
-            body = page.locator("body").inner_text()
-            restriction = re.search(
-                r"[^\n]*(?:암호|저장.{0,12}(?:불가|금지|제한)|다운로드.{0,12}(?:불가|금지|제한))[^\n]*", body
-            )
-            if restriction:
-                raise RuntimeError("Viewer restriction: " + restriction.group(0).strip())
-            # Viewer toolbar text is observed before retrieving its explicit rdata PDF URL.
-            labels = page.locator("a").all_inner_texts()
-            has_save_control = any(re.search(r"저장|다운로드", label, re.I) for label in labels)
-            if not viewer_checked:
-                print("뷰어 저장 단추:", "있음" if has_save_control else "없음")
-                viewer_checked = True
-            encoded = parse_qs(urlparse(viewer_url).query).get("url", [""])[0]
             try:
+                viewer_url = _safe_url(str(item.get("_raw", {}).get("urlLink", "")))
+                if urlparse(viewer_url).hostname != "rcv.kbsec.com":
+                    raise RuntimeError("PDF viewer host must be rcv.kbsec.com")
+                page.goto(viewer_url, wait_until="domcontentloaded", timeout=60000)
+                if urlparse(page.url).hostname not in ALLOWED_HOSTS:
+                    raise RuntimeError("Viewer redirected outside allowed hosts")
+                if urlparse(page.url).path.endswith("/login.able"):
+                    raise KBLoginBlocked("KB 로그인 오류 또는 추가 확인이 필요합니다.")
+                page.wait_for_timeout(1200)
+                body = page.locator("body").inner_text()
+                if re.search(r"아이디.{0,20}비밀번호|비밀번호.{0,20}변경|잠금|본인 확인", body):
+                    raise KBLoginBlocked("KB 로그인 오류 또는 추가 확인이 필요합니다.")
+                restriction = re.search(
+                    r"[^\n]*(?:암호|저장.{0,12}(?:불가|금지|제한)|다운로드.{0,12}(?:불가|금지|제한))[^\n]*", body
+                )
+                if restriction:
+                    raise RuntimeError("Viewer restriction: " + restriction.group(0).strip())
+                # Viewer toolbar text is observed before retrieving its explicit rdata PDF URL.
+                labels = page.locator("a").all_inner_texts()
+                has_save_control = any(re.search(r"저장|다운로드", label, re.I) for label in labels)
+                if not viewer_checked:
+                    print("뷰어 저장 단추:", "있음" if has_save_control else "없음")
+                    viewer_checked = True
+                encoded = parse_qs(urlparse(viewer_url).query).get("url", [""])[0]
                 pdf_url = base64.urlsafe_b64decode(encoded + "===").decode("utf-8")
             except Exception as exc:
-                raise RuntimeError("Viewer did not provide a valid PDF address") from exc
-            pdf_url = _safe_url(pdf_url)
-            if urlparse(pdf_url).hostname != "rdata.kbsec.com":
-                raise RuntimeError("PDF host must be rdata.kbsec.com")
-            for _ in range(5):
-                response = context.request.get(pdf_url, timeout=60000, max_redirects=0)
-                if response.status not in {301, 302, 303, 307, 308}:
-                    break
-                location = response.headers.get("location", "")
-                pdf_url = _redirect_url(pdf_url, location)
+                if isinstance(exc, KBLoginBlocked):
+                    raise
+                if isinstance(exc, RuntimeError):
+                    if failures is None:
+                        raise
+                    failures.append({"documentid": str(item.get("documentid", "")), "kind": str(exc).split(":", 1)[0]})
+                    continue
+                if failures is None:
+                    raise RuntimeError("Viewer did not provide a valid PDF address") from exc
+                failures.append({"documentid": str(item.get("documentid", "")), "kind": type(exc).__name__})
+                continue
+            try:
+                pdf_url = _safe_url(pdf_url)
                 if urlparse(pdf_url).hostname != "rdata.kbsec.com":
-                    raise RuntimeError("PDF redirect left rdata.kbsec.com")
-            else:
-                raise RuntimeError("Too many PDF redirects")
-            if response.status != 200 or urlparse(response.url).hostname != "rdata.kbsec.com":
-                raise RuntimeError(f"PDF response failed: HTTP {response.status}")
-            payload = response.body()
-            if not payload.startswith(b"%PDF"):
-                raise RuntimeError("PDF signature missing")
-            write_pdf_atomically(payload, target)
+                    raise RuntimeError("PDF host must be rdata.kbsec.com")
+                for _ in range(5):
+                    response = context.request.get(pdf_url, timeout=60000, max_redirects=0)
+                    if response.status not in {301, 302, 303, 307, 308}:
+                        break
+                    location = response.headers.get("location", "")
+                    pdf_url = _redirect_url(pdf_url, location)
+                    if urlparse(pdf_url).hostname != "rdata.kbsec.com":
+                        raise RuntimeError("PDF redirect left rdata.kbsec.com")
+                else:
+                    raise RuntimeError("Too many PDF redirects")
+                if response.status != 200 or urlparse(response.url).hostname != "rdata.kbsec.com":
+                    raise RuntimeError(f"PDF response failed: HTTP {response.status}")
+                payload = response.body()
+                if not payload.startswith(b"%PDF"):
+                    raise RuntimeError("PDF signature missing")
+                write_pdf_atomically(payload, target)
+            except Exception as exc:
+                if isinstance(exc, KBLoginBlocked):
+                    raise
+                if failures is None:
+                    if isinstance(exc, RuntimeError):
+                        raise
+                    raise RuntimeError("PDF download failed") from exc
+                kind = str(exc).split(":", 1)[0] if isinstance(exc, RuntimeError) else type(exc).__name__
+                failures.append({"documentid": str(item.get("documentid", "")), "kind": kind})
+                continue
             count += 1
             time.sleep(max(2.0, pause))
         browser.close()
     return count
 
 
-def bundle_pdfs(days: int = 7) -> list[Path]:
+def bundle_pdfs(days: int = 7, include_daily: bool = False) -> list[Path]:
     from pypdf import PdfReader
 
     root = app_data() / "pdf"
@@ -279,8 +324,11 @@ def bundle_pdfs(days: int = 7) -> list[Path]:
             for row in csv.DictReader(f):
                 metadata[safe_filename(row.get("documentid", ""))] = row
     outputs = []
+    excluded_rows = []
+    excluded_ids = set()
     for folder in sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []:
-        chunks = []
+        bundles: list[list[str]] = [[]]
+        bundle_words = 0
         for pdf in sorted(folder.glob("*.pdf")):
             day = pdf.stem.partition("_")[0]
             try:
@@ -288,30 +336,63 @@ def bundle_pdfs(days: int = 7) -> list[Path]:
                     continue
             except ValueError:
                 continue
-            reader = PdfReader(str(pdf))
             title, _, doc_id = pdf.stem.partition("_")[2].rpartition("__")
             row = metadata.get(doc_id, {})
-            chunks.append(
-                f"# {row.get('제목') or title or pdf.stem}\n\n"
-                f"- 날짜: {row.get('날짜', day)}\n- 쓴 사람: {row.get('쓴 사람', '확인 안 됨')}\n"
-                f"- 문서 번호: {row.get('documentid', '확인 안 됨')}\n\n"
-            )
-            page_texts = []
-            for number, page in enumerate(reader.pages, 1):
-                text = (page.extract_text() or "").strip()
-                page_texts.append(text)
-                chunks.append(f"〔p.{number}〕\n{text}\n\n")
+            exclusion = bundle_exclusion_reason(row, include_daily=include_daily)
+            if exclusion:
+                excluded_rows.append({
+                    "날짜": row.get("날짜", day), "갈래": row.get("갈래", folder.name),
+                    "제목": row.get("제목") or title or pdf.stem,
+                    "문서 번호": row.get("documentid", doc_id), "제외 이유": exclusion,
+                })
+                excluded_ids.add(doc_id)
+                continue
+            reader = PdfReader(str(pdf))
+            page_texts = [(page.extract_text() or "").strip() for page in reader.pages]
             combined = "\n".join(page_texts)
-            char_count = len("".join(combined.split()))
             word_count = len(combined.split())
+            if bundle_words and bundle_words + word_count > MAX_BUNDLE_WORDS:
+                bundles.append([])
+                bundle_words = 0
+            article = [
+                f"# {row.get('제목') or title or pdf.stem}\n\n",
+                f"- 날짜: {row.get('날짜', day)}\n- 쓴 사람: {row.get('쓴 사람', '확인 안 됨')}\n",
+                f"- 문서 번호: {row.get('documentid', '확인 안 됨')}\n\n",
+            ]
+            for number, text in enumerate(page_texts, 1):
+                article.append(f"〔p.{number}〕\n{text}\n\n")
+            char_count = len("".join(combined.split()))
             image_only = char_count < 100
-            chunks.append(
+            article.append(
                 f"- 추출 글자 수: {char_count}; 낱말 수: {word_count}; 이미지뿐 PDF: {'예' if image_only else '아니요'}\n\n"
             )
-        if chunks:
-            target = app_data() / f"{safe_filename(folder.name)}.md"
+            bundles[-1].extend(article)
+            bundle_words += word_count
+        nonempty = [chunks for chunks in bundles if chunks]
+        for number, chunks in enumerate(nonempty, 1):
+            suffix = f"_{number:02d}" if len(nonempty) > 1 else ""
+            target = app_data() / f"{safe_filename(folder.name)}{suffix}.md"
             target.write_text("".join(chunks), encoding="utf-8")
             outputs.append(target)
+    for doc_id, row in metadata.items():
+        if doc_id in excluded_ids or bundle_exclusion_reason(row, include_daily=include_daily) == "":
+            continue
+        try:
+            if date.fromisoformat(row.get("날짜", "")) < cutoff:
+                continue
+        except ValueError:
+            continue
+        excluded_rows.append({
+            "날짜": row.get("날짜", ""), "갈래": row.get("갈래", ""),
+            "제목": row.get("제목", ""), "문서 번호": row.get("documentid", doc_id),
+            "제외 이유": bundle_exclusion_reason(row, include_daily=include_daily),
+        })
+    excluded_path = app_data() / "번들_제외목록.csv"
+    with excluded_path.open("w", encoding="utf-8-sig", newline="") as f:
+        fields = ["날짜", "갈래", "제목", "문서 번호", "제외 이유"]
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(excluded_rows)
     return outputs
 
 
@@ -330,10 +411,11 @@ def main() -> int:
     getting.add_argument("--limit", type=int, default=20)
     bundle = subs.add_parser("bundle")
     bundle.add_argument("--days", type=int, default=7)
+    bundle.add_argument("--include-daily", action="store_true", help="날짜별 KB 데일리도 묶음에 포함")
     args = parser.parse_args()
     try:
         if args.command == "bundle":
-            for path in bundle_pdfs(args.days):
+            for path in bundle_pdfs(args.days, include_daily=args.include_daily):
                 content = path.read_text(encoding="utf-8")
                 chars = sum(map(int, re.findall(r"추출 글자 수: (\d+)", content)))
                 words = sum(map(int, re.findall(r"낱말 수: (\d+)", content)))
@@ -349,8 +431,9 @@ def main() -> int:
             items = [item for item in items if args.match.casefold() in item["제목"].casefold()]
         append_csv(items, app_data() / "목록.csv")
         print(f"기간 안 {len(items)}건, 새로 받는 상한 {args.limit}건")
-        saved = get_pdfs(items, args.limit)
-        print(f"PDF 저장 {saved}건")
+        failures = []
+        saved = get_pdfs(items, args.limit, failures=failures)
+        print(f"PDF 저장 {saved}건; 실패 {len(failures)}건")
     except (RuntimeError, PlaywrightError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

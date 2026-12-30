@@ -48,14 +48,16 @@ def _delegate(prompt: str, engine: str, repo: Path = REPO,
     prompt_path.parent.mkdir(parents=True, exist_ok=True)
     prompt_path.write_text(prompt, encoding="utf-8")
     try:
-        python_exe = Path(sys.executable)
-        if python_exe.name.lower() == "pythonw.exe":
-            python_exe = python_exe.with_name("python.exe")
+        python_exe = sys.executable
+        if os.name == "nt":
+            import ntpath
+            if ntpath.basename(python_exe).lower() == "pythonw.exe":
+                python_exe = ntpath.join(ntpath.dirname(python_exe), "python.exe")
         kwargs = {"cwd": repo, "capture_output": True, "text": True, "encoding": "utf-8",
                   "errors": "replace", "timeout": 3600}
         if os.name == "nt":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        proc = runner([str(python_exe), str(DELEGATE), "run", "--engine", engine,
+        proc = runner([python_exe, str(DELEGATE), "run", "--engine", engine,
                        "--full", "--cd", str(repo), "--prompt-file", str(prompt_path)],
                       **kwargs)
     finally:

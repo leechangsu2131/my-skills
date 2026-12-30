@@ -37,7 +37,6 @@
     <string name="fix_added">넘김을 더했어요</string>
     <string name="fix_removed">그 소리를 지웠어요</string>
     <string name="fix_cover_ask">이 사진을 \'%1$s\' 표지로 더할까요?</string>
-    <string name="fix_cover_add">더하기</string>
     <string name="fix_cover_skip">더하지 않기</string>
     <string name="sheet_shortcut">여러 권 찍기</string>
 </resources>

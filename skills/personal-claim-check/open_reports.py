@@ -36,7 +36,7 @@ LISTS = {
     "자본시장연구원": "https://www.kcmi.re.kr/report/report_list",
 }
 MANUAL = {
-    "국제금융센터": "robots.txt Crawl-delay: 3600. 자동 요청 간격을 지킬 수 없어 손으로 보기",
+    "국제금융센터": "robots.txt 가 정해 둔 검색 로봇 말고는 막음. 손으로 보기",
     "한경 컨센서스": "robots.txt Disallow: /. 자동 수집 금지",
     "네이버페이 증권": "robots.txt Disallow: /. 자동 수집 금지",
     "미래에셋증권": "목록이 JavaScript로 열림. PDF 주소 자동 확인이 필요해 손으로 보기",
@@ -186,7 +186,8 @@ def get_reports(rows: list[dict], limit: int = 60) -> dict[str, int]:
             row["status"] = "한국은행 저작권 방침에 따라 RSS·원문 주소만 저장; PDF는 직접 열기"
             continue
         if counts.get(row["source"], 0) >= limit:
-            break
+            row["status"] = "상한에 닿아 남김"  # 다른 곳은 계속 받는다
+            continue
         try:
             page = session.get(row["url"], timeout=30)
             page.raise_for_status()

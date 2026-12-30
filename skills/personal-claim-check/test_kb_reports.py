@@ -24,7 +24,7 @@ from kb_reports import (
 
 
 class KBReportHelpersTest(unittest.TestCase):
-    def test_since_last_uses_2026_12_30_baseline_and_advances_once(self):
+    def test_since_last_uses_bundle_document_ids_including_same_day_new_reports(self):
         class Page:
             def extract_text(self):
                 return "새 보고서 내용"
@@ -36,30 +36,40 @@ class KBReportHelpersTest(unittest.TestCase):
             root = Path(folder)
             pdf_dir = root / "pdf" / "산업"
             pdf_dir.mkdir(parents=True)
-            (pdf_dir / "2026-12-30_old__old.pdf").write_bytes(b"fake")
-            (pdf_dir / "2026-12-31_new__new.pdf").write_bytes(b"fake")
+            (pdf_dir / "2026-12-30_옛 보고서__old1.pdf").write_bytes(b"fake")
+            (pdf_dir / "2026-12-30_아이디 누락 보고서__old_missing.pdf").write_bytes(b"fake")
+            (pdf_dir / "2026-12-30_같은 날 저녁 보고서__evening1.pdf").write_bytes(b"fake")
+            (root / "산업_기업.md").write_text(
+                "# 옛 보고서\n\n- 날짜: 2026-12-30\n- 쓴 사람: 홍길동\n- 문서 번호: old1\n\n"
+                "# 아이디 누락 보고서\n\n- 날짜: 2026-12-30\n- 쓴 사람: 확인 안 됨\n- 문서 번호: 확인 안 됨\n\n",
+                encoding="utf-8",
+            )
             with (root / "목록.csv").open("w", encoding="utf-8-sig", newline="") as stream:
                 writer = csv.DictWriter(stream, fieldnames=["documentid", "날짜", "제목", "쓴 사람", "갈래"])
                 writer.writeheader()
-                writer.writerow({"documentid": "old", "날짜": "2026-12-30", "제목": "옛 보고서", "갈래": "산업"})
-                writer.writerow({"documentid": "new", "날짜": "2026-12-31", "제목": "새 보고서", "갈래": "산업"})
+                writer.writerow({"documentid": "old1", "날짜": "2026-12-30", "제목": "옛 보고서", "갈래": "산업"})
+                writer.writerow({"documentid": "evening1", "날짜": "2026-12-30", "제목": "같은 날 저녁 보고서", "갈래": "산업"})
             with patch("kb_reports.app_data", return_value=root), patch("pypdf.PdfReader", return_value=Reader()):
                 first = bundle_pdfs(since_last=True)
                 (pdf_dir / "2026-12-31_later__later.pdf").write_bytes(b"fake")
                 with (root / "목록.csv").open("a", encoding="utf-8-sig", newline="") as stream:
                     writer = csv.DictWriter(stream, fieldnames=["documentid", "날짜", "제목", "쓴 사람", "갈래"])
-                    writer.writerow({"documentid": "later", "날짜": "2026-12-31", "제목": "같은 날 늦게 온 보고서", "갈래": "산업"})
+                    writer.writerow({"documentid": "later", "날짜": "2026-12-31", "제목": "다음 날 보고서", "갈래": "산업"})
                 second = bundle_pdfs(since_last=True)
                 third = bundle_pdfs(since_last=True)
             self.assertEqual(1, len(first))
             self.assertRegex(first[0].name, r"^산업_\d{4}-\d{2}-\d{2}\.md$")
+            first_text = first[0].read_text(encoding="utf-8")
+            self.assertIn("evening1", first_text)
+            self.assertNotIn("old1", first_text)
+            self.assertNotIn("아이디 누락 보고서", first_text)
             self.assertEqual(1, len(second))
             self.assertIn("추가02", second[0].name)
             self.assertEqual([], third)
             saved = json.loads((root / "bundle_state.json").read_text(encoding="utf-8"))
             self.assertEqual("2026-12-30", saved["baseline_date"])
             self.assertEqual("2026-12-31", saved["last_bundle_date"])
-            self.assertEqual(["later", "new"], saved["bundled_ids"])
+            self.assertEqual(["evening1", "later", "old1", "old_missing"], saved["bundled_ids"])
 
     def test_bundle_omits_daily_comment_and_date_named_daily(self):
         morning = {"갈래": "한국 투자 / 시황코멘트", "제목": "12/30 KB 리서치 모닝코멘트 연말"}

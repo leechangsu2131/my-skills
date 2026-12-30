@@ -22,6 +22,42 @@ ALLOWED_HOSTS = {"rc.kbsec.com", "rcv.kbsec.com", "rdata.kbsec.com"}
 CSV_FIELDS = ["documentid", "날짜", "제목", "쓴 사람", "종목", "갈래", "목표가", "의견", "목록주소"]
 MAX_BUNDLE_WORDS = 450_000
 INITIAL_BUNDLE_DATE = "2026-12-30"
+INITIAL_BUNDLES = ("산업_기업.md", "자산배분_매크로.md", "한국 투자.md", "해외 투자.md")
+
+
+def _extract_bundle_ids(text: str, pdf_by_day_title: dict[tuple[str, str], str]) -> set[str]:
+    ids: set[str] = set()
+    title = ""
+    day = ""
+    for line in text.splitlines():
+        if line.startswith("# "):
+            title = line[2:].strip()
+            day = ""
+        elif line.startswith("- 날짜: "):
+            day = line[6:].strip()
+        elif line.startswith("- 문서 번호: "):
+            doc_id = line[9:].strip()
+            if doc_id and doc_id != "확인 안 됨":
+                ids.add(safe_filename(doc_id))
+            elif day and title and (day, title) in pdf_by_day_title:
+                ids.add(pdf_by_day_title[(day, title)])
+    return ids
+
+
+def _seed_bundled_ids(root: Path, pdf_root: Path) -> set[str]:
+    pdf_by_day_title: dict[tuple[str, str], str] = {}
+    if pdf_root.exists():
+        for pdf in pdf_root.rglob("*.pdf"):
+            day = pdf.stem.partition("_")[0]
+            title, _, doc_id = pdf.stem.partition("_")[2].rpartition("__")
+            if day and title and doc_id:
+                pdf_by_day_title[(day, title)] = safe_filename(doc_id)
+    ids: set[str] = set()
+    for name in INITIAL_BUNDLES:
+        bundle_path = root / name
+        if bundle_path.is_file():
+            ids.update(_extract_bundle_ids(bundle_path.read_text(encoding="utf-8"), pdf_by_day_title))
+    return ids
 
 
 class KBLoginBlocked(RuntimeError):
@@ -322,16 +358,18 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False, since_last: bool = F
     last_date = INITIAL_BUNDLE_DATE
     baseline_date = INITIAL_BUNDLE_DATE
     bundled_ids: set[str] = set()
-    if since_last and state_path.is_file():
-        try:
-            saved = json.loads(state_path.read_text(encoding="utf-8"))
-            last_date = max(last_date, str(saved.get("last_bundle_date", INITIAL_BUNDLE_DATE)))
-            date.fromisoformat(last_date)
-            baseline_date = str(saved.get("baseline_date", INITIAL_BUNDLE_DATE))
-            date.fromisoformat(baseline_date)
-            bundled_ids = {str(value) for value in saved.get("bundled_ids", [])}
-        except (ValueError, TypeError, json.JSONDecodeError):
-            raise RuntimeError(f"묶음 기준 날짜를 읽을 수 없습니다: {state_path}")
+    if since_last:
+        bundled_ids = _seed_bundled_ids(app_data(), root)
+        if state_path.is_file():
+            try:
+                saved = json.loads(state_path.read_text(encoding="utf-8"))
+                last_date = max(last_date, str(saved.get("last_bundle_date", INITIAL_BUNDLE_DATE)))
+                date.fromisoformat(last_date)
+                baseline_date = str(saved.get("baseline_date", INITIAL_BUNDLE_DATE))
+                date.fromisoformat(baseline_date)
+                bundled_ids.update(safe_filename(str(value)) for value in saved.get("bundled_ids", []) if str(value).strip())
+            except (ValueError, TypeError, json.JSONDecodeError):
+                raise RuntimeError(f"묶음 기준 날짜를 읽을 수 없습니다: {state_path}")
     metadata: dict[str, dict[str, str]] = {}
     cutoff = date.today() - timedelta(days=days - 1)
     index = app_data() / "목록.csv"
@@ -350,13 +388,11 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False, since_last: bool = F
         for pdf in sorted(folder.glob("*.pdf")):
             day = pdf.stem.partition("_")[0]
             title, _, doc_id = pdf.stem.partition("_")[2].rpartition("__")
+            safe_doc_id = safe_filename(doc_id) if doc_id else ""
             try:
                 report_date = date.fromisoformat(day)
                 if since_last:
-                    if report_date <= date.fromisoformat(baseline_date) or report_date < date.fromisoformat(last_date) or (
-                        report_date == date.fromisoformat(last_date)
-                        and doc_id in bundled_ids
-                    ):
+                    if safe_doc_id and safe_doc_id in bundled_ids:
                         continue
                 elif report_date < cutoff:
                     continue
@@ -368,7 +404,7 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False, since_last: bool = F
                 excluded_rows.append({
                     "날짜": row.get("날짜", day), "갈래": row.get("갈래", folder.name),
                     "제목": row.get("제목") or title or pdf.stem,
-                    "문서 번호": row.get("documentid", doc_id), "제외 이유": exclusion,
+                    "문서 번호": row.get("documentid") or doc_id or "확인 안 됨", "제외 이유": exclusion,
                 })
                 excluded_ids.add(doc_id)
                 continue
@@ -382,7 +418,7 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False, since_last: bool = F
             article = [
                 f"# {row.get('제목') or title or pdf.stem}\n\n",
                 f"- 날짜: {row.get('날짜', day)}\n- 쓴 사람: {row.get('쓴 사람', '확인 안 됨')}\n",
-                f"- 문서 번호: {row.get('documentid', '확인 안 됨')}\n\n",
+                f"- 문서 번호: {row.get('documentid') or doc_id or '확인 안 됨'}\n\n",
             ]
             for number, text in enumerate(page_texts, 1):
                 article.append(f"〔p.{number}〕\n{text}\n\n")
@@ -394,7 +430,8 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False, since_last: bool = F
             bundles[-1].extend(article)
             bundle_words += word_count
             included_dates.append(day)
-            included_ids.add(doc_id)
+            if safe_doc_id:
+                included_ids.add(safe_doc_id)
         nonempty = [chunks for chunks in bundles if chunks]
         for number, chunks in enumerate(nonempty, 1):
             suffix = f"_{number:02d}" if len(nonempty) > 1 else ""
@@ -453,7 +490,7 @@ def main() -> int:
     bundle = subs.add_parser("bundle")
     bundle.add_argument("--days", type=int, default=7)
     bundle.add_argument("--include-daily", action="store_true", help="날짜별 KB 데일리도 묶음에 포함")
-    bundle.add_argument("--since-last", action="store_true", help="2026-12-30 묶음 이후의 새 보고서만 날짜가 붙은 파일로 묶음")
+    bundle.add_argument("--since-last", action="store_true", help="기존 묶음 넷의 문서 번호를 빼고 새 보고서만 날짜가 붙은 파일로 묶음")
     args = parser.parse_args()
     try:
         if args.command == "bundle":

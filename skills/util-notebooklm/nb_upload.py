@@ -13,28 +13,57 @@ from typing import Any
 import websocket
 
 
-HOME_URL = "https://notebooklm.google.com/"
+HOME_URL = "https://notebook.google.com/"
 PORTS = range(9222, 9301)
 
 
 class CDP:
-    def __init__(self, url: str, timeout: float = 15):
+    def __init__(self, url: str, timeout: float = 20):
         self.ws = websocket.create_connection(url, timeout=timeout, suppress_origin=True)
         self.seq = 0
 
     def close(self) -> None:
         self.ws.close()
 
-    def call(self, method: str, params: dict | None = None) -> dict:
+    def call(self, method: str, params: dict | None = None, timeout: float = 20.0) -> dict:
         self.seq += 1
         ident = self.seq
+        self.ws.settimeout(timeout)
         self.ws.send(json.dumps({"id": ident, "method": method, "params": params or {}}))
-        while True:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             msg = json.loads(self.ws.recv())
             if msg.get("id") == ident:
                 if "error" in msg:
                     raise RuntimeError(f"CDP {method}: {msg['error']}")
                 return msg.get("result", {})
+        raise TimeoutError(f"CDP {method} 응답 시간이 끝났습니다.")
+
+    def call_and_wait_event(
+        self, method: str, params: dict | None, event_name: str, timeout: float = 10.0
+    ) -> tuple[dict, dict | None]:
+        """명령을 보내고 응답과 지정한 CDP 이벤트를 함께 기다린다."""
+        self.seq += 1
+        ident = self.seq
+        self.ws.settimeout(timeout)
+        self.ws.send(json.dumps({"id": ident, "method": method, "params": params or {}}))
+        deadline = time.monotonic() + timeout
+        result: dict | None = None
+        event: dict | None = None
+        while time.monotonic() < deadline and (result is None or event is None):
+            try:
+                msg = json.loads(self.ws.recv())
+            except Exception:
+                break
+            if msg.get("id") == ident:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP {method}: {msg['error']}")
+                result = msg.get("result", {})
+            elif msg.get("method") == event_name:
+                event = msg.get("params", {})
+        if result is None:
+            raise TimeoutError(f"CDP {method} 응답 시간이 끝났습니다.")
+        return result, event
 
     def js(self, expression: str) -> Any:
         result = self.call("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True})
@@ -60,6 +89,7 @@ def _new_background_tab(port: int) -> tuple[str, CDP]:
                 client = CDP(item["webSocketDebuggerUrl"])
                 client.call("Page.enable")
                 client.call("Runtime.enable")
+                client.call("DOM.enable")
                 return target, client
         time.sleep(0.2)
     raise RuntimeError("새 NotebookLM 탭을 찾지 못했습니다.")
@@ -90,105 +120,355 @@ def _account_matches(actual: str, expected: str) -> bool:
     return actual.strip().casefold() == expected.casefold() or expected.casefold() in actual.casefold()
 
 
+def _list_home_cards(client: CDP) -> list[dict]:
+    """홈 화면 카드에서 날짜·소스 수·아이콘을 뺀 제목 칸과 링크만 모은다."""
+    cards = client.js("""(() => {
+      const seen = new Set();
+      const out = [];
+      const readTitle = (root, link) => {
+        const titleEl = root?.querySelector('.project-button-title, [class*="project-button-title"]');
+        if (titleEl && (titleEl.innerText || '').trim()) return titleEl.innerText.trim();
+        const labelled = link?.getAttribute('aria-labelledby') || '';
+        if (labelled) {
+          const id = labelled.split(/\\s+/).find(s => s.endsWith('-title')) || labelled.split(/\\s+/)[0];
+          const el = id ? document.getElementById(id) : null;
+          if (el && (el.innerText || '').trim()) return el.innerText.trim();
+        }
+        const aria = (link?.getAttribute('aria-label') || '').trim();
+        if (aria) return aria;
+        return '';
+      };
+      const nodes = [...document.querySelectorAll('project-button, mat-card.project-button-card')];
+      for (const node of nodes) {
+        const link = node.querySelector('a[href*="/notebook/"]');
+        const href = link ? link.href : '';
+        if (href && seen.has(href)) continue;
+        const title = readTitle(node, link);
+        if (!title && !href) continue;
+        if (href) seen.add(href);
+        out.push({title, href});
+      }
+      if (!out.length) {
+        for (const link of document.querySelectorAll('a[href*="/notebook/"]')) {
+          const href = link.href || '';
+          if (seen.has(href)) continue;
+          const card = link.closest('project-button, mat-card, [data-testid="notebook-card"]') || link.parentElement;
+          const title = readTitle(card, link) || (link.innerText || '').trim();
+          if (href) seen.add(href);
+          if (title || href) out.push({title, href});
+        }
+      }
+      return out;
+    })()""")
+    return cards or []
+
+
 def _find_target(client: CDP, title: str) -> dict | None:
-    return client.js("""(title => {
-      const links=[...document.querySelectorAll('a[href]')];
-      const link=links.find(a => (a.innerText||'').trim()===title || (a.getAttribute('aria-label')||'').trim()===title);
-      if(link) return {href:link.href, text:(link.innerText||'').trim()};
-      const cards=[...document.querySelectorAll('[role=button],button')];
-      const card=cards.find(e => (e.innerText||'').trim()===title);
-      return card ? {text:title} : null;
-    })(""" + json.dumps(title, ensure_ascii=False) + ")")
+    """홈 화면 카드의 제목 칸만 견줘 정확히 하나일 때 반환하고, 둘 이상이면 멈춘다."""
+    cards = _list_home_cards(client)
+    matches = [card for card in cards if (card.get("title") or "").strip() == title.strip()]
+    if len(matches) > 1:
+        urls = ", ".join(m.get("href", "(주소 없음)") for m in matches)
+        raise RuntimeError(f"같은 제목('{title}')의 노트북이 {len(matches)}개 있어 멈췄습니다: {urls}")
+    return matches[0] if matches else None
 
 
-def _go_to_title(client: CDP, title: str) -> str:
-    target = _find_target(client, title)
+def _go_to_title(client: CDP, title: str) -> tuple[str, list[str]]:
+    seen_titles: list[str] = []
+    target = None
     for _ in range(15):
+        cards = _list_home_cards(client)
+        if cards:
+            seen_titles = [c.get("title", "") for c in cards if c.get("title")]
+        target = _find_target(client, title)
         if target:
             break
         time.sleep(1)
-        target = _find_target(client, title)
     if not target:
-        return ""
-    if target.get("href"):
-        client.js("location.href=" + json.dumps(target["href"]))
+        return "", seen_titles
+    href = target.get("href") or ""
+    if href:
+        client.js("location.href=" + json.dumps(href))
     else:
-        client.js("""(title => { const e=[...document.querySelectorAll('[role=button],button')].find(x=>(x.innerText||'').trim()===title); e?.click(); })(""" + json.dumps(title, ensure_ascii=False) + ")")
+        client.js("""(title => {
+          const el = [...document.querySelectorAll('.project-button-title, [class*="project-button-title"]')]
+            .find(x => (x.innerText || '').trim() === title);
+          const link = el?.closest('project-button, mat-card')?.querySelector('a[href*="/notebook/"]');
+          (link || el)?.click();
+        })(""" + json.dumps(title, ensure_ascii=False) + ")")
     for _ in range(30):
         time.sleep(1)
         url = client.js("location.href")
         if "/notebook/" in (url or ""):
-            return url
+            _wait_notebook_ready(client)
+            return url, seen_titles
     raise RuntimeError("노트북을 열지 못했습니다.")
 
 
+def _wait_notebook_ready(client: CDP, seconds: int = 20) -> None:
+    for _ in range(seconds):
+        ready = client.js("""(() => {
+          const hasTitle = Boolean(document.querySelector('input.title-input'));
+          const hasBtns = Boolean(document.querySelector('button[aria-label="노트북 공유"], button[aria-label="출처 추가"]'));
+          return document.readyState === 'complete' && (hasTitle || hasBtns);
+        })()""")
+        if ready:
+            time.sleep(0.8)
+            return
+        time.sleep(0.5)
+
+
+def _open_sources_tab(client: CDP) -> None:
+    client.js("""(() => {
+      const b = [...document.querySelectorAll('button')].find(x => (x.innerText || '').trim() === 'Sources');
+      if (b) b.click();
+    })()""")
+    time.sleep(0.8)
+
+
 def _snapshot(client: CDP) -> dict:
-    return client.js("""(() => ({
-      title: (document.querySelector('input.title-input')?.value || document.title || '').trim(),
-      body: document.body?.innerText || '',
-      sources: [...document.querySelectorAll('.single-source-container,[class*=source-title]')]
-        .map(e=>(e.innerText||'').trim()).filter(Boolean),
-      spinners: document.querySelectorAll('mat-spinner,mat-progress-spinner,mat-progress-bar,[role=progressbar]').length
-    }))()""")
+    return client.js("""(() => {
+      const containers = [...document.querySelectorAll('.single-source-container')];
+      const sources = containers.map(c => {
+        const t = c.querySelector('.source-title, [class*="source-title"]');
+        return ((t && t.innerText) || c.innerText || '').trim().replace(/\\s+/g, ' ');
+      }).filter(Boolean);
+      return {
+        title: (document.querySelector('input.title-input')?.value || '').trim(),
+        docTitle: (document.title || '').trim(),
+        body: document.body?.innerText || '',
+        sources,
+        spinners: document.querySelectorAll('mat-spinner,mat-progress-spinner,mat-progress-bar,[role=progressbar]').length
+      };
+    })()""")
 
 
 def _set_title(client: CDP, title: str) -> bool:
-    value = client.js("""(title => { const i=document.querySelector('input.title-input'); if(!i) return ''; const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; set.call(i,title); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new Event('change',{bubbles:true})); i.blur(); return i.value; })(""" + json.dumps(title, ensure_ascii=False) + ")")
-    return value == title
+    """백그라운드 탭을 한 프레임 그린 뒤 CDP 직접 입력으로 제목을 바꾸고 서버 반영(document.title)까지 확인한다."""
+    cur = client.js("({v:(document.querySelector('input.title-input')?.value||'').trim(), dt:(document.title||'').trim()})") or {}
+    if cur.get("v") == title and title in cur.get("dt", ""):
+        return True
+    rect = client.js("""(() => {
+      const i = document.querySelector('input.title-input');
+      if (!i) return null;
+      const r = i.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    })()""")
+    if not rect:
+        return False
+    client.call("Page.captureScreenshot", {"format": "png"})
+    time.sleep(0.2)
+    rect = client.js("""(() => {
+      const i = document.querySelector('input.title-input');
+      if (!i) return null;
+      const r = i.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    })()""")
+    if not rect:
+        return False
+    client.call(
+        "Input.dispatchMouseEvent",
+        {"type": "mousePressed", "x": rect["x"], "y": rect["y"], "button": "left", "clickCount": 1},
+    )
+    client.call(
+        "Input.dispatchMouseEvent",
+        {"type": "mouseReleased", "x": rect["x"], "y": rect["y"], "button": "left", "clickCount": 1},
+    )
+    time.sleep(0.25)
+    client.js("document.querySelector('input.title-input')?.select()")
+    client.call("Input.insertText", {"text": title})
+    client.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    client.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    client.js("document.querySelector('input.title-input')?.blur()")
+    for _ in range(20):
+        time.sleep(0.5)
+        state = client.js("({v:(document.querySelector('input.title-input')?.value||'').trim(), dt:(document.title||'').trim()})") or {}
+        if state.get("v") == title and title in state.get("dt", ""):
+            return True
+    return False
 
 
 def _share_is_restricted(client: CDP) -> bool:
-    client.js("document.querySelector('button[aria-label=\\\"노트북 공유\\\"]')?.click()")
-    time.sleep(0.8)
-    text = client.js("[...document.querySelectorAll('[role=dialog],mat-dialog-container,.cdk-overlay-pane')].map(e=>e.innerText||'').join('\\n')") or ""
+    opened = client.js("""(() => {
+      const b = document.querySelector('button[aria-label="노트북 공유"]');
+      if (!b) return false;
+      b.click();
+      return true;
+    })()""")
+    if not opened:
+        raise RuntimeError("노트북 공유 단추를 찾지 못했습니다.")
+    text = ""
+    for _ in range(12):
+        time.sleep(0.5)
+        text = client.js("[...document.querySelectorAll('[role=dialog],mat-dialog-container,.cdk-overlay-pane')].map(e=>e.innerText||'').join('\\n')") or ""
+        if "공유" in text and ("제한됨" in text or "링크가 있는 모든" in text or "액세스" in text):
+            break
     restricted = "제한됨" in text
-    client.js("""(() => { const d=[...document.querySelectorAll('[role=dialog],mat-dialog-container')].find(e=>(e.innerText||'').includes('공유')); const b=d&&[...d.querySelectorAll('button')].find(x=>/닫기|Close|취소/.test((x.getAttribute('aria-label')||'')+' '+(x.innerText||''))); b?.click(); })()""")
+    closed = client.js("""(() => {
+      const d = [...document.querySelectorAll('[role=dialog],mat-dialog-container')].find(e => (e.innerText || '').includes('공유'));
+      const b = d && [...d.querySelectorAll('button')].find(x => /닫기|Close|취소/.test((x.getAttribute('aria-label') || '') + ' ' + (x.innerText || '')));
+      if (b) { b.click(); return true; }
+      return false;
+    })()""")
+    if not closed:
+        client.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+        client.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
+    time.sleep(0.5)
     return restricted
 
 
-def _file_inputs(client: CDP, files: list[Path]) -> None:
-    # UI 의 파일 선택 단추를 열지 않고, NotebookLM 화면의 file input 에 경로만 전달한다.
-    node = client.call("DOM.getDocument", {"depth": -1, "pierce": True})["root"]["nodeId"]
-    found = client.call("DOM.querySelectorAll", {"nodeId": node, "selector": "input[type=file]"}).get("nodeIds", [])
-    if not found:
-        client.js("""(() => { const b=[...document.querySelectorAll('button')].find(x=>(x.innerText||'').includes('출처 추가')||(x.innerText||'').includes('소스 추가')); b?.click(); })()""")
-        time.sleep(0.5)
-        node = client.call("DOM.getDocument", {"depth": -1, "pierce": True})["root"]["nodeId"]
-        found = client.call("DOM.querySelectorAll", {"nodeId": node, "selector": "input[type=file]"}).get("nodeIds", [])
-    if not found:
-        client.js("""(() => { const b=[...document.querySelectorAll('button')].find(x=>(x.innerText||'').includes('파일 업로드')); b?.click(); })()""")
-        time.sleep(0.5)
-        node = client.call("DOM.getDocument", {"depth": -1, "pierce": True})["root"]["nodeId"]
-        found = client.call("DOM.querySelectorAll", {"nodeId": node, "selector": "input[type=file]"}).get("nodeIds", [])
-    if not found:
-        raise RuntimeError("파일 입력 칸을 찾지 못했습니다. 마우스 조작 없이 안전하게 올릴 수 없어 멈췄습니다.")
-    client.call("DOM.setFileInputFiles", {"nodeId": found[-1], "files": [str(p.resolve()) for p in files]})
+def _upload_button_rect(client: CDP) -> dict | None:
+    return client.js("""(() => {
+      const btn = document.querySelector('button[xapscottyuploadertrigger]') ||
+        [...document.querySelectorAll('button')].find(b => (b.innerText || '').includes('파일 업로드'));
+      if (!btn) return null;
+      const r = btn.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    })()""")
 
 
-def _wait_sources(client: CDP, names: list[str], timeout: int = 240) -> dict:
+def _open_add_source_modal(client: CDP) -> dict:
+    rect = _upload_button_rect(client)
+    if rect:
+        return rect
+    clicked = client.js("""(() => {
+      const b = document.querySelector('button[aria-label="출처 추가"]') ||
+        [...document.querySelectorAll('button')].find(x => (x.innerText || '').includes('소스 추가') || (x.innerText || '').includes('출처 추가'));
+      if (!b) return false;
+      b.click();
+      return true;
+    })()""")
+    if not clicked:
+        raise RuntimeError("'소스 추가' 단추를 찾지 못했습니다.")
+    for _ in range(15):
+        time.sleep(0.4)
+        rect = _upload_button_rect(client)
+        if rect:
+            return rect
+    raise RuntimeError("'파일 업로드' 단추를 찾지 못했습니다.")
+
+
+def _click_upload_and_set_files(client: CDP, files: list[Path]) -> None:
+    """Page.setInterceptFileChooserDialog + 탭 안 CDP 클릭 + DOM.setFileInputFiles 로 올린다."""
+    file_strs = [str(p.resolve()) for p in files]
+
+    def open_chooser() -> dict:
+        _open_add_source_modal(client)
+        # 백그라운드 탭(visibilityState=hidden)은 한 프레임 그리고 모달이 자리 잡은 뒤 좌표를 읽어야 hit-test 된다.
+        time.sleep(0.8)
+        client.call("Page.captureScreenshot", {"format": "png"})
+        time.sleep(0.5)
+        rect = _upload_button_rect(client)
+        if not rect:
+            raise RuntimeError("'파일 업로드' 단추 좌표를 다시 읽지 못했습니다.")
+        client.call(
+            "Input.dispatchMouseEvent",
+            {"type": "mousePressed", "x": rect["x"], "y": rect["y"], "button": "left", "clickCount": 1},
+        )
+        _, event = client.call_and_wait_event(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": rect["x"], "y": rect["y"], "button": "left", "clickCount": 1},
+            "Page.fileChooserOpened",
+            timeout=8.0,
+        )
+        if not event or "backendNodeId" not in event:
+            raise RuntimeError("파일 선택 창 이벤트(Page.fileChooserOpened)가 오지 않아 멈췄습니다.")
+        return event
+
+    client.call("Page.setInterceptFileChooserDialog", {"enabled": True})
+    try:
+        event = open_chooser()
+        mode = event.get("mode", "selectSingle")
+        if mode == "selectMultiple":
+            client.call("DOM.setFileInputFiles", {"backendNodeId": event["backendNodeId"], "files": file_strs})
+            return
+        client.call("DOM.setFileInputFiles", {"backendNodeId": event["backendNodeId"], "files": [file_strs[0]]})
+        for fpath in file_strs[1:]:
+            time.sleep(2.0)
+            e2 = open_chooser()
+            client.call("DOM.setFileInputFiles", {"backendNodeId": e2["backendNodeId"], "files": [fpath]})
+    finally:
+        try:
+            client.call("Page.setInterceptFileChooserDialog", {"enabled": False})
+        except Exception:
+            pass
+
+
+def _wait_sources(client: CDP, names: list[str], expected_total: int, timeout: int = 240) -> dict:
+    time.sleep(2.0)
+    _open_sources_tab(client)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         snap = _snapshot(client)
         body = snap["body"]
         if any(word in body for word in ("업로드 실패", "지원되지 않는", "Upload failed", "Unsupported")):
             raise RuntimeError("NotebookLM 이 소스 업로드 오류를 표시했습니다.")
-        if all(name in body for name in names) and snap["spinners"] == 0:
+        source_joined = "\n".join(snap["sources"])
+        found_all = all(name in source_joined or name in body for name in names)
+        if found_all and len(snap["sources"]) >= expected_total and snap["spinners"] == 0:
             return snap
         time.sleep(2)
     raise RuntimeError("업로드한 모든 소스가 읽힘 상태가 되기 전에 시간이 끝났습니다.")
 
 
+def _create_notebook(client: CDP, title: str) -> str:
+    old_url = client.js("location.href") or ""
+    clicked = client.js("""(() => {
+      const b = document.querySelector('button[aria-label="새 노트북"]') ||
+        [...document.querySelectorAll('button')].find(x => /새 노트북|Create new notebook/i.test((x.innerText || '') + ' ' + (x.getAttribute('aria-label') || '')));
+      if (!b) return false;
+      b.click();
+      return true;
+    })()""")
+    if not clicked:
+        raise RuntimeError("'새 노트북' 단추를 찾지 못했습니다.")
+    for _ in range(30):
+        time.sleep(1)
+        url = client.js("location.href") or ""
+        if url != old_url and "/notebook/" in url:
+            _wait_notebook_ready(client)
+            if not _set_title(client, title):
+                raise RuntimeError("새 노트북의 제목을 안전하게 지정하지 못했습니다.")
+            return url
+    raise RuntimeError("새 노트북을 열지 못했습니다.")
+
+
+def _ensure_title_after_upload(client: CDP, title: str) -> None:
+    snap = _snapshot(client)
+    doc_title = snap.get("docTitle", title)
+    if snap["title"] != title or (doc_title and title not in doc_title):
+        if not _set_title(client, title):
+            cur = client.js("({v:(document.querySelector('input.title-input')?.value||'').trim(), dt:(document.title||'').trim()})") or {}
+            raise RuntimeError(
+                f"소스 읽힘 뒤 노트북 제목을 '{title}'(으)로 다시 지정하지 못했습니다 "
+                f"(이전: title={snap['title']!r}, docTitle={doc_title!r}; "
+                f"현재: title={cur.get('v')!r}, docTitle={cur.get('dt')!r})."
+            )
+        time.sleep(1.5)
+        after = _snapshot(client)
+        after_doc = after.get("docTitle", title)
+        if after["title"] != title or (after_doc and title not in after_doc):
+            raise RuntimeError(f"소스 읽힘 뒤 노트북 제목 확인 실패: '{after['title']}' / '{after_doc}'")
+
+
 def run(args: argparse.Namespace) -> int:
-    from pathlib import Path
     repo = Path(__file__).resolve().parents[2]
     sys_path = str(repo / "skills" / "_shared")
     if sys_path not in os.sys.path:
         os.sys.path.insert(0, sys_path)
     from skill_env import load_env
+
     load_env()
-    account = (os.environ.get(args.account_env, "") or getattr(args, "account", "")).strip()
+    account = (os.environ.get(args.account_env, "") or getattr(args, "account", "") or "").strip()
     if not account:
         raise RuntimeError(f"계정 환경변수 {args.account_env} 가 비었습니다.")
+    create = bool(getattr(args, "create", False))
+    expect_sources = getattr(args, "expect_sources", None)
+    if args.check and create:
+        raise RuntimeError("--check 와 --create 는 함께 쓸 수 없습니다.")
     files = [Path(value).expanduser().resolve() for value in args.files]
     if not args.check:
         if not files or any(not path.is_file() for path in files):
@@ -236,43 +516,55 @@ def run(args: argparse.Namespace) -> int:
     port, target, client = chosen
     try:
         _wait_page(client)
-        url = _go_to_title(client, args.title)
+        url, seen_titles = _go_to_title(client, args.title)
+        created = False
         if not url:
-            if args.check:
-                raise RuntimeError("지정한 노트북을 찾지 못했습니다.")
-            client.js("""(() => { const b=[...document.querySelectorAll('button')].find(x=>/새 노트북|Create new notebook/i.test((x.innerText||'')+' '+(x.getAttribute('aria-label')||''))); b?.click(); })()""")
-            for _ in range(30):
-                time.sleep(1)
-                url = client.js("location.href")
-                if "/notebook/" in (url or ""):
-                    break
-            if "/notebook/" not in (url or ""):
-                raise RuntimeError("새 노트북을 열지 못했습니다.")
-            title_box = client.js("""(title => { const i=document.querySelector('input.title-input'); if(!i) return ''; const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; set.call(i,title); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new Event('change',{bubbles:true})); i.blur(); return i.value; })(""" + json.dumps(args.title, ensure_ascii=False) + ")")
-            if title_box != args.title:
-                raise RuntimeError("새 노트북의 제목을 안전하게 지정하지 못했습니다.")
+            if not create:
+                preview = ", ".join(seen_titles[:25]) if seen_titles else "(없음)"
+                raise RuntimeError(f"지정한 노트북('{args.title}')을 찾지 못했습니다. 홈에서 본 제목: {preview}")
+            url = _create_notebook(client, args.title)
+            created = True
 
+        _open_sources_tab(client)
         snap = _snapshot(client)
         if snap["title"] != args.title:
-            raise RuntimeError("열린 노트북 제목이 요청한 이름과 다릅니다.")
+            raise RuntimeError(f"열린 노트북 제목('{snap['title']}')이 요청한 이름('{args.title}')과 다릅니다.")
         if not _share_is_restricted(client):
             raise RuntimeError("노트북 공유가 '제한됨'이 아니어서 멈췄습니다.")
         if args.check:
-            if len(snap["sources"]) != 4 or snap["spinners"]:
+            if snap["spinners"]:
                 raise RuntimeError(f"읽기 확인 실패: 소스 {len(snap['sources'])}개, 진행 중 {snap['spinners']}개")
-            print(json.dumps({"account": "일치", "notebook": "있음", "sources": len(snap["sources"]), "restricted": True}, ensure_ascii=False))
+            if expect_sources is not None and len(snap["sources"]) != expect_sources:
+                raise RuntimeError(
+                    f"읽기 확인 실패: 소스 {len(snap['sources'])}개 (기대 {expect_sources}개), 진행 중 {snap['spinners']}개"
+                )
+            print(
+                json.dumps(
+                    {
+                        "account": "일치",
+                        "notebook": "있음",
+                        "title": snap["title"],
+                        "url": url,
+                        "sources": len(snap["sources"]),
+                        "restricted": True,
+                    },
+                    ensure_ascii=False,
+                )
+            )
             return 0
+        before_count = len(snap["sources"])
         existing = set(snap["sources"])
         collisions = [path.name for path in files if any(path.name == s or path.name in s for s in existing)]
         if collisions:
             raise RuntimeError("같은 이름의 소스가 이미 있습니다: " + ", ".join(collisions))
-        _file_inputs(client, files)
-        _wait_sources(client, [path.name for path in files])
-        if _snapshot(client)["title"] != args.title and not _set_title(client, args.title):
-            raise RuntimeError("소스 읽힘 뒤 노트북 제목을 다시 확인하지 못했습니다.")
+        _click_upload_and_set_files(client, files)
+        after_snap = _wait_sources(client, [path.name for path in files], expected_total=before_count + len(files))
+        # 새 노트북은 파일을 다 읽은 뒤 제목이 자동으로 바뀔 수 있으므로 다시 확인·지정한다.
+        _ensure_title_after_upload(client, args.title)
         if not _share_is_restricted(client):
             raise RuntimeError("업로드 뒤 공유 상태가 '제한됨'이 아니어서 중단했습니다.")
-        print(f"올림 완료: {len(files)}개, 읽힘 확인, 공유 제한됨\n{url}")
+        action = "새 노트북 생성 후 올림 완료" if created else "올림 완료"
+        print(f"{action}: {len(files)}개(전체 {len(after_snap['sources'])}개), 읽힘 확인, 공유 제한됨\n{url}")
         return 0
     finally:
         client.close()
@@ -287,7 +579,9 @@ def main() -> int:
     parser.add_argument("--title", required=True)
     parser.add_argument("--account-env", required=True, help="중앙 .env 에 있는 계정 환경변수 이름")
     parser.add_argument("--account", help="환경변수가 없을 때 이번 실행에서만 쓸 계정 주소")
+    parser.add_argument("--create", action="store_true", help="노트북이 없을 때만 새로 만든다")
     parser.add_argument("--check", action="store_true", help="실제 노트북을 읽기만 확인")
+    parser.add_argument("--expect-sources", type=int, default=None, help="--check 때 기대하는 소스 개수(없으면 개수만 알림)")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     try:

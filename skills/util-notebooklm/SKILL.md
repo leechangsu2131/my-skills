@@ -34,8 +34,8 @@ metadata:
 | `prep <pdf…> [--images auto\|all\|none] [--title 제목]` | NotebookLM 에 올릴 소스: 쪽마다 `〔p.N〕` 을 붙인 글(`<PDF이름>.md`) + 흑백 그림 PDF(`<PDF이름>_그림.pdf`). `auto`(기본)는 글자가 거의 없는 쪽만, `all` 은 모든 쪽, `none` 은 그림 없음. 제목은 안 주면 PDF 이름. 50만 단어 한도에 가까우면 경고 | `sources/` |
 | `split <받은.md> [--pattern 정규식]` | 북마클릿 등으로 받은 md 를 제목 줄(`#`, `**`)에서 자르기. `--pattern` 을 주면 그 정규식이 든 제목에서만 자른다. 첫 제목 앞의 글은 버림. 조각 이름은 `01_제목.md` 꼴 | `notes/<받은 파일 이름>/` |
 | `nb list` / `nb add <주제> <주소> [--note 설명]` / `nb open <주제> [--q "찾을 내용"]` | 노트북 목록 관리. `open` 은 찾기 전용 질문을 복사하고 노트북을 연다(윈도우 전용) | `notebooks.json` |
-| `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] <파일…>` | 계정이 일치하는 CDP 연결의 새 백그라운드 탭에서 같은 이름의 노트북에 파일 추가. 이름이 겹치는 소스는 건너뛰지 않고 멈춘다. 업로드 읽힘·공유 제한됨을 확인하고 자신이 연 탭을 닫는다. | 입력 파일만 |
-| `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --check` | 계정·노트북·소스 4개·공유 제한됨을 읽기만 확인 | 없음 |
+| `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] [--create] <파일…>` | 계정이 일치하는 CDP 연결의 새 백그라운드 탭에서 같은 이름의 노트북에 파일 추가(`--create` 가 있을 때만 없을 때 새로 만듦, 같은 이름이 둘 이상이면 멈춤). 이름이 겹치는 소스는 건너뛰지 않고 멈춘다. 업로드 읽힘·제목 재확인·공유 제한됨을 확인하고 자신이 연 탭을 닫는다. | 입력 파일만 |
+| `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --check [--expect-sources N]` | 계정·노트북·소스 개수(`--expect-sources` 를 주면 일치 여부)·공유 제한됨을 읽기만 확인 | 없음 |
 
 - 저장 위치는 모두 데이터 폴더 `내 문서\my-skills-data\util-notebooklm\` 아래다. `--out` 으로 바꿀 수 있다. 다만 `find`·`pages` 의 `--out` 은 **파일 경로**, `prep`·`split` 의 `--out` 은 **폴더**다.
 - `nb add` 의 주소는 `https://notebooklm.google.com/` 으로 시작해야 한다.

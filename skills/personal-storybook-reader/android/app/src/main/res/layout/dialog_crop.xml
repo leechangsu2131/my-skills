@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 표지 귀퉁이 맞추기(→ ISSUE-018): 표지 찍기·다른 책이에요·다시 자르기가 같이 쓴다. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="22sp" android:textStyle="bold" />
+    <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:minHeight="48dp" android:textSize="16sp" />
+    <com.mystorybook.reader.CornerView android:id="@+id/photo" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:contentDescription="@string/crop_corners" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+        <Button android:id="@+id/skip" android:layout_width="0dp" android:layout_height="72dp" android:layout_weight="1" />
+        <Button android:id="@+id/asIs" android:layout_width="0dp" android:layout_height="72dp" android:layout_weight="1" />
+        <Button android:id="@+id/cut" android:layout_width="0dp" android:layout_height="72dp" android:layout_weight="1" />
+    </LinearLayout>
+</LinearLayout>

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.os.Bundle
@@ -16,7 +17,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ArrayAdapter
-import android.widget.ImageView
 import android.widget.Toast
 import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +28,7 @@ import com.mystorybook.reader.core.Action
 import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
+import com.mystorybook.reader.core.CropQuad
 import com.mystorybook.reader.core.Fix
 import com.mystorybook.reader.core.GearSwipe
 import com.mystorybook.reader.core.PageCue
@@ -44,6 +45,7 @@ import com.mystorybook.reader.databinding.ActivityMainBinding
 import com.mystorybook.reader.databinding.DialogGearBinding
 import com.mystorybook.reader.databinding.DialogPickBookBinding
 import org.opencv.android.OpenCVLoader
+import org.opencv.core.Point
 import kotlin.concurrent.thread
 import kotlin.math.hypot
 
@@ -66,7 +68,7 @@ class MainActivity : AppCompatActivity() {
     /** [다른 책이에요] 를 고르는 중에는 카메라가 본 것으로 바꾸지 않는다. */
     private var picking: Dialog? = null
     @Volatile private var wantShot = false
-    @Volatile private var shot: ByteArray? = null
+    @Volatile private var shot: CoverShot? = null
     private val sounds = ToddlerSounds()
     private val taps = TapGuard()
     /** ⚙ 를 왼쪽으로 밀면 뜨는 창. */
@@ -232,8 +234,7 @@ class MainActivity : AppCompatActivity() {
     private fun look(frame: Frame) {
         if (wantShot) {
             wantShot = false
-            // 자르는 동안 책을 골라도 사진이 있게 네모 사진부터 둔다.
-            CoverShot.of(frame) { shot = CoverShot.jpeg(it) }.cover?.let { shot = CoverShot.jpeg(it) }
+            shot = CoverShot.of(frame)   // 귀퉁이는 책을 고른 뒤 [CropDialog] 에서 맞춘다
         }
         val ready = matcher ?: return
         if (ready.size == 0 || SystemClock.elapsedRealtime() < nextLook) return
@@ -385,19 +386,35 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
+    /** 고른 책에 방금 본 표지를 더할지 묻는다. 귀퉁이를 맞춰 자른 것을 더한다. */
     private fun confirmCover(wrong: String, book: Book) {
-        val jpeg = shot
+        val taken = shot
         wantShot = false
-        if (jpeg == null) { switchTo(wrong, book); return }
-        val image = ImageView(this).apply {
-            setImageBitmap(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))
-            adjustViewBounds = true
+        if (taken == null) { switchTo(wrong, book); return }
+        val crop = CropDialog(this, getString(R.string.fix_cover_ask, book.title), taken.whole,
+            CropQuad.box(taken.whole.width, taken.whole.height, CoverShot.GUIDE.toDouble()))
+        fun add(corners: List<Point>?) {
+            val how = when { corners == null -> "네모 그대로"; crop.state.moved -> "손으로 맞춤"; else -> "배경 자름" }
+            val picture = corners?.let { CoverShot.cut(taken.whole, it) } ?: taken.box
+            library.keepShot(taken.whole, book.title, "다른 책 · $how", crop.auto, corners)
+            crop.dismiss()
+            switchTo(wrong, book)
+            addCover(book.title, picture, how)
         }
-        picking = AlertDialog.Builder(this).setTitle(getString(R.string.fix_cover_ask, book.title)).setView(image)
-            .setPositiveButton(R.string.fix_cover_add) { _, _ -> switchTo(wrong, book); addCover(book.title, jpeg) }
-            .setNegativeButton(R.string.fix_cover_skip) { _, _ -> switchTo(wrong, book) }
-            .setOnCancelListener { switchTo(wrong, book) }
-            .show()
+        crop.ui.skip.setText(R.string.fix_cover_skip)
+        crop.ui.asIs.setText(R.string.crop_add_as_is)
+        crop.ui.cut.setText(R.string.crop_add)
+        crop.ui.skip.setOnClickListener {
+            library.keepShot(taken.whole, book.title, "다른 책 · 더하지 않음", crop.auto, null)
+            crop.dismiss()
+            switchTo(wrong, book)
+        }
+        crop.ui.asIs.setOnClickListener { add(null) }
+        crop.ui.cut.setOnClickListener { add(crop.state.corners) }
+        crop.setOnCancelListener { switchTo(wrong, book) }
+        picking = crop
+        crop.show()
+        crop.detect()
     }
 
     private fun switchTo(wrong: String, book: Book) {
@@ -412,10 +429,10 @@ class MainActivity : AppCompatActivity() {
         show()
     }
 
-    private fun addCover(title: String, jpeg: ByteArray) {
+    private fun addCover(title: String, picture: Bitmap, how: String) {
         thread(name = "add-cover") {
-            val saved = try { library.covers.add(title, jpeg) != null } catch (e: Exception) { Log.w(TAG, "표지를 더하지 못함", e); false }
-            Log.i(TAG, "표지 등록: $title · ${if (saved) "됨" else "흐림"}")
+            val saved = try { library.covers.add(title, CoverShot.jpeg(picture)) != null } catch (e: Exception) { Log.w(TAG, "표지를 더하지 못함", e); false }
+            Log.i(TAG, "표지 등록: $title · ${if (saved) "됨" else "흐림"} · $how")
             val fresh = if (saved) library.covers.matcher() else null
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread

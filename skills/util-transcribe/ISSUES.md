@@ -19,6 +19,7 @@
 - **12-30 이어서 확인**: `transcribe_file._collect_module()`에서 중앙 `.env`를 읽는 수정과 호출 시험을 마무리했다. 수정 전 확인한 전사 시험은 27개 통과, 새 시험 1개만 `NameError: name 'transcribe_file' is not defined`로 실패했다. 요청서에 적힌 길이·WebM 네 시험은 이 실행에서 통과했다. 시험용 계정 기록 이름 오류를 `tf`로 고쳤다. 대기 녹음도 기록 계정이 계정 목록에 없으면 이유를 남기고 건너뛰도록 했다.
 - **클로바 화면 확인 (12-30)**: 계정 1 홈에서 `새 노트` 입력을 보냈지만 주소는 `/home`, 새 탭 0, `파일 첨부` 없음. 홈 노트 목록 조회는 200이었고, 누른 뒤 새 기능 요청은 0건, 실패 응답도 없었다. 대화상자도 없었다. DOM 캡처에서 `click` 이벤트 0건을 확인했다. 따라서 `_click()`의 참은 입력을 보냈다는 뜻이고 브라우저 입력이 DOM 클릭으로 전달되지 않은 것은 확인했다. 전달되지 않은 정확한 까닭은 아직 모른다. 계정 2도 새 화면으로 가지 않았다. 합성 음성 실제 업로드는 실패했다. main의 `personal-knowledge-inbox/clova.py`도 같은 `_click()`·`upload()` 흐름이므로 21:00 자동 실행도 막힐 가능성이 높다. 21:40 뒤 다시 확인한다.
 - **시험**: util-transcribe·personal-knowledge-inbox 109개 통과(경고 1개: requests 의존성 버전 조합).
+- **PR 자동 시험**: catalog·privacy·두 pytest 작업 및 나머지 작업은 통과. `tests (teacherlesson-assistant)`는 범위 밖 기존 실패 `test_available_subjects_includes_no_lesson_subjects` (`soc-3`/`soc-1`)로 실패했다.
 - **PR matrix**: `tests (repo-root)`·catalog·privacy 통과. `teacherlesson-assistant`의 `tests/test_timetable_change.py::test_available_subjects_includes_no_lesson_subjects`는 `soc-3`/`soc-1` 불일치로 실패(이 작업 변경 파일 밖).
 - **관련 파일**: `transcribe_file.py`, `clova.py`, `tests/test_transcribe_file.py`, `skills/personal-knowledge-inbox/collect.py`, `skills/personal-knowledge-inbox/clova.py`, `skills/teacherlesson-assistant/transcribe.py`
 - → 노하우: `SKILL.md` 고칠 때

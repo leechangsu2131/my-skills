@@ -16,6 +16,7 @@
 - **이번 확인**: `.m4a`, `.mp3`, `.aac`, `.amr`, `.wav`, `.webm`을 받는다. 기존 결과 형식은 유지한다. webm 변환·해시 ledger·변환 중 빈 노트 이어받기·거절 문구 전달을 시험했다. 두 스킬 시험 101개 통과. 루트 `tests/`: 826 passed, 1 skipped. inbox 시험은 `skill_env.data_dir()`를 임시 폴더로 바꿔 사용자 데이터 ledger를 건드리지 않는다. 카탈로그 검사 종료 코드 0.
 - **이번 보완**: 선택 전 보이던 줄과 노트 목록은 거절에서 제외하고, 새 거절 줄만 돌려준다. 인식 요청 뒤 알림은 무시한다. 이름으로 찾은 노트는 길이가 2초 안에서 맞을 때만 해시 기록한다. 업로드 기록은 같은 실행에서 다시 해시하지 않는다. 기록 계정 누락·로그인 실패 사유를 `error`에 남기고, FAIL 노트는 한 번만 다시 올린다. `.ogg`·`.flac` 거절에는 whisper 명령을 안내하고 길이 한도는 모든 업로드 형식에 적용한다.
 - **시험**: 두 스킬 시험 107개 통과. 로컬 `tests/`는 25% 진행 뒤 10분 넘게 걸려 중단했고, PR 자동 `python -m pytest -q`는 성공. 카탈로그 종료 코드 0(기존 경고만). 실제 합성 음성은 기존 클로바 탭에서 작업공간을 확인하지 못해 로그인 시도 없이 보류했다.
+- **PR matrix**: `tests (repo-root)`·catalog·privacy 통과. `teacherlesson-assistant`의 `tests/test_timetable_change.py::test_available_subjects_includes_no_lesson_subjects`는 `soc-3`/`soc-1` 불일치로 실패(이 작업 변경 파일 밖).
 - **관련 파일**: `transcribe_file.py`, `clova.py`, `tests/test_transcribe_file.py`, `skills/personal-knowledge-inbox/collect.py`, `skills/personal-knowledge-inbox/clova.py`, `skills/teacherlesson-assistant/transcribe.py`
 - → 노하우: `SKILL.md` 고칠 때
 

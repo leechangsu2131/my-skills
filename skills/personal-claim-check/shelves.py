@@ -563,7 +563,8 @@ def _kb_reports(root: Path, unclassified: list[Report]) -> tuple[list[Report], C
         if bundle.name.startswith(("결과", "조사", "지시", "번들_")):
             continue
         text = bundle.read_text(encoding="utf-8")
-        for chunk in re.split(r"(?=^# )", text, flags=re.M):
+        # 본문 표 머리도 "# 날짜 업체명 …" 처럼 시작한다. 바로 밑에 "- 날짜:" 가 있는 것만 새 글로 본다.
+        for chunk in re.split(r"(?=^# [^\n]+\n\s*- 날짜:)", text, flags=re.M):
             head = re.search(r"^# (.+)$", chunk, re.M)
             dm = re.search(r"^- 날짜:\s*(.+)$", chunk, re.M)
             author = re.search(r"^- 쓴 사람:\s*(.+)$", chunk, re.M)

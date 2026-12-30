@@ -177,6 +177,21 @@ class ShelfBuildAndStateTests(unittest.TestCase):
             result_text = (shelf / "결과.md").read_text(encoding="utf-8")
             self.assertIn("빈 책장이 있습니다 — 투자 3 종목별", result_text)
 
+    def test_table_header_with_hash_does_not_cut_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            kb = root / "KB리서치"
+            kb.mkdir()
+            (kb / "목록.csv").write_text(
+                "documentid,날짜,제목,쓴 사람,종목,갈래\nD1,2026-12-09,KB 월간 비상장,가,,산업/기업 / 비상장기업\n", encoding="utf-8-sig")
+            (kb / "산업_기업.md").write_text(
+                "# KB 월간 비상장\n\n- 날짜: 2026-12-09\n- 쓴 사람: 가\n- 문서 번호: D1\n\n〔p.1〕\n앞글\n"
+                "# 날짜 업체명 총투자금액\n1 2026-11-29 표안의줄\n\n〔p.2〕\n뒷글\n", encoding="utf-8")
+            reports = shelves._kb_reports(root, [])[0]
+            self.assertEqual(len(reports), 1)
+            self.assertIn("표안의줄", reports[0].text)
+            self.assertIn("뒷글", reports[0].text)
+
     def test_changed_and_mark_uploaded_use_current_content_hash(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

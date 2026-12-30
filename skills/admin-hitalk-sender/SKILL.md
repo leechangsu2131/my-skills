@@ -157,3 +157,4 @@ python send_one.py cancel
 - 방 제목은 `이름 학부모(별명)`, 머리글은 `이름 학부모 (별명)`. 글 칸은 contenteditable DIV (→ ISSUE-001)
 - DIV 칸: 값만 바꾸면 '보내기'가 안 켜진다 → `execCommand` 로 한 줄씩 + `insertLineBreak`. 칸의 글은 `document.body.innerText` 에 섞이므로 '보냄' 확인에서 뺀다 (→ ISSUE-001)
 - 가짜 화면은 실제 모양(별명·DIV 칸·꺼지는 단추)으로. 늘 `blocked` 면 조건을 느슨하게 하기 전에 실제 글자를 먼저 본다 (→ ISSUE-001)
+- `send_one.py` 는 `config.json` `remote_port`(9223)만 보고, 2026-12-30 `9222` 하이톡(Tailwind)에는 `.profile-info-wrap`·`.name`·`.chatting-top-wrap`·`.chatting-opponent-info` 가 없어 잎 `li`·둘째 줄 제목·머리글 선택자 갱신이 필요하다 (→ ISSUE-001)

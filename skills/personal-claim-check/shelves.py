@@ -8,6 +8,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Iterable
 
@@ -600,8 +601,11 @@ def _kb_reports(root: Path, unclassified: list[Report]) -> tuple[list[Report], C
         doc_id = row.get("documentid", "").strip()
         title = row.get("제목", "").strip()
         reason = bundle_exclusion_reason(row)
+        if not reason and re.match(r"US Market Pulse|KB Asia Market Headline", title):
+            reason = "매일 나오는 해외 장 요약"  # 역사 책장에 쌓이면 찾기만 어려워진다
         if reason:
             omitted[reason] += 1
+            seen_ids.add(doc_id)  # 아래 "목록에 없는 글"로 다시 들어오지 않게
             if doc_id in pdf_by_id:
                 excluded_pdfs += 1
             continue
@@ -785,12 +789,12 @@ def _special_reports(root: Path) -> list[Report]:
     hm_dir = root / "하워드막스" / "원문"
     if hm_dir.exists():
         for path in sorted(hm_dir.glob("*.txt")):
-            m = re.match(r"(\d{4})-\d{2}-\d{2}_(.+)", path.name)
+            m = re.match(r"(\d{4}-\d{2}-\d{2})_(.+)", path.name)
             if not m:
                 continue
-            year, title = int(m[1]), m[2].rsplit(".", 1)[0]
+            title = m[2].rsplit(".", 1)[0]
             reports.append(Report(
-                date=f"{year:04d}-01-01",
+                date=m[1],
                 source="하워드 막스 / 오크트리",
                 author="하워드 막스",
                 title=title,
@@ -833,7 +837,7 @@ def _special_reports(root: Path) -> list[Report]:
                 continue
             first = text.splitlines()[0].lstrip("# ").strip() or f"{sector} 한 장"
             reports.append(Report(
-                date=_date(text[:400]),
+                date=date.fromtimestamp(path.stat().st_mtime).isoformat(),
                 source="우리 정리",
                 author="선생님·총괄",
                 title=first,

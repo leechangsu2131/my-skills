@@ -194,6 +194,14 @@ class ShelfBuildAndStateTests(unittest.TestCase):
             (out / "책장요약.json").write_text(json.dumps({str(path): {"sha256": digest2}}), encoding="utf-8")
             self.assertEqual(shelves.changed(root), [path])
 
+    def test_memo_keeps_real_date_not_new_years_day(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "하워드막스" / "원문"
+            folder.mkdir(parents=True)
+            (folder / "2000-11-16_Sample.txt").write_text("memo", encoding="utf-8")
+            self.assertEqual([r.date for r in shelves._special_reports(root)], ["2000-11-16"])
+
 
 if __name__ == "__main__":
     unittest.main()

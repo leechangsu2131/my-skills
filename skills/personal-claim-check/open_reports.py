@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
+from playwright.sync_api import sync_playwright
 
 import requests
 from bs4 import BeautifulSoup
@@ -20,9 +21,9 @@ from skill_env import data_dir  # noqa: E402
 
 OUT = data_dir("personal-claim-check", "공개보고서")
 UA = "OpenReports/1.0 (personal public-report reader)"
-FIELDS = ["source", "date", "title", "url", "pdf_url", "status", "attachment"]
+FIELDS = ["source", "date", "title", "url", "pdf_url", "status", "attachment", "links"]
 CUTOFF_DAYS = 30
-PAUSE = 2.0
+PAUSE = 0.5
 
 # RSS URLs are published by BOK. The website's robots.txt allows /portal/.
 RSS = {
@@ -59,6 +60,8 @@ BROKER_HOSTS = {
     "home.imeritz.com", "bbs2.shinhansec.com", "research.koreainvestment.com",
     "samsungpop.com", "img.securities.miraeasset.com", "rcv.kbsec.com",
 }
+SHORT_HOSTS = {"tinyurl.com", "bit.ly", "vo.la", "han.gl", "buly.kr", "zrr.kr", "link24.kr"}
+REPORT_HOSTS = BROKER_HOSTS | {"home-files.tossinvest.com"}
 MANUAL = {
     "국제금융센터": "robots.txt 가 정해 둔 검색 로봇 말고는 막음. 손으로 보기",
     "한경 컨센서스": "robots.txt Disallow: /. 자동 수집 금지",
@@ -162,10 +165,106 @@ def read_list(name: str, url: str, session: requests.Session) -> list[dict]:
     return list(unique.values())
 
 
+DAILY_KEYWORD_RE = re.compile(
+    r"(장전\s*코멘트|장전|장마감|마감시황|오늘의\s*시황|데일리\s*시황|시황\s*브리핑|Morning\s*Talk|운송\s*데일리|퀀트\s*Daily|데일리\s*뉴스|Daily\s*뉴스|Tech\s*Daily|Daily\s*News\s*Clipping|\b\d{1,2}/\d{1,2}\s*Daily\b|::\s*신한\s+[^\n]*뉴스\s*\(\d{6}\)\s*::)",
+    re.I,
+)
+DAILY_HEAD_RE = re.compile(
+    r"^\s*(?:[\*•\-]\s*)?(?:"
+    r"\d{1,2}/\d{1,2}(?:\s*[~\-]\s*\d{1,2}/\d{1,2})?\s*(?:미\s*증시|나스닥|뉴욕\s*증시|아시아\s*(?:증시|시장)|한국\s*(?:등\s*아시아\s*)?(?:증시|시장)|주말\s*금융시장|연휴\s*기간\s*금융시장|주간\s*변화요인)"
+    r"|뉴욕\s*증시는"
+    r"|특징\s*종목\s*:"
+    r"|한국\s*증시\s*관련\s*수치\s*:"
+    r"|\[?\s*\d{1,2}/\d{1,2}\s*\([월화수목금토일]\)\s*,\s*[^\]]*Daily\s*\]?"
+    r")",
+    re.I,
+)
+PROMO_LINE_RE = re.compile(
+    r"^\s*(?:"
+    r"[\*•\-※]?\s*동\s*자료는\s*Compliance\s*규정을\s*준수하여.*"
+    r"|[\*•\-※]?\s*메리츠\s+[^\n]*(?:채널\s*링크|개별\s*텔[레래]그램\s*링크|통합\s*채널\s*링크)\s*[:：]?\s*"
+    r"|!!\s*신한\s+[^\n]*텔레그램\s*채널\s*!!"
+    r"|\*?\s*미래에셋증권\s*전략/퀀트"
+    r"|텔레그램\s*[:：]?\s*(?:https?://)?t\.me/[A-Za-z0-9_]+/?"
+    r"|텔레그램\s*[:：]"
+    r"|(?:https?://)?t\.me/[A-Za-z0-9_]+/?"
+    r")\s*$",
+    re.I,
+)
+INLINE_CHANNEL_PROMO_RE = re.compile(r"\s*텔레그램\s*[:：]\s*(?:https?://)?t\.me/[A-Za-z0-9_]+/?", re.I)
+
+
+def is_daily_telegram_post(body: str) -> bool:
+    """Return True for daily market wraps / morning talks / daily quant monitors."""
+    cleaned = clean_telegram_body(body)
+    first_lines = "\n".join(line for line in cleaned.splitlines() if line.strip())
+    head = "\n".join(first_lines.splitlines()[:3])
+    return bool(DAILY_KEYWORD_RE.search(head) or DAILY_HEAD_RE.search(cleaned))
+
+
+def clean_telegram_body(body: str) -> str:
+    """Remove repeated compliance disclaimers and self-promo channel lines."""
+    lines = []
+    for raw in body.splitlines():
+        line = INLINE_CHANNEL_PROMO_RE.sub("", raw).rstrip()
+        if not line.strip() or line.strip() == "📮":
+            lines.append("")
+            continue
+        if PROMO_LINE_RE.match(line):
+            continue
+        lines.append(line)
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return cleaned
+
+
+def _is_channel_promo_link(href: str) -> bool:
+    parsed = urlparse(href)
+    if parsed.hostname not in {"t.me", "telegram.me"}:
+        return False
+    parts = [part for part in parsed.path.split("/") if part]
+    return len(parts) == 1
+
+
+def _telegram_dedup_key(body: str, attachment: str = "") -> str:
+    norm = re.sub(r"\s+", " ", clean_telegram_body(body)).strip()
+    if len(norm) >= 40:
+        return norm[:160]
+    return f"{norm}|{attachment.strip()}"
+
+
+PHONE_RE = re.compile(r"(?<!/)\b(?:\+\d{1,3}[ -]?\d{1,4}[ -]?\d{3,4}[ -]?\d{4}|01[016789][ -]?\d{3,4}[ -]?\d{4}|0[2-6]\d?[ -]\d{3,4}[ -]\d{4})\b(?!/)")
+
+
+def _scrub_contacts(body: str) -> str:
+    body = PHONE_RE.sub("[전화번호 지움]", body)
+    body = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[연락처 지움]", body)
+    return body
+def _parse_telegram_source(source: str) -> tuple[str, str]:
+    match = re.match(r"^텔레그램\s+(.+?)\s+(@\S+)$", source)
+    return (match.group(1), match.group(2)) if match else (source, "")
+
+
+def _write_excluded_samples(samples: list[dict]) -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    by_reason: dict[str, list[dict]] = {}
+    for item in samples:
+        bucket = by_reason.setdefault(item["reason"], [])
+        if len(bucket) < 3:
+            bucket.append(item)
+    sample_lines = ["# 제외 글 수동 검토 표본\n\n"]
+    for reason, items in by_reason.items():
+        sample_lines.append(f"## 까닭: {reason} (표본 {len(items)}건)\n\n")
+        for item in items:
+            snippet = item["body"] or "(글 없음)"
+            sample_lines.append(f"### {item['date']} · {item['channel']} · {item['reason']}\n\n{snippet}\n\n- 글: {item['url']}\n\n")
+    (OUT / "검토용_제외10.md").write_text("".join(sample_lines), encoding="utf-8")
+
+
 def collect(days: int = CUTOFF_DAYS) -> tuple[list[dict], dict[str, str]]:
     session = _session()
     rows: list[dict] = []
     states: dict[str, str] = {name: reason for name, reason in MANUAL.items()}
+    excluded_samples: list[dict] = []
     sources = list(RSS.items()) + list(LISTS.items()) + [("토스증권", TOSS_LIST)]
     for index, (name, url) in enumerate(sources):
         try:
@@ -184,50 +283,84 @@ def collect(days: int = CUTOFF_DAYS) -> tuple[list[dict], dict[str, str]]:
     for channel, broker in TELEGRAM_CHANNELS.items():
         name = f"텔레그램 {broker} @{channel}"
         try:
-            got = read_telegram(channel, broker, session)
+            counts: dict = {"검토용 제외": []}
+            got = read_telegram(channel, broker, session, counts)
+            excluded_samples.extend(counts.get("검토용 제외", []))
             rows.extend(got)
-            states[name] = f"글 {len(got)}건 읽음 (리서치 글만)"
+            excluded = ", ".join(f"{key} {value}" for key, value in counts.items() if key not in {"전체", "담음", "검토용 제외"} and value)
+            states[name] = f"전체 {counts.get('전체', 0)} / 담음 {counts.get('담음', 0)} / 제외 {excluded or '없음'}"
         except Exception as exc:
             states[name] = f"막힘: {type(exc).__name__}: {exc}"
+        print(f"{name}: {states[name]}", flush=True)
         time.sleep(PAUSE)
+    if excluded_samples:
+        _write_excluded_samples(excluded_samples)
     cutoff = date.today() - timedelta(days=days - 1)
     kept = [r for r in rows if r["date"] and date.fromisoformat(r["date"]) >= cutoff]
     return kept, states
 
 
 def read_toss(url: str, session: requests.Session) -> list[dict]:
-    """Read report entries exposed in the public corporate-site HTML only."""
-    response = session.get(url, timeout=30)
-    response.raise_for_status()
-    if urlparse(response.url).hostname != "corp.tossinvest.com":
-        raise ValueError("토스 공식 기업 사이트 밖으로 이동해 멈춤")
-    soup = BeautifulSoup(response.content, "html.parser")
+    """Read the public research page through its visible, headless browser UI."""
     rows = []
-    for a in soup.select("a[href]"):
-        href = urljoin(response.url, a.get("href", ""))
-        title = " ".join(a.get_text(" ", strip=True).split())
-        date_node = a.find_parent(["li", "article", "div"])
-        day = _day(date_node.get_text(" ", strip=True) if date_node else "")
-        host = urlparse(href).hostname
-        if title and day and host in TOSS_HOSTS and urlparse(href).path.lower().endswith(".pdf"):
-            rows.append({"source": "토스증권", "date": day, "title": title,
-                         "url": response.url, "pdf_url": href, "status": "목록"})
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(accept_downloads=True)
+        page.goto(url, wait_until="networkidle", timeout=60000)
+        if urlparse(page.url).hostname != "corp.tossinvest.com":
+            browser.close()
+            raise ValueError("토스 공식 기업 사이트 밖으로 이동해 멈춤")
+        # The UI exposes four pages for each tab. Read both Korean tabs via their visible controls.
+        for tab in ("research-insight", "research-comment"):
+            page.goto(f"{url}?tab={tab}", wait_until="networkidle", timeout=60000)
+            for page_no in range(1, 5):
+                if page_no > 1:
+                    button = page.get_by_role("button", name=str(page_no), exact=True)
+                    if button.count() == 0:
+                        break
+                    button.first.click()
+                    page.wait_for_load_state("networkidle")
+                data_rows = page.evaluate("""() => {
+                    const pdfs = [...document.querySelectorAll("a[href*='home-files.tossinvest.com/files/investment-info']")];
+                    const posts = [...document.querySelectorAll("a[href*='/ko/post?type=research-']")];
+                    return pdfs.map((e, i) => ({text:e.parentElement.parentElement.innerText, post:posts[i]?.href || '', pdf:e.href}));
+                }""")
+                for data in data_rows:
+                    card_text = " ".join((data.get("text") or "").split())
+                    post_url = data.get("post", "")
+                    # Download is initiated only by the visible Download link on the card.
+                    pdf_url = data.get("pdf", "")
+                    row = _toss_row(card_text, post_url, pdf_url)
+                    if row:
+                        rows.append(row)
+        browser.close()
     if not rows:
-        raise ValueError("공식 리서치센터 목록이 동적 화면이라 공개 HTML에서 확인되지 않음")
+        raise ValueError("공식 리서치센터 화면에서 PDF 목록을 확인하지 못함")
     unique = {r["pdf_url"]: r for r in rows}
     return list(unique.values())
 
 
-def read_telegram(channel: str, broker: str, session: requests.Session) -> list[dict]:
+def _toss_row(card_text: str, post_url: str, pdf_url: str) -> dict | None:
+    day = _day(card_text)
+    title = re.sub(r"\s+\d{4}[.]\d{2}[.]\d{2}.*$", "", card_text).strip()
+    if not day or not title or urlparse(pdf_url).hostname not in TOSS_HOSTS:
+        return None
+    return {"source": "토스증권", "date": day, "title": title,
+            "url": post_url, "pdf_url": pdf_url, "status": "목록"}
+
+
+def read_telegram(channel: str, broker: str, session: requests.Session, stats_out: dict | None = None) -> list[dict]:
     from bs4 import BeautifulSoup
 
     base = f"https://t.me/s/{channel}"
     cutoff = date.today() - timedelta(days=CUTOFF_DAYS - 1)
     rows = []
+    stats = {"전체": 0, "담음": 0, "그림만": 0, "뉴스 링크만": 0, "일일 시황": 0, "보고서 여부 확인 안 됨": 0, "검토용 제외": []}
     seen: set[str] = set()
+    resolved: dict[str, str] = getattr(session, "_open_reports_short_cache", {})
     before = None
     while True:
-        response = session.get(base if before is None else f"{base}?before={before}", timeout=30)
+        response = session.get(base if before is None else f"{base}?before={before}", timeout=15)
         response.raise_for_status()
         soup = BeautifulSoup(response.content, "html.parser")
         posts = soup.select(".tgme_widget_message")
@@ -249,22 +382,57 @@ def read_telegram(channel: str, broker: str, session: requests.Session) -> list[
             if not day or date.fromisoformat(day) < cutoff or post_url in seen:
                 continue
             seen.add(post_url)
+            stats["전체"] += 1
             message = post.select_one(".tgme_widget_message_text")
-            body = " ".join(message.get_text(" ", strip=True).split()) if message else ""
-            links = [a.get("href", "") for a in (message.select("a[href]") if message else [])]
+            body = message.get_text("\n", strip=True) if message else ""
+            body = _scrub_contacts(body)
+            links = [a.get("href", "") for a in (message.select("a[href]") if message else []) if a.get("href")]
+            links.extend(re.sub(r"[.,;\])}]+$", "", link) for link in re.findall(r"https?://[^\s<>]+", body))
+            links = list(dict.fromkeys(links))
             document = post.select_one(".tgme_widget_message_document_title")
             attachment = document.get_text(" ", strip=True) if document else ""
             report_link = any(
                 urlparse(href).path.lower().endswith(".pdf") or
-                (urlparse(href).hostname in BROKER_HOSTS and re.search(r"리포트|보고서|research|streamdocs", href, re.I))
+                (urlparse(href).hostname in BROKER_HOSTS and re.search(r"리포트|보고서|research|streamdocs|pdf|report", href, re.I))
                 for href in links
             )
-            if not (report_link or attachment.lower().endswith(".pdf")):
-                continue  # Exclude news-only posts and daily market comments.
+            for href in links:
+                if urlparse(href).hostname not in SHORT_HOSTS or href in resolved:
+                    continue
+                try:
+                    response = session.head(href, timeout=15, allow_redirects=False)
+                    target = urljoin(href, response.headers.get("Location", ""))
+                    resolved[href] = target
+                    if urlparse(target).hostname in REPORT_HOSTS:
+                        report_link = True
+                except requests.RequestException:
+                    resolved[href] = ""
+                time.sleep(PAUSE)
+            has_pdf_attachment = attachment.lower().endswith(".pdf")
+            has_media = bool(post.select_one(
+                ".tgme_widget_message_photo_wrap, .tgme_widget_message_photo, "
+                ".tgme_widget_message_video_player, .tgme_widget_message_sticker"
+            ))
+            if not body and not has_pdf_attachment and has_media:
+                stats["그림만"] += 1
+                stats["검토용 제외"].append({"date": day, "channel": channel, "reason": "그림만", "body": "", "url": post_url})
+                continue
+            substantial = len(body) > 200 and bool(re.search(r"종목|산업|기업|업종|실적|전망|분석|투자", body))
+            daily = is_daily_telegram_post(body)
+            if daily:
+                stats["일일 시황"] += 1
+                stats["검토용 제외"].append({"date": day, "channel": channel, "reason": "일일 시황", "body": body, "url": post_url})
+                continue
+            if not (report_link or has_pdf_attachment or substantial):
+                reason = "뉴스 링크만" if links else "보고서 여부 확인 안 됨"
+                stats[reason] += 1
+                stats["검토용 제외"].append({"date": day, "channel": channel, "reason": reason, "body": body, "url": post_url})
+                continue
+            stats["담음"] += 1
             rows.append({"source": f"텔레그램 {broker} @{channel}", "date": day,
-                         "title": body[:160] or attachment, "url": post_url,
+                         "title": body or attachment, "url": post_url,
                          "pdf_url": next((x for x in links if urlparse(x).path.lower().endswith(".pdf")), ""),
-                         "attachment": attachment,
+                         "attachment": attachment, "links": "\n".join(links),
                          "status": "텔레그램 글·링크만"})
         if oldest and date.fromisoformat(oldest) < cutoff:
             break
@@ -273,6 +441,9 @@ def read_telegram(channel: str, broker: str, session: requests.Session) -> list[
             break
         before = next_before
         time.sleep(PAUSE)
+    if stats_out is not None:
+        stats_out.update(stats)
+    session._open_reports_short_cache = resolved
     return rows
 
 
@@ -285,7 +456,8 @@ def save_index(rows: list[dict]) -> int:
             old = {r["url"]: r for r in csv.DictReader(f)}
     new = [r for r in rows if r["url"] not in old]
     old = {url: row for url, row in old.items()
-           if not (row.get("source") == "KDI" and not re.search(r"/research/(?:reportView|focusView|jep)", urlparse(url).path))}
+           if not ((row.get("source") == "KDI" and not re.search(r"/research/(?:reportView|focusView|jep)", urlparse(url).path))
+                   or (row.get("source") == "토스증권" and not url))}
     old.update({r["url"]: r for r in rows})
     with path.open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, FIELDS)
@@ -343,7 +515,33 @@ def get_reports(rows: list[dict], limit: int = 60) -> dict[str, int]:
                 if urlparse(pdf_url).hostname not in TOSS_HOSTS:
                     row["status"] = "허용 호스트 밖 PDF: 손으로 보기"
                     continue
-                page = None
+                folder = re.sub(r"[^\w가-힣.-]+", "_", row["source"])[:50]
+                title = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", row["title"])[:100]
+                target_path = pdf_dir / folder / f"{row['date']}_{title}.pdf"
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                if not target_path.exists():
+                    with sync_playwright() as p:
+                        browser = p.chromium.launch(headless=True)
+                        page = browser.new_page(accept_downloads=True)
+                        tab = "research-comment" if "research-comment" in urlparse(row["url"]).query else "research-insight"
+                        page.goto(f"{TOSS_LIST}?tab={tab}", wait_until="networkidle", timeout=60000)
+                        link = page.locator(f"a[href='{pdf_url}']")
+                        if link.count() == 0:
+                            browser.close()
+                            row["status"] = "공식 화면의 다운로드 링크를 다시 찾지 못함"
+                            continue
+                        with page.expect_download(timeout=60000) as info:
+                            link.first.click()
+                        info.value.save_as(str(target_path))
+                        browser.close()
+                if not target_path.read_bytes().startswith(b"%PDF"):
+                    target_path.unlink(missing_ok=True)
+                    row["status"] = "공식 화면 다운로드 결과가 PDF가 아님"
+                    continue
+                PdfReader(str(target_path), strict=True)
+                row["status"] = "받음"
+                counts[row["source"]] = counts.get(row["source"], 0) + 1
+                continue
             else:
                 page = session.get(row["url"], timeout=30)
                 page.raise_for_status()
@@ -396,7 +594,7 @@ def bundle(days: int = CUTOFF_DAYS) -> list[Path]:
                 if r.get("status") == "받음" and r.get("pdf_url"):
                     by_file[r["date"] + "_" + re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", r["title"])[:100]] = r
     results = []
-    telegram: dict[str, list[dict]] = {}
+    telegram_rows: list[dict] = []
     if index.exists():
         with index.open(encoding="utf-8-sig", newline="") as f:
             for row in csv.DictReader(f):
@@ -404,20 +602,64 @@ def bundle(days: int = CUTOFF_DAYS) -> list[Path]:
                     continue
                 try:
                     if date.fromisoformat(row["date"]) >= cutoff:
-                        telegram.setdefault(row["source"], []).append(row)
+                        telegram_rows.append(row)
                 except ValueError:
                     continue
-    for source, posts in telegram.items():
+    telegram: dict[str, list[dict]] = {}
+    combined_posts: list[dict] = []
+    dedup_groups: dict[str, list[dict]] = {}
+    daily_skipped = 0
+    for row in sorted(telegram_rows, key=lambda item: (item["date"], item["source"], item["url"])):
+        raw_body = row.get("title", "")
+        if is_daily_telegram_post(raw_body):
+            daily_skipped += 1
+            continue
+        dedup_key = _telegram_dedup_key(raw_body, row.get("attachment", ""))
+        dedup_groups.setdefault(dedup_key, []).append(row)
+    dup_skipped = 0
+    for items in dedup_groups.values():
+        dup_skipped += len(items) - 1
+        row = max(items, key=lambda item: (len(clean_telegram_body(item.get("title", ""))), -len(item.get("url", ""))))
+        raw_body = row.get("title", "")
+        cleaned_body = clean_telegram_body(raw_body)
+        if not cleaned_body and not row.get("attachment"):
+            continue
+        kept_links = [
+            link for link in (row.get("links") or row.get("pdf_url", "")).splitlines()
+            if link and not _is_channel_promo_link(link)
+        ]
+        cleaned_row = dict(row)
+        cleaned_row["title"] = cleaned_body or row.get("attachment", "")
+        cleaned_row["links"] = "\n".join(dict.fromkeys(kept_links))
+        telegram.setdefault(cleaned_row["source"], []).append(cleaned_row)
+        combined_posts.append(cleaned_row)
+    combined_posts.sort(key=lambda item: (item["date"], item["source"], item["url"]))
+    for source, posts in sorted(telegram.items()):
         lines = [f"# {source} 최근 글\n\n"]
         for post in sorted(posts, key=lambda item: (item["date"], item["url"])):
             lines.append(f"## {post['date']}\n\n{post['title']}\n\n- 글: {post['url']}\n")
-            if post.get("pdf_url"):
-                lines.append(f"- 링크: {post['pdf_url']}\n")
+            for link in post["links"].splitlines():
+                if link:
+                    lines.append(f"- 링크: {link}\n")
             lines.append("\n")
         name = re.sub(r"[^\w가-힣.-]+", "_", source)[:100]
         out = OUT / f"{name}.md"
         out.write_text("".join(lines), encoding="utf-8")
         results.append(out)
+    if combined_posts:
+        lines = [f"# 텔레그램 공식 채널 모음 (최근 {days}일)\n\n"]
+        lines.append(f"- 담은 글: {len(combined_posts)}건 (일일 시황 제외 {daily_skipped}건, 중복 제외 {dup_skipped}건)\n\n")
+        for post in combined_posts:
+            broker, channel = _parse_telegram_source(post["source"])
+            header = f"## {post['date']} · {broker} · {channel}".strip(" ·")
+            lines.append(f"{header}\n\n{post['title']}\n\n- 글: {post['url']}\n")
+            for link in post["links"].splitlines():
+                if link:
+                    lines.append(f"- 링크: {link}\n")
+            lines.append("\n")
+        combined_out = OUT / "텔레그램_모음.md"
+        combined_out.write_text("".join(lines), encoding="utf-8")
+        results.append(combined_out)
     root = OUT / "pdf"
     for folder in root.iterdir() if root.exists() else []:
         chunks = []

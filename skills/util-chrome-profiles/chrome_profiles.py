@@ -3235,17 +3235,12 @@ def _wait_focus(control, limit: float = 0.15) -> bool:
         except Exception:
             pass
         time.sleep(0.01)
-    try:
-        control.SetFocus()
-    except Exception:
-        pass
-    time.sleep(0.02)
     return False
 
 
 def attach_behind(hwnd: int, files: list[str], timeout: float = 90) -> str:
     """창을 잠깐만(약 0.2초) 앞으로 꺼내 Ctrl+V 로 파일을 붙이고 바로 쓰던 창으로 되돌린 뒤,
-    칩이 뜰 때까지는 창 뒤에서 기다린다(ISSUE-291). 클립보드는 그사이 새로 복사하지 않았으면 되돌린다.
+    붙여넣기 1초쯤 뒤 클립보드를 복원하고 칩이 뜰 때까지는 창 뒤에서 기다린다(ISSUE-291).
     '' = 됨 · NEED_FRONT = 붙이기 전에 못 함(옛 길로 해도 됨) · NOT_FRONT = 창을 앞으로 못 가져옴 · 그 밖 = 까닭."""
     _typing_interrupted.pop(hwnd, None)
     _typing_why.pop(hwnd, None)
@@ -3257,10 +3252,13 @@ def attach_behind(hwnd: int, files: list[str], timeout: float = 90) -> str:
         why = "파일이 없음: " + ", ".join(Path(f).name for f in missing)
         _typing_why[hwnd] = why
         return why
-    ours = [f for f in paths if _attached_at.get((hwnd, f)) == _file_stamp(f)]
-    if ours:
-        still = attached_names(hwnd, [Path(f).name for f in ours])
-        paths = [f for f in paths if not (f in ours and Path(f).name in still)]
+    # 다시 할 때 늦게 뜬 칩까지 포함해 이미 칸에 있는 파일은 또 붙이지 않는다(ISSUE-291).
+    still = attached_names(hwnd, [Path(f).name for f in paths])
+    if still:
+        for f in paths:
+            if Path(f).name in still:
+                _attached_at[(hwnd, f)] = _file_stamp(f)
+        paths = [f for f in paths if Path(f).name not in still]
         if not paths:
             return ""
     if win32gui.IsIconic(hwnd):
@@ -3285,6 +3283,7 @@ def attach_behind(hwnd: int, files: list[str], timeout: float = 90) -> str:
         _typing_why[hwnd] = f"클립보드 오류 {type(exc).__name__}"
         return NEED_FRONT
     pasted = False
+    pasted_at = 0.0
     try:
         try:
             control.SetFocus()
@@ -3295,12 +3294,26 @@ def attach_behind(hwnd: int, files: list[str], timeout: float = 90) -> str:
         if win32gui.GetForegroundWindow() != hwnd:
             _typing_why[hwnd] = NOT_FRONT
             return NOT_FRONT
-        _wait_focus(control, 0.15)
+        if not _wait_focus(control, 0.15):
+            if win32gui.GetForegroundWindow() != hwnd:
+                _typing_why[hwnd], _typing_interrupted[hwnd] = "붙이기 전에 다른 창으로 넘어감", True
+                return "붙이기 전에 다른 창으로 넘어감"
+            try:
+                control.SetFocus()
+            except Exception:
+                pass
+            if not _wait_focus(control, 0.15):
+                if win32gui.GetForegroundWindow() != hwnd:
+                    _typing_why[hwnd], _typing_interrupted[hwnd] = "붙이기 전에 다른 창으로 넘어감", True
+                    return "붙이기 전에 다른 창으로 넘어감"
+                _typing_why[hwnd], _typing_interrupted[hwnd] = "입력칸에 초점을 못 줌", True
+                return "입력칸에 초점을 못 줌"
         if win32gui.GetForegroundWindow() != hwnd:
             _typing_why[hwnd], _typing_interrupted[hwnd] = "붙이기 전에 다른 창으로 넘어감", True
             return "붙이기 전에 다른 창으로 넘어감"
         press_ctrl_v()
         pasted = True
+        pasted_at = time.monotonic()
         time.sleep(0.04)
     except Exception as exc:
         if not pasted:
@@ -3326,17 +3339,20 @@ def attach_behind(hwnd: int, files: list[str], timeout: float = 90) -> str:
             _restore_clipboard(snap, our_seq)
     if not pasted:
         return _typing_why.get(hwnd) or NEED_FRONT
-    names = [Path(f).name for f in paths]
-    got: list[str] = []
     try:
-        end = time.monotonic() + timeout
-        while True:
-            got = attached_names(hwnd, names)
-            if len(got) == len(names) or time.monotonic() >= end:
-                break
-            time.sleep(0.3)
+        wait_clip = pasted_at + 1.0 - time.monotonic()
+        if wait_clip > 0:
+            time.sleep(wait_clip)
     finally:
         _restore_clipboard(snap, our_seq)
+    names = [Path(f).name for f in paths]
+    got: list[str] = []
+    end = time.monotonic() + timeout
+    while True:
+        got = attached_names(hwnd, names)
+        if len(got) == len(names) or time.monotonic() >= end:
+            break
+        time.sleep(0.3)
     for f in paths:
         if Path(f).name in got:
             _attached_at[(hwnd, f)] = _file_stamp(f)
@@ -3347,6 +3363,7 @@ def attach_behind(hwnd: int, files: list[str], timeout: float = 90) -> str:
         return ""
     why = "첨부 안 됨: " + ", ".join(n for n in names if n not in got)
     _typing_why[hwnd] = why
+    _typing_interrupted[hwnd] = True   # 보내기 단추를 안 눌렀으니 다시 시도 가능(ISSUE-291)
     automation_log("파일 첨부 (ISSUE-291)", [f"실패 — {why}"])
     return why
 
@@ -14895,7 +14912,7 @@ class Manager(QMainWindow):
             if is_streaming(hwnd):
                 return False, "답하는 중"
             if QUIET_SEND:
-                awhy = attach_behind(hwnd, files) if files else ""
+                awhy = attach_behind(hwnd, files, timeout=30 if retry else 90) if files else ""
                 if awhy == NOT_FRONT:
                     return False, NOT_FRONT
                 if awhy and awhy != NEED_FRONT:
@@ -14967,6 +14984,11 @@ class Manager(QMainWindow):
                 confirm_signal(207, f"끼어들어 멈춘 글 다시 보냄: {label}", cooldown=0)
             return
         if last or self._last_reply_error not in (INTERRUPTED, NOT_FRONT):
+            if keep and (
+                "파일이 없음" in self._last_reply_error
+                or (last and self._last_reply_error in (INTERRUPTED, NOT_FRONT))
+            ):
+                self.defer_assign_message(hwnd, group, text)
             return
         rest = QUIET_IDLE if self._last_reply_error == NOT_FRONT else QUIET_HANDS_SEC
         self.dashboard_note(hwnd, f"✉ {label}: 아직 못 보냄 — 손을 {rest:g}초 떼시면 다시 보냄(30분까지 기다림)", done=False)
@@ -15550,6 +15572,12 @@ class Manager(QMainWindow):
                 if self._last_assign_error == INTERRUPTED and not last:
                     self.wait_new_chat(hwnd, group, title, text, project, files, tries + 1, on_sent, front=front)
                     return
+                if not self._last_assign_ok and (
+                    "파일이 없음" in self._last_assign_error
+                    or (last and self._last_assign_error == INTERRUPTED)
+                ):
+                    self.defer_assign_message(hwnd, group, text)
+                    return
                 if on_sent and self._last_assign_ok:
                     on_sent()
                 if tries and self._last_assign_ok:
@@ -15850,7 +15878,8 @@ class Manager(QMainWindow):
         selected, _why = find_saved_project(self.cfg.get("project_ids", {}).get(sid, {}), clean_project_title(name))
         return selected
 
-    def _assign_behind(self, hwnd: int, pid: str, message: str, files: list[str] | None = None) -> tuple[bool | None, str, str]:
+    def _assign_behind(self, hwnd: int, pid: str, message: str, files: list[str] | None = None,
+                       retry: bool = False) -> tuple[bool | None, str, str]:
         """창을 앞으로 안 꺼내고 프로젝트 새 대화에 보낸다(ISSUE-287·291, 뒤 스레드에서). (결과, 까닭, 주소).
         True = 보냄 · None = 안 보낸 것이 분명함(옛 길로 해도 됨) · False = 멈춤, 옛 길로 또 보내면 안 됨.
         파일이 없으면 클립보드·주소창을 안 쓰고, 파일이 있으면 attach_behind 로 잠깐만 붙여넣은 뒤 칩은 뒤에서 기다린다."""
@@ -15890,9 +15919,9 @@ class Manager(QMainWindow):
                 quiet_view.read(hwnd, lambda: find_input(hwnd), lambda r: bool(r))
             if not there(hwnd):
                 return None, "그사이 다른 화면으로 바뀜", ""
-            awhy = attach_behind(hwnd, files)
+            awhy = attach_behind(hwnd, files, timeout=30 if retry else 90)
             if awhy:
-                if awhy == NEED_FRONT:
+                if awhy in (NEED_FRONT, NOT_FRONT):
                     return None, _typing_why.get(hwnd) or "뒤에서 파일 첨부 못 함", ""
                 if _typing_interrupted.get(hwnd):
                     return False, INTERRUPTED, ""
@@ -15948,7 +15977,7 @@ class Manager(QMainWindow):
 
         def work() -> tuple[str | None, str]:   # 뒤 스레드에서 — 화면 것은 off_ui.on_ui 로만(ISSUE-244)
             if front != "yes":
-                done, why, url = (self._assign_behind(hwnd, selected[1], message, files=files) if selected else
+                done, why, url = (self._assign_behind(hwnd, selected[1], message, files=files, retry=retry) if selected else
                                   (None, "저장된 프로젝트 주소가 없거나 여럿", ""))
                 if done is not None:   # 보냈거나, 눌렀을 수 있음 — 옛 길로 또 보내지 않는다
                     return url, why

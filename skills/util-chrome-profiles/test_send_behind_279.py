@@ -137,7 +137,7 @@ def test_files_use_attach_behind_first(screen, monkeypatch, tmp_path):
     f = tmp_path / "a.png"
     f.write_bytes(b"img")
     attached = []
-    monkeypatch.setattr(cp, "attach_behind", lambda h, files: attached.extend(files) or "")
+    monkeypatch.setattr(cp, "attach_behind", lambda h, files, timeout=90: attached.extend(files) or "")
     mgr = _manager()
     assert mgr.reply_from_dashboard(22, TEXT, URL, files=[str(f)]) is True
     assert attached == [str(f)] and screen.sent == [TEXT] and not screen.old_way

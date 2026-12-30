@@ -369,12 +369,18 @@ class Clova:
         tabs_before = ({tab.get("id") for tab in cdp_tab.list_tabs()} if hasattr(t, "target_id") else None)
         t.events.clear()
         t.call("Network.enable")
+        t.js("window.__clovaNewNoteClickCount = 0; window.__clovaNewNoteClickProbe = e => {"
+             "if ((e.target.closest('button')?.innerText || '').trim() === '새 노트') window.__clovaNewNoteClickCount++; };"
+             "document.addEventListener('click', window.__clovaNewNoteClickProbe, true)", await_promise=False)
         if not self._click("새 노트"):
+            t.js("document.removeEventListener('click', window.__clovaNewNoteClickProbe, true)", await_promise=False)
             t.call("Network.disable")
             raise ClovaError("'새 노트' 단추를 확인한 뒤 누르려 했지만 사라졌어요(화면이 바뀜).")
         attach_until = time.time() + 8
         while time.time() < attach_until and not self._button_present("파일 첨부"):
             t.pump(0.25)
+        click_events = t.js("window.__clovaNewNoteClickCount || 0", await_promise=False)
+        t.js("document.removeEventListener('click', window.__clovaNewNoteClickProbe, true)", await_promise=False)
         if not self._button_present("파일 첨부"):
             href = t.js("location.pathname", await_promise=False) or "주소 확인 실패"
             try:
@@ -394,7 +400,8 @@ class Clova:
                         if event.get("method") == "Network.loadingFailed"
                         and event.get("params", {}).get("requestId") in request_ids]
             t.call("Network.disable")
-            request_detail = (f"새 기능 요청 {len(action_requests)}건, 응답 상태 {','.join(statuses) or '없음'}, "
+            request_detail = (f"DOM 클릭 이벤트 {click_events}건, 새 기능 요청 {len(action_requests)}건, "
+                              f"응답 상태 {','.join(statuses) or '없음'}, "
                               f"실패 {','.join(failures) or '없음'}")
             raise ClovaError(f"'새 노트'를 눌렀지만 '파일 첨부'가 나타나지 않았어요(주소 {href}, 새 탭 {new_tabs}개; {request_detail}).")
         dialog = t.js("(() => [...document.querySelectorAll('.MuiDialog-root,[role=dialog]')]"

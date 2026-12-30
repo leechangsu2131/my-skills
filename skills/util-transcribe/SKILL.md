@@ -48,7 +48,7 @@ python transcribe_file.py <녹음> --out <파일>
 - `.webm`은 데이터 폴더 안에서 m4a로 변환하고 원본 대비 길이 차가 2초 이내인지 확인한 다음 올린다. 파일 선택 전에 보이던 화면 문구를 기준으로 저장하고, 선택 뒤 새로 보인 거절 줄만 반환한다. `/recognition` 요청 시작 뒤에는 알림을 거절로 처리하지 않는다. 노트 목록은 검사하지 않는다. inbox의 원래 transcript 형식은 바꾸지 않는다.
 - 클로바 파일 길이 한도는 180분, 잔여 변환 시간은 `Clova.remaining()`에서 읽는다(→ `personal-knowledge-inbox/ISSUES.md` ISSUE-013).
 - `UnicodeDecodeError: 'cp949' codec can't decode byte ...` 또는 ffmpeg 결과의 stderr가 `None`이 됨 → `subprocess.run(text=True)`가 Windows 기본 cp949로 읽음 → 캡처 출력에 `encoding="utf-8", errors="replace"`를 지정한다(→ ISSUE-001).
-- `'새 노트'를 눌렀지만 '파일 첨부'가 나타나지 않았어요` → `_click()`이 돌려주는 참은 마우스 입력을 보냈다는 뜻일 뿐 화면 전환을 확인하지 않음 → 단추 준비를 기다리고, 클릭 뒤 파일 첨부·주소·새 탭·요청 여부를 확인해 기록한다. 홈의 목록 조회만 있고 새 화면·기능 요청이 없으면 클로바 화면 원인은 확인 전(짐작: 화면 쪽 클릭 이벤트가 처리되지 않음)(→ ISSUE-001).
+- `'새 노트'를 눌렀지만 '파일 첨부'가 나타나지 않았어요` → `_click()`의 참은 입력 전송만 뜻하고 DOM 클릭은 0건, 새 기능 요청도 0건 → 단추 준비를 기다리고 클릭 뒤 DOM 이벤트·파일 첨부·주소·새 탭·요청을 확인해 기록한다. CDP 입력이 DOM 클릭으로 이어지지 않은 것은 확인했지만 정확한 까닭은 확인 전(→ ISSUE-001).
 - 저장된 녹음의 상태가 `클로바 대기`인데 기록 계정이 현재 목록에 없음 → 대기 녹음은 계정 누락 검사를 건너뜀 → 계정 목록에 없다는 오류를 기록하고 다시 올리지 않는다(→ ISSUE-001).
 
 - `클로바 노트 전용 크롬에 네이버 로그인이 필요해요: python collect.py clova-login` → `Clova`를 로그인 인자 없이 직접 열면 기존 인증을 못 씀 → `personal-knowledge-inbox.collect.open_clova()`를 통해 연다(→ ISSUE-001).

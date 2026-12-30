@@ -770,9 +770,10 @@ async function scanAbsenceWorkQueueOnNeis({ monthStart, monthEnd }) {
                 const approvalStatus = text(valueAt(dataset, row, "atrzStsNm"), 30);
                 const approvalStatusCode = text(valueAt(dataset, row, "atrzStsCd"), 2);
                 const resubmitted = !absence && screen.kind === "체험학습신청서" && status === "접수취소" && ["미상신", "상신취소"].includes(approvalStatus);
-                const recalled = status === "접수" && approvalStatus === "상신취소";
-                const unsupportedCanceled = screen.kind !== "체험학습신청서" && status === "접수취소";
-                if (status !== "접수대기" && !(status === "접수" && ["미상신", "상신취소"].includes(approvalStatus)) && !resubmitted && !unsupportedCanceled) continue;
+                const recalled = screen.kind === "체험학습신청서" && status === "접수" && approvalStatus === "상신취소";
+                // 회수·접수취소 뒤의 움직임을 실제로 본 것은 체험학습 신청서뿐이다. 나머지는 숨기지 않고 직접 확인하라고만 알린다.
+                const unsupportedCanceled = screen.kind !== "체험학습신청서" && (status === "접수취소" || (status === "접수" && approvalStatus === "상신취소"));
+                if (status !== "접수대기" && !(status === "접수" && approvalStatus === "미상신") && !resubmitted && !recalled && !unsupportedCanceled) continue;
                 const applicationId = text(valueAt(dataset, row, screen.idColumn), 80);
                 if (!applicationId) {
                     skippedMissingId += 1;
@@ -1210,7 +1211,7 @@ function renderAbsenceWorkCandidates(items) {
     clearAbsenceSelectionButton.disabled = !items.some((item) => item.selectable);
 
     if (!items.length) {
-        actionStatus.textContent = "다시 온 체험학습 신청서, 접수대기·미상신·상신취소 건을 포함해 처리할 신청이 없습니다. 접수취소된 결석신고서와 체험학습 보고서는 나이스에서 직접 확인해 주세요.";
+        actionStatus.textContent = "처리할 신청이 없습니다. 접수대기·접수 후 미상신 건과, 다시 오거나 회수한 체험학습 신청서를 찾아보았습니다.";
         return;
     }
 
@@ -1254,8 +1255,9 @@ function renderAbsenceWorkCandidates(items) {
         const label = ofKind[0].kind_label || kind;
         groups.push([`${label} · 접수대기 · 접수 후 승인요청까지`, ofKind.filter((item) => item.status === "접수대기")]);
         groups.push([`${label} · 접수 · 미상신 · 승인요청 대상`, ofKind.filter((item) => item.status === "접수" && item.approval_status === "미상신")]);
-        groups.push([`${label} · 접수 · 상신취소 · 승인요청 대상`, ofKind.filter((item) => item.status === "접수" && item.approval_status === "상신취소")]);
-        if (kind !== "체험학습신청서") groups.push([`${label} · 접수취소 · 나이스에서 직접 확인`, ofKind.filter((item) => item.status === "접수취소")]);
+        const recalledRows = ofKind.filter((item) => item.status === "접수" && item.approval_status === "상신취소");
+        if (kind === "체험학습신청서") groups.push([`${label} · 회수한 것 · 승인요청 대상`, recalledRows]);
+        else groups.push([`${label} · 회수·접수취소한 것 · 나이스에서 직접 확인`, ofKind.filter((item) => item.status === "접수취소" || recalledRows.includes(item))]);
     }
     for (const [title, rows] of groups) {
         if (!rows.length) continue;

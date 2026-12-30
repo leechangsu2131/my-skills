@@ -370,7 +370,7 @@ def _merge_prompt(candidates: list[dict]) -> str:
 담당자·기한을 만들어 내지 마세요. 모든 본문 줄에는 시각 하나를 붙이세요.
 검증되지 않은 후보는 버리지 마세요. 이를 바탕으로 정리본에 쓰는 내용 끝에 [확인 필요]를 붙이고 확인 필요한 것에 둡니다.
 verified=false 후보는 프로그램이 확인한 시각이 없으므로 후보의 원래 time 값을 사용하지 마세요. 정리본에 넣을 때는 시각 자리에 '시각 확인 필요'라고 씁니다.
-분량이 빠듯하면 확인 필요한 것 5줄·더 논의할 것 8줄 한도 안에서 더 논의할 것부터 간결하게 줄이세요. 정함·이의 없이 넘어감·할 일은 빠뜨리지 마세요. 정한 것에는 명시적으로 정리된 결론만 두세요.
+분량이 빠듯하면 확인 필요한 것 10줄 안에서 더 논의할 것부터 간결하게 줄이세요. 정함·이의 없이 넘어감·할 일은 빠뜨리지 마세요. 정한 것에는 명시적으로 정리된 결론만 두세요.
 후보를 버리면 항목과 까닭을 점검 기록에 넣어야 하므로 출력 JSON에 "dropped":[{{"candidate":"내용","reason":"까닭"}}]도 포함하세요.
 출력은 JSON 객체만: {{"minutes":"Markdown 정리본","dropped":[...]}}. 절 제목은 정확히 `## 확인 필요한 것`, `## 정한 것`, `## 이의 없이 넘어감`, `## 할 일`, `## 더 논의할 것`을 씁니다. 각 내용 줄은 `- [HH:MM:SS] 내용` 형식으로 씁니다.
 후보:\n{json.dumps(candidates, ensure_ascii=False)}"""
@@ -433,7 +433,7 @@ def _materialize_candidate_times(markdown: str, numbered: list[dict]) -> str:
 
 
 def _cap_sections(markdown: str, removed: list[str] | None = None) -> str:
-    caps = {"확인 필요한 것": 5}
+    caps = {"확인 필요한 것": 10}
     parsed: list[tuple[str, str]] = []
     section = ""
     for line in markdown.splitlines():
@@ -444,9 +444,6 @@ def _cap_sections(markdown: str, removed: list[str] | None = None) -> str:
     for name, limit in caps.items():
         entries = [(i, line) for i, (part, line) in enumerate(parsed)
                    if part == name and ANY_BULLET.match(line)]
-        if name == "확인 필요한 것":
-            # Explicit decisions and follow-up actions survive a crowded section first.
-            entries.sort(key=lambda pair: (0 if re.search(r"결정|정하기로|하기로|담당|할 일|후속", pair[1]) else 1, pair[0]))
         keep.update(i for i, _ in entries[:limit])
     output = []
     for i, (part, line) in enumerate(parsed):
@@ -629,6 +626,7 @@ def _apply_review(markdown: str, answer: str, dropped: list[dict] | None = None,
     report = ["# 줄별 점검", "", "| 줄 | 결과 | 절 | 근거 시각 | 조치 |", "|---:|---|---|---|---|"]
     grouped: dict[str, list[str]] = {s: [] for s in SECTIONS}
     dropped_lines: list[tuple[str, str]] = []
+    decided_first = tasks_next = 0
     for n, (index, original, _, old_section) in enumerate(rows, 1):
         item = by_line.get(n, {})
         status = item.get("result") if item.get("result") in {"맞음", "틀림", "모름", "의견"} else "모름"
@@ -663,7 +661,8 @@ def _apply_review(markdown: str, answer: str, dropped: list[dict] | None = None,
                                                     if abs(_seconds(stamp) - _seconds(evidence)) <= 30)) if re.fullmatch(r"\d{1,2}:\d{2}:\d{2}", evidence) else ""
                 valid_evidence = (evidence in {stamp for stamp, _ in evidence_rows} and bool(fixed_words)
                                   and fixed_words in evidence_context)
-                stamp = f"[{evidence}]" if valid_evidence else "[시각 확인 필요]"
+                # 점검 AI 에게 원래 시각 앞뒤 글을 보여 주고 고친 문장이다 → 다른 근거가 없으면 원래 시각을 지킨다
+                stamp = f"[{evidence}]" if valid_evidence else (stamp_match.group(0) if stamp_match else "[시각 확인 필요]")
                 fix = re.sub(rf"^{STAMP}\s*", "", fix)
                 original = (prefix.group(0) if prefix else "") + stamp + " " + fix
                 action = "고침"
@@ -684,7 +683,15 @@ def _apply_review(markdown: str, answer: str, dropped: list[dict] | None = None,
                 action = "표시"
             if section != old_section:
                 action += f"·{section}로 이동"
-            grouped[section].append(original.strip())
+            # 한도에 밀리지 않게 정한 것 → 할 일 → 나머지 차례로 둔다(할 일이 많으면 결정이 밀려났다)
+            if section == "확인 필요한 것" and old_section in {"정한 것", "이의 없이 넘어감"}:
+                grouped[section].insert(decided_first, original.strip())
+                decided_first += 1
+            elif section == "확인 필요한 것" and old_section == "할 일":
+                grouped[section].insert(decided_first + tasks_next, original.strip())
+                tasks_next += 1
+            else:
+                grouped[section].append(original.strip())
         report.append(f"| {n} | {status} | {section} | {item.get('evidence') or ''} | {action} |")
     decision_placeholder = not grouped["정한 것"] and any(section == "정한 것" for section, _ in dropped_lines)
     if not grouped["정한 것"]:

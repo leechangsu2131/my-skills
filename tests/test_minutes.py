@@ -161,11 +161,11 @@ def test_transcript_is_published_before_summary_completion(tmp_path: Path):
 
 
 def test_cap_sections_limits_confirmation_but_keeps_unmerged_discussion():
-    draft = "## 확인 필요한 것\n" + "".join(f"- [00:00:0{i}] confirm\n" for i in range(1, 7))
+    draft = "## 확인 필요한 것\n" + "".join(f"- [00:00:{i:02}] confirm\n" for i in range(1, 13))
     draft += "## 정한 것\n- [00:00:07] decision\n## 더 논의할 것\n"
     draft += "".join(f"- [00:00:0{i}] discuss\n" for i in range(1, 10))
     result = minutes._cap_sections(draft)
-    assert result.count("confirm") == 5
+    assert result.count("confirm") == 10
     assert result.count("decision") == 1
     assert result.count("discuss") == 9
 

@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 import importlib.util
@@ -159,10 +160,10 @@ class MinutesTests(unittest.TestCase):
         self.assertIn("JSON 객체만 반환하세요", calls[1])
 
     def test_cap_records_every_removed_line(self):
-        draft = "## 확인 필요한 것\n" + "".join(f"- [{i:02}:00:00] 확인 {i}\n" for i in range(7))
+        draft = "## 확인 필요한 것\n" + "".join(f"- [{i:02}:00:00] 확인 {i}\n" for i in range(12))
         removed = []
         capped = minutes._cap_sections(draft, removed)
-        self.assertEqual(5, capped.count("- ["))
+        self.assertEqual(10, capped.count("- ["))
         self.assertEqual(2, len(removed))
 
     def test_candidate_reference_supplies_timestamp_and_canonical_heading(self):
@@ -234,6 +235,21 @@ class MinutesTests(unittest.TestCase):
         self.assertNotIn("설문 결과", final)
         self.assertIn("의견으로 판정되어 제외", report)
 
+    def test_lines_from_decisions_come_first_in_confirmation(self):
+        draft = "# 회의 정리\n\n## 확인 필요한 것\n- [00:01:00] 우산꽂이 자리\n## 정한 것\n- [00:02:00] 도서관을 연다.\n"
+        answer = '[{"line":1,"result":"모름","section":"확인 필요한 것"},{"line":2,"result":"모름","section":"확인 필요한 것"}]'
+        final, _ = minutes._apply_review(draft, answer)
+        self.assertLess(final.index("도서관을 연다"), final.index("우산꽂이 자리"))
+
+    def test_decision_survives_when_many_tasks_need_confirmation(self):
+        draft = ("# 회의 정리\n\n## 할 일\n" + "".join(f"- [00:01:{i:02}] 우산 {i}번을 옮긴다.\n" for i in range(12))
+                 + "## 이의 없이 넘어감\n- [00:02:00] 도서관을 연다.\n")
+        answer = json.dumps([{"line": i, "result": "모름", "section": "확인 필요한 것"} for i in range(1, 14)])
+        final, _ = minutes._apply_review(draft, answer)
+        kept = minutes._cap_sections(final)
+        self.assertIn("도서관을 연다", kept)
+        self.assertLess(kept.index("우산 0번"), kept.index("우산 1번"))
+
     def test_fixed_line_uses_only_nearby_transcript_evidence_time(self):
         draft = "# 회의 정리\n\n## 정한 것\n- [00:00:08] 잘못 적힌 줄.\n"
         transcript = "[00:00:08] 앞 문장.\n[00:00:19] 실제 고친 내용은 이 문장입니다.\n[00:05:00] 무관한 문장.\n"
@@ -241,7 +257,7 @@ class MinutesTests(unittest.TestCase):
         final, _ = minutes._apply_review(draft, answer, transcript=transcript)
         self.assertIn("[00:00:19] 실제 고친 내용", final)
         final, _ = minutes._apply_review(draft, answer.replace("00:00:19", "00:05:00"), transcript=transcript)
-        self.assertIn("[시각 확인 필요] 실제 고친 내용", final)
+        self.assertIn("[00:00:08] 실제 고친 내용", final)  # 무관한 근거 시각 대신 원래 시각을 지킨다
 
     def test_discussion_over_eight_is_combined_not_dropped(self):
         draft = "# 회의 정리\n\n## 더 논의할 것\n" + "\n".join(f"- [00:00:{i:02}] 안건 {i}." for i in range(9))

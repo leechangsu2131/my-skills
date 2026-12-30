@@ -78,7 +78,7 @@ def test_clova_upload_error_keeps_visible_message():
 
     client = clova.Clova.__new__(clova.Clova)
     client.t = Tab()
-    assert client._upload_error_text() == "이 파일 형식은 지원하지 않습니다."
+    assert client._upload_error_text([]) == "이 파일 형식은 지원하지 않습니다."
 
 
 def test_clova_upload_returns_rejection_without_waiting_for_timeout():
@@ -89,6 +89,7 @@ def test_clova_upload_returns_rejection_without_waiting_for_timeout():
 
     class Tab:
         def __init__(self):
+            self.line_calls = 0
             self.queue = [
                 {"method": "Page.fileChooserOpened", "params": {"backendNodeId": 9}},
                 None,
@@ -101,8 +102,11 @@ def test_clova_upload_returns_rejection_without_waiting_for_timeout():
         def clear(self): pass
         def next_event(self): return self.queue.pop(0)
         def js(self, script, await_promise=False):
-            if "document.querySelectorAll" in script:
-                return "이 파일 형식은 지원하지 않습니다."
+            if "createTreeWalker" in script:
+                self.line_calls += 1
+                return ["지원 파일 형식 안내"] if self.line_calls == 1 else ["지원 파일 형식 안내", "이 파일 형식은 지원하지 않습니다."]
+            if "role=alert" in script:
+                return ""
             return ""
 
     client = clova.Clova.__new__(clova.Clova)
@@ -110,6 +114,94 @@ def test_clova_upload_returns_rejection_without_waiting_for_timeout():
     client._click = lambda _label: True
     with pytest.raises(clova.ClovaError, match="이 파일 형식은 지원하지 않습니다"):
         client.upload(Path("unsupported.wav"), wait=30)
+
+
+def test_existing_upload_guide_and_note_list_failure_are_not_rejections():
+    clova_path = SCRIPT.parent / "clova.py"
+    clova_spec = importlib.util.spec_from_file_location("shared_clova_existing_text_test", clova_path)
+    clova = importlib.util.module_from_spec(clova_spec)
+    clova_spec.loader.exec_module(clova)
+
+    class Tab:
+        def js(self, script, await_promise=False):
+            return ["지원 파일 형식: m4a", "변환 실패"] if "createTreeWalker" in script else ""
+
+    client = clova.Clova.__new__(clova.Clova)
+    client.t = Tab()
+    assert client._upload_error_text(["지원 파일 형식: m4a", "변환 실패"]) == ""
+
+
+def test_upload_succeeds_with_guide_and_failed_note_already_visible():
+    clova_path = SCRIPT.parent / "clova.py"
+    clova_spec = importlib.util.spec_from_file_location("shared_clova_existing_upload_test", clova_path)
+    clova = importlib.util.module_from_spec(clova_spec)
+    clova_spec.loader.exec_module(clova)
+
+    class Tab:
+        def __init__(self):
+            self.queue = [
+                {"method": "Page.fileChooserOpened", "params": {"backendNodeId": 9}},
+                {"method": "Network.requestWillBeSent", "params": {"request": {"method": "POST", "url": "https://x/recognition"}}},
+                None,
+            ]
+            self.events = self
+
+        def goto(self, *_a, **_k): pass
+        def pump(self, *_a): pass
+        def call(self, *_a, **_k): pass
+        def clear(self): pass
+        def next_event(self): return self.queue.pop(0)
+        def js(self, script, await_promise=False):
+            if "location.href" in script:
+                return "https://clovanote.naver.com/note-detail/n123"
+            if "createTreeWalker" in script:
+                return ["지원 파일 형식 안내", "변환 실패"]
+            return ""
+
+    client = clova.Clova.__new__(clova.Clova)
+    client.t = Tab()
+    client._click = lambda _label: True
+    assert client.upload(Path("voice.wav"), wait=30) == "n123"
+
+
+def test_new_rejection_is_reported_but_started_request_alert_is_ignored():
+    clova_path = SCRIPT.parent / "clova.py"
+    clova_spec = importlib.util.spec_from_file_location("shared_clova_started_test", clova_path)
+    clova = importlib.util.module_from_spec(clova_spec)
+    clova_spec.loader.exec_module(clova)
+
+    class Tab:
+        def __init__(self, started):
+            self.started = started
+            self.line_calls = 0
+            self.queue = [{"method": "Page.fileChooserOpened", "params": {"backendNodeId": 9}}]
+            if started:
+                self.queue.append({"method": "Network.requestWillBeSent", "params": {"request": {"method": "POST", "url": "https://x/recognition"}}})
+            self.queue.append(None)
+            self.events = self
+
+        def goto(self, *_a, **_k): pass
+        def pump(self, *_a): pass
+        def call(self, *_a, **_k): pass
+        def clear(self): pass
+        def next_event(self): return self.queue.pop(0)
+        def js(self, script, await_promise=False):
+            if "location.href" in script:
+                return "https://clovanote.naver.com/note-detail/n123" if self.started else "https://clovanote.naver.com/"
+            if "createTreeWalker" in script:
+                self.line_calls += 1
+                return ["안내"] if self.line_calls == 1 else ["안내", "이 파일 형식은 지원하지 않습니다."]
+            if "role=alert" in script:
+                return "이 파일 형식은 지원하지 않습니다."
+            return ""
+
+    client = clova.Clova.__new__(clova.Clova)
+    client._click = lambda _label: True
+    client.t = Tab(False)
+    with pytest.raises(clova.ClovaError, match="지원하지 않습니다"):
+        client.upload(Path("bad.wav"), wait=30)
+    client.t = Tab(True)
+    assert client.upload(Path("ok.wav"), wait=30) == "n123"
 
 
 def test_first_upload_and_same_content_does_not_upload_again(tmp_path):
@@ -191,9 +283,41 @@ def test_unconfirmed_format_stops_before_upload(tmp_path, monkeypatch):
     audio.write_bytes(b"data")
     monkeypatch.setattr(tf, "audio_duration", lambda _path: 5)
     client = FakeClova()
-    with pytest.raises(ValueError, match="클로바 업로드 화면에서 확인한 형식"):
+    with pytest.raises(ValueError, match="python collect.py whisper"):
         run(audio, tmp_path, client)
     assert not client.uploads
+
+
+def test_upload_only_applies_duration_limit_to_every_format(tmp_path, monkeypatch):
+    audio = wav(tmp_path / "long.wav")
+    monkeypatch.setattr(tf, "audio_duration", lambda _path: 180 * 60 + 1)
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name=None: tmp_path / "data")
+    client = FakeClova()
+    with pytest.raises(ValueError, match="180분"):
+        tf.upload_only(audio, client=client, account=1)
+    assert not client.uploads
+
+
+def test_upload_only_replaces_a_failed_recorded_note_once(tmp_path, monkeypatch):
+    audio = wav(tmp_path / "retry.wav")
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name=None: tmp_path / "data")
+    ledger = tf._state_path()
+    tf._save_state(ledger, {tf._hash(audio): {"note_id": "failed-note", "account": 1}})
+    client = FakeClova(statuses=["FAIL"])
+    assert tf.upload_only(audio, client=client, account=1) == client.note_id
+    assert client.uploads == [audio.name]
+
+
+def test_name_matched_note_is_recorded_only_when_duration_matches(tmp_path):
+    audio = wav(tmp_path / "녹음 1.wav", seconds=10)
+    client = FakeClova()
+    client.note = lambda _note: {"noteInfo": {"audioDuration": 10_000}}
+    tf.transcript_with_client(audio, "same-name-note", client=client, account=2)
+    assert tf.lookup(audio)[0] == "same-name-note"
+
+    other = wav(tmp_path / "녹음 1-other.wav", seconds=20)
+    tf.transcript_with_client(other, "same-name-note", client=client, account=2)
+    assert tf.lookup(other) == (None, None)
 
 
 def test_cli_failure_has_nonzero_and_one_line_reason(tmp_path, capsys):

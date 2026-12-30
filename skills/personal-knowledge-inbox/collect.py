@@ -624,8 +624,6 @@ def whisper_text(audio: Path) -> Path:
 # ──────────────────────────── 명령 ────────────────────────────
 
 def open_clova(log=print, account: int = 1):
-    import sys
-    from pathlib import Path
     shared_dir = str(SKILLS / "util-transcribe")
     sys.path.insert(0, shared_dir)
     try:
@@ -689,6 +687,11 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
                 log(f"  안 올림({it['source']}): {it['error']}")
     openers = {1: factory} if callable(factory) else factory or {
         n: (lambda log, n=n: open_clova(log, n)) for n in clova_accounts()}
+    available = set(openers)
+    for it in recs:
+        if it["status"] == "클로바 변환 중" and it.get("account", 1) not in available:
+            it["error"] = f"기록된 계정{it.get('account', 1)}번이 현재 계정 목록에 없어요. PERSONAL_KNOWLEDGE_INBOX__NAVER 설정을 확인해 주세요."
+            log(f"클로바 노트 대기({it['source']}): {it['error']}")
     first = next(iter(openers))
     for n, opener in openers.items():
         waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)]
@@ -717,10 +720,10 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
         except Exception:  # noqa: BLE001 — 남은 시간을 못 읽으면 예전처럼 그냥 올려 본다
             left, refill = None, ""
         uploaded = False
-        import importlib.util as _importlib_util
         tf_path = SKILLS / "util-transcribe" / "transcribe_file.py"
-        tf_spec = _importlib_util.spec_from_file_location("my_skills_util_transcribe_file", tf_path)
-        tf = _importlib_util.module_from_spec(tf_spec); tf_spec.loader.exec_module(tf)
+        import importlib.util
+        tf_spec = importlib.util.spec_from_file_location("my_skills_util_transcribe_file", tf_path)
+        tf = importlib.util.module_from_spec(tf_spec); tf_spec.loader.exec_module(tf)
         for it in waiting:
             same = by_name.get(norm_stem(it["source"]))
             if it.get("path") and Path(it["path"]).is_file():
@@ -732,6 +735,13 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
             need = it.get("minutes")
             # 올리다 실패하면 클로바에 0분짜리 빈 노트가 남는다(2026-12-24) → '이미 올림'으로 보지 않고 한 번만 다시 올림
             same_state = c.status(same) if same else ""
+            if same and same_state in {"FAIL", "ERROR"}:
+                if it.get("failed_retry_used"):
+                    it["error"] = f"{who} 올리기·전사가 두 번 실패했어요 — python collect.py whisper 로 받아쓰세요"
+                    log(f"  {it['source']}: {it['error']}")
+                    continue
+                it["failed_retry_used"] = True
+                same = None
             if same and it.get("upload_tries") and not same.get("audioDuration") and same_state in {"FAIL", "ERROR"}:
                 if it["upload_tries"] > 1:
                     it["error"] = f"{who} 올리기가 두 번 실패해 빈 노트만 남음 — python collect.py whisper 로 받아쓰기"
@@ -1161,8 +1171,6 @@ def main(argv=None) -> int:
     if args.cmd == "schedule":
         return schedule(args.time)
     if args.cmd == "clova-login":
-        from pathlib import Path as _Path
-        import importlib.util as _importlib_util
         import clova as clova_mod  # The compatibility module exports the shared implementation.
         try:
             c = open_clova(account=args.account)

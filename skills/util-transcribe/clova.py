@@ -368,19 +368,20 @@ class Clova:
         try:
             if not self._click("파일 첨부"):
                 raise ClovaError("'파일 첨부' 단추를 못 찾았어요(화면이 바뀌었을 수 있음).")
+            before = self._upload_visible_lines()
             end, chose, started = time.time() + wait, False, False
             while time.time() < end:
                 m = t.next_event()
                 if not m:
                     if chose:
-                        message = self._upload_error_text()
+                        message = "" if started else self._upload_error_text(before)
                         if message:
                             raise ClovaError(message[:300])
                         href = t.js("location.href", await_promise=False) or ""
                         if started and re.search(r"note-detail/([^/?#]+)", href):
                             break
                     if not chose and time.time() > end - wait + 15:
-                        raise ClovaError("\uD30C\uC77C \uACE0\uB974\uAE30 \uCC3D\uC774 \uC5F4\uB9AC\uC9C0 \uC54A\uC558\uC5B4\uC694.")
+                        raise ClovaError("파일 고르기 창이 열리지 않았어요.")
                     continue
                 if m.get("method") == "Page.fileChooserOpened" and not chose:
                     t.call("DOM.setFileInputFiles", {"backendNodeId": m["params"]["backendNodeId"], "files": [str(audio)]})
@@ -398,17 +399,39 @@ class Clova:
             raise ClovaError("올리기가 끝나지 않았어요(시간 초과 또는 화면 변화).")
         return m.group(1)
 
-    def _upload_error_text(self) -> str:
-        """Read a visible Clova alert or rejection line without paraphrasing it."""
+    def _upload_visible_lines(self) -> list[str]:
+        """업로드 전 화면에서 보이는 줄을 기록하되 노트 목록은 제외한다."""
         script = """(() => {
           const visible = e => !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length));
-          const alert = [...document.querySelectorAll('[role=alert], [role=status], .MuiSnackbar-root, [class*=toast]')]
-            .filter(visible).map(e => (e.innerText || e.textContent || '').trim()).find(Boolean);
-          return alert || (document.body ? document.body.innerText : '');
+          const excluded = [...document.querySelectorAll('nav, aside, [role=list], [role=tree], [class*=note-list], [class*=NoteList], [class*=sidebar]')]
+            .filter(visible);
+          for (const a of document.querySelectorAll('a[href*="note-detail/"]')) {
+            let row = a;
+            for (let i = 0; i < 3 && row && row !== document.body; i++, row = row.parentElement) excluded.push(row);
+          }
+          const insideExcluded = e => excluded.some(x => x === e || x.contains(e));
+          const out = [], walker = document.createTreeWalker(document.body || document, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            const node = walker.currentNode, parent = node.parentElement;
+            if (!parent || insideExcluded(parent) || !visible(parent)) continue;
+            const line = (node.nodeValue || '').trim();
+            if (line) out.push(line);
+          }
+          return out;
         })()"""
         text = self.t.js(script, await_promise=False) or ""
-        for line in (part.strip() for part in text.splitlines()):
+        if isinstance(text, list):
+            return list(dict.fromkeys(str(part).strip() for part in text if str(part).strip()))
+        return list(dict.fromkeys(part.strip() for part in str(text).splitlines() if part.strip()))
+
+    def _upload_error_text(self, before: list[str] | None = None) -> str:
+        """고른 뒤 새로 나타난 알림·거절 줄만 그대로 반환한다."""
+        lines = self._upload_visible_lines()
+        old = set(before or [])
+        alerts = self.t.js("(() => { const hidden = [...document.querySelectorAll('nav, aside, [role=list], [role=tree], [class*=note-list], [class*=NoteList], [class*=sidebar]')]; for (const a of document.querySelectorAll('a[href*=\"note-detail/\"]')) { let row = a; for (let i = 0; i < 3 && row && row !== document.body; i++, row = row.parentElement) hidden.push(row); } return [...document.querySelectorAll('[role=alert], [role=status], .MuiSnackbar-root, [class*=toast]')].filter(e => (e.offsetWidth || e.offsetHeight || e.getClientRects().length) && !hidden.some(x => x === e || x.contains(e))).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean).join('\\n'); })()", await_promise=False) or ""
+        candidates = list(dict.fromkeys([*(s.strip() for s in str(alerts).splitlines() if s.strip() and s.strip() not in old), *(line for line in lines if line not in old)]))
+        for line in candidates:
             if line and any(word in line for word in
-                    ("\uC9C0\uC6D0\uD558\uC9C0", "\uC5C5\uB85C\uB4DC\uD560 \uC218", "\uD30C\uC77C \uD06C\uAE30", "\uD30C\uC77C \uAE38\uC774", "\uD30C\uC77C \uD615\uC2DD", "\uC624\uB958", "\uC2E4\uD328", "\uC81C\uD55C")):
+                    ("지원하지", "업로드할 수", "파일 크기", "파일 길이", "파일 형식", "오류", "실패", "제한")):
                 return line
         return ""

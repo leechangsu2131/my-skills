@@ -672,9 +672,9 @@ test('접수·상신취소는 승인요청 대상으로 표시하고 완료·진
   assert.equal(found[0].row_note, '회수한 것');
 });
 
-test('접수취소 보고서는 결재 상태와 관계없이 표시하되 고를 수 없다고 알린다', async () => {
+for (const [status, approval] of [['접수취소', '미상신'], ['접수취소', '상신취소'], ['접수', '상신취소']]) test(`${status}·${approval} 보고서는 표시하되 고를 수 없다고 알린다`, async () => {
   const { get, context } = await load();
-  const row = { ousExperLrnRltId: 'report-cancelled', eduActPrcsStsNm: '접수취소', atrzStsNm: '미상신', experLrnBgngDt: '20261010', experLrnEndDt: '20261010', stuFlnm: '학생A' };
+  const row = { ousExperLrnRltId: 'report-cancelled', eduActPrcsStsNm: status, atrzStsNm: approval, experLrnBgngDt: '20261010', experLrnEndDt: '20261010', stuFlnm: '학생A' };
   const dataset = { getRowCount: () => 1, getValue: (_row, column) => row[column] };
   const apps = [
     { app: { id: 'edu/sa/eds/eaa/ae/eds_eaaae03_m01' }, lookup: (name) => name === 'btnSearch' ? { click() {} } : name === 'dsStdntListForAbe' ? { getRowCount: () => 0 } : { getRowCount: () => 0 } },

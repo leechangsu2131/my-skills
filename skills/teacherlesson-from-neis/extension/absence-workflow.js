@@ -4,7 +4,8 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
     function isEligibleAbsenceWorkRow(row) {
         return Boolean(row && (row.status === "접수대기"
             || (row.status === "접수취소" && row.kind === "체험학습신청서" && ["미상신", "상신취소"].includes(row.approval_status))
-            || (row.status === "접수" && ["미상신", "상신취소"].includes(row.approval_status))));
+            || (row.status === "접수" && (row.approval_status === "미상신"
+                || (row.kind === "체험학습신청서" && row.approval_status === "상신취소")))));
     }
     function hasSubmittedApprovalCode(row) {
         return Boolean(row && ["1", "4"].includes(row.approval_status_code));

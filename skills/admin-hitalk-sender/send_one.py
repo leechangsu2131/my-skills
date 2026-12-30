@@ -132,7 +132,8 @@ class Screen:
 
     def _rows(self) -> list:
         rows = [el for el in self.d.find_elements(CSS, ".profile-info-wrap")
-                if el.is_displayed() and el.text.strip()]
+                if el.is_displayed() and el.text.strip()
+                and not el.find_elements(XPATH, "ancestor-or-self::*[contains(@class,'chatting-top-wrap')]")]
         if rows:
             return rows
         return [el for el in self.d.find_elements(CSS, "ul li")
@@ -140,20 +141,14 @@ class Screen:
                 and not el.find_elements(CSS, "li")
                 and not el.find_elements(XPATH, "ancestor-or-self::*[contains(@class,'chatting-top-wrap')]")]
 
-    def rooms(self, name: str = "") -> list[tuple[str, object]]:
+    def rooms(self) -> list[tuple[str, object]]:
         out = []
         for row in self._rows():
             title = " ".join(self._text(row, ".name").split())
             if not title:
                 lines = [" ".join(line.split()) for line in row.text.splitlines() if line.strip()]
-                if name:
-                    candidates = [line for line in lines if classify(line, name) in ("parent", "student", "unsure")]
-                    if len(candidates) > 1:
-                        raise Blocked("room_title", "한 행에 방 제목 모양의 줄이 둘입니다. 보내지 않았습니다.")
-                    if candidates:
-                        title = candidates[0]
-                if not title:
-                    title = (self._text(row, ".profile-text-wrap") or row.text.strip()).splitlines()[0].strip()
+                lines = [line for line in lines if not re.fullmatch(r"\d+", line)]
+                title = lines[0] if lines else ""
             out.append((title, row))
         return out
 
@@ -164,11 +159,9 @@ class Screen:
         self.d.execute_script("arguments[0].scrollIntoView({block:'center'});", row)
         row.click()
 
-    def header(self, room: str = "") -> str:
-        selectors = (".chatting-top-wrap .chatting-opponent-info p",
-                     ".chatting-opponent-info p",
-                     "p.min-w-0.shrink.truncate.font-bold.text-leading-b1.text-text-default")
-        student = re.split(r"\s+학부모", room, maxsplit=1)[0] if room else ""
+    def header(self) -> str:
+        old_selectors = (".chatting-top-wrap .chatting-opponent-info p", ".chatting-opponent-info p")
+        selectors = (*old_selectors, "p.min-w-0.shrink.truncate.font-bold.text-leading-b1.text-text-default")
         candidates = []
         seen = set()
         for selector in selectors:
@@ -182,12 +175,18 @@ class Screen:
                 if el.find_elements(XPATH, "ancestor-or-self::ul"):
                     continue
                 value = " ".join(el.text.split())
-                if student and classify(squash(value), student) != "parent":
-                    continue
-                candidates.append(value)
+                if re.fullmatch(rf".+\s+{PARENT}\s*\(.*\)", value):
+                    candidates.append(value)
         if len(candidates) > 1:
             raise Blocked("header_candidates", "방 제목 모양의 머리글 후보가 둘 이상입니다. 보내지 않았습니다.")
-        return candidates[0] if candidates else ""
+        if candidates:
+            return candidates[0]
+        # 확인된 새 선택자에 제목 모양이 없을 때는 원래 선택자의 글을 그대로 돌려준다.
+        for selector in old_selectors:
+            for el in self.d.find_elements(CSS, selector):
+                if el.is_displayed() and el.text.strip():
+                    return " ".join(el.text.splitlines()[0].split())
+        return ""
 
     def draft(self) -> str | None:
         box = hs.find_chat_input(self.d)
@@ -324,7 +323,7 @@ def wait_for(check, seconds: float) -> bool:
 
 
 def in_room(screen, room: str) -> bool:
-    return squash(screen.header(room)) == squash(room)
+    return squash(screen.header()) == squash(room)
 
 
 def fill(screen, name: str, body: str, again: bool = False) -> dict:
@@ -343,9 +342,9 @@ def fill(screen, name: str, body: str, again: bool = False) -> dict:
 
     if not screen.search(name):
         raise Blocked("no_search", "하이톡 검색칸이 안 보입니다. 하이클래스에 로그인하고 하이톡 화면을 열어 주세요.")
-    rooms = screen.rooms(name)
+    rooms = screen.rooms()
     time.sleep(SETTLE)                       # 늦게 뜨는 검색 결과가 있으면 다시 읽어서 잡는다
-    rooms = screen.rooms(name)
+    rooms = screen.rooms()
     title, row = rooms[pick_room([t for t, _ in rooms], name)]
     screen.open(row)
     if not wait_for(lambda: in_room(screen, title), WAIT_HEADER):
@@ -386,7 +385,7 @@ def send(screen, confirm: str) -> dict:
         refuse_repeat(state["key"])
 
     def check():
-        titles = [t for t, _ in screen.rooms(state["student"])]
+        titles = [t for t, _ in screen.rooms()]
         try:                                 # 그새 별명이 다른 학부모가 더 보여도 멈춘다
             same = squash(titles[pick_room(titles, state["student"])]) == squash(room)
         except Blocked:
@@ -455,30 +454,39 @@ def candidate_ports() -> list[int]:
 def open_screen() -> Screen:
     if hs.SELENIUM_IMPORT_ERROR is not None:
         raise Blocked("no_selenium", f'selenium이 없습니다: python -m pip install -r "{hs.REQUIREMENTS_PATH}"')
-    reachable = False
+    attempts = []
     for port in candidate_ports():
         try:
             socket.create_connection(("localhost", port), timeout=0.4).close()
-            reachable = True
         except OSError:
+            attempts.append(f"{port}: 연결할 수 없음")
             continue
         try:
-            driver = hs.attach(port)
+            # attach() 가 내는 진행 글이 결과 JSON에 섞이지 않게 한다.
+            with contextlib.redirect_stdout(io.StringIO()):
+                driver = hs.attach(port)
             targets = driver.execute_cdp_cmd("Target.getTargets", {})["targetInfos"]
             tabs = [t for t in targets if t.get("type") == "page" and "hitalk" in t.get("url", "").lower()]
-            if len(tabs) != 1:
+            if len(tabs) > 1:
+                raise Blocked("no_tab", f"{port}: 하이톡 탭이 {len(tabs)}개라 어느 탭인지 정하지 못했습니다. 하나만 남겨 주세요.")
+            if not tabs:
+                attempts.append(f"{port}: 하이톡 탭 없음")
                 continue
             handle = "CDwindow-" + tabs[0]["targetId"]
             if handle not in driver.window_handles:
+                attempts.append(f"{port}: 하이톡 탭 핸들을 찾지 못함")
                 continue
             if driver.current_window_handle != handle:
                 driver.switch_to.window(handle)
             return Screen(driver)
-        except Exception:
+        except Blocked:
+            raise
+        except (Exception, SystemExit) as e:
+            attempts.append(f"{port}: attach/탭 확인 실패({type(e).__name__})")
             continue
-    if not reachable:
-        raise Blocked("no_chrome", "하이톡 크롬이 없습니다. 이미 로그인된 크롬을 열어 주세요.")
-    raise Blocked("no_tab", "로그인된 크롬에서 하이톡 탭 하나를 열어 주세요.")
+    if not attempts or all("연결할 수 없음" in item for item in attempts):
+        raise Blocked("no_chrome", "하이톡 크롬이 없습니다. launch_chrome_hiclass.bat 으로 이미 로그인된 크롬을 열어 주세요.")
+    raise Blocked("no_tab", "하이톡 크롬 확인 실패 — " + "; ".join(attempts) + ". 로그인된 크롬에서 하이톡 탭 하나를 열어 주세요.")
 
 
 def main(argv: list[str] | None = None, screen_factory=open_screen) -> int:

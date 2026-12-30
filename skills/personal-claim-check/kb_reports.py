@@ -5,6 +5,7 @@ import argparse
 import base64
 import csv
 import os
+import json
 import re
 import sys
 import time
@@ -20,6 +21,7 @@ BASE = "https://rc.kbsec.com"
 ALLOWED_HOSTS = {"rc.kbsec.com", "rcv.kbsec.com", "rdata.kbsec.com"}
 CSV_FIELDS = ["documentid", "날짜", "제목", "쓴 사람", "종목", "갈래", "목표가", "의견", "목록주소"]
 MAX_BUNDLE_WORDS = 450_000
+INITIAL_BUNDLE_DATE = "2026-12-30"
 
 
 class KBLoginBlocked(RuntimeError):
@@ -312,10 +314,24 @@ def get_pdfs(items: list[dict], limit: int = 20, pause: float = 2.0, failures: l
     return count
 
 
-def bundle_pdfs(days: int = 7, include_daily: bool = False) -> list[Path]:
+def bundle_pdfs(days: int = 7, include_daily: bool = False, since_last: bool = False) -> list[Path]:
     from pypdf import PdfReader
 
     root = app_data() / "pdf"
+    state_path = app_data() / "bundle_state.json"
+    last_date = INITIAL_BUNDLE_DATE
+    baseline_date = INITIAL_BUNDLE_DATE
+    bundled_ids: set[str] = set()
+    if since_last and state_path.is_file():
+        try:
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            last_date = max(last_date, str(saved.get("last_bundle_date", INITIAL_BUNDLE_DATE)))
+            date.fromisoformat(last_date)
+            baseline_date = str(saved.get("baseline_date", INITIAL_BUNDLE_DATE))
+            date.fromisoformat(baseline_date)
+            bundled_ids = {str(value) for value in saved.get("bundled_ids", [])}
+        except (ValueError, TypeError, json.JSONDecodeError):
+            raise RuntimeError(f"묶음 기준 날짜를 읽을 수 없습니다: {state_path}")
     metadata: dict[str, dict[str, str]] = {}
     cutoff = date.today() - timedelta(days=days - 1)
     index = app_data() / "목록.csv"
@@ -326,17 +342,26 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False) -> list[Path]:
     outputs = []
     excluded_rows = []
     excluded_ids = set()
+    included_dates: list[str] = []
+    included_ids: set[str] = set()
     for folder in sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []:
         bundles: list[list[str]] = [[]]
         bundle_words = 0
         for pdf in sorted(folder.glob("*.pdf")):
             day = pdf.stem.partition("_")[0]
+            title, _, doc_id = pdf.stem.partition("_")[2].rpartition("__")
             try:
-                if date.fromisoformat(day) < cutoff:
+                report_date = date.fromisoformat(day)
+                if since_last:
+                    if report_date <= date.fromisoformat(baseline_date) or report_date < date.fromisoformat(last_date) or (
+                        report_date == date.fromisoformat(last_date)
+                        and doc_id in bundled_ids
+                    ):
+                        continue
+                elif report_date < cutoff:
                     continue
             except ValueError:
                 continue
-            title, _, doc_id = pdf.stem.partition("_")[2].rpartition("__")
             row = metadata.get(doc_id, {})
             exclusion = bundle_exclusion_reason(row, include_daily=include_daily)
             if exclusion:
@@ -368,10 +393,19 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False) -> list[Path]:
             )
             bundles[-1].extend(article)
             bundle_words += word_count
+            included_dates.append(day)
+            included_ids.add(doc_id)
         nonempty = [chunks for chunks in bundles if chunks]
         for number, chunks in enumerate(nonempty, 1):
             suffix = f"_{number:02d}" if len(nonempty) > 1 else ""
-            target = app_data() / f"{safe_filename(folder.name)}{suffix}.md"
+            date_suffix = f"_{date.today().isoformat()}" if since_last else ""
+            stem = f"{safe_filename(folder.name)}{date_suffix}{suffix}"
+            target = app_data() / f"{stem}.md"
+            if since_last and target.exists():
+                part = 2
+                while (app_data() / f"{stem}_추가{part:02d}.md").exists():
+                    part += 1
+                target = app_data() / f"{stem}_추가{part:02d}.md"
             target.write_text("".join(chunks), encoding="utf-8")
             outputs.append(target)
     for doc_id, row in metadata.items():
@@ -393,6 +427,13 @@ def bundle_pdfs(days: int = 7, include_daily: bool = False) -> list[Path]:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(excluded_rows)
+    if since_last:
+        newest = max(included_dates, default=last_date)
+        state_path.write_text(json.dumps({
+            "baseline_date": INITIAL_BUNDLE_DATE,
+            "last_bundle_date": newest,
+            "bundled_ids": sorted(bundled_ids | included_ids),
+        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return outputs
 
 
@@ -412,10 +453,11 @@ def main() -> int:
     bundle = subs.add_parser("bundle")
     bundle.add_argument("--days", type=int, default=7)
     bundle.add_argument("--include-daily", action="store_true", help="날짜별 KB 데일리도 묶음에 포함")
+    bundle.add_argument("--since-last", action="store_true", help="2026-12-30 묶음 이후의 새 보고서만 날짜가 붙은 파일로 묶음")
     args = parser.parse_args()
     try:
         if args.command == "bundle":
-            for path in bundle_pdfs(args.days, include_daily=args.include_daily):
+            for path in bundle_pdfs(args.days, include_daily=args.include_daily, since_last=args.since_last):
                 content = path.read_text(encoding="utf-8")
                 chars = sum(map(int, re.findall(r"추출 글자 수: (\d+)", content)))
                 words = sum(map(int, re.findall(r"낱말 수: (\d+)", content)))

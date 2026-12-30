@@ -72,7 +72,10 @@ python claimcheck.py after    prices.csv --col ^GSPC --when "c <= peak(c)*0.9" -
 python claimcheck.py report   "결과폴더" "https://…/report.pdf" --grep "moat|margin"
 ```
 
-**KB증권 새 보고서**("KB 새 보고서 받아 와"): `C:\Python313\python.exe -X utf8 kb_reports.py get --days 30 --limit 300` → `… bundle --days 30`. 목록은 문서 번호로 중복을 거르고 이미 받은 PDF는 건너뛴다. 갈래별 글 묶음은 `내 문서\my-skills-data\personal-claim-check\KB리서치` 에 둔다. 기본 묶음은 `시황코멘트` 갈래의 모닝·장마감 코멘트와 날짜형 `KB데일리`를 빼며, 뺀 제목·날짜·갈래·이유는 `번들_제외목록.csv` 에 쓴다. `--include-daily` 는 날짜별 KB 데일리를 넣을 때만 쓴다. 소스 하나가 45만 낱말에 닿으면 갈래 안에서 번호를 붙여 나눈다. 원본 PDF 는 건드리지 않는다. 보고서는 저작물이라 선생님 개인의 비공개 NotebookLM 에서만 다루고, 공유 링크를 만들거나 다른 곳에 올리지 않는다. 업로드는 util-notebooklm 에서 선생님 계정과 연결된 브라우저가 확인되고 자동 업로드 경로가 있을 때만 한다. 계정·연결이 확인되지 않거나 로그인·본인 확인을 요구하면 멈추고 상태를 보고한다. 현재 util-notebooklm 은 업로드 API 를 제공하지 않는다.
+**KB증권 새 보고서**("KB 새 보고서 받아 와"): 차례대로 받기 → 새것 묶기 → 올리기.
+1. 받기: `C:\Python313\python.exe -X utf8 kb_reports.py get --days 30 --limit 300` (목록은 문서 번호로 중복을 거르고 이미 받은 PDF 는 건너뜀).
+2. 새것 묶기: `C:\Python313\python.exe -X utf8 kb_reports.py bundle --since-last`. 2026-12-30 묶음까지 이미 올린 것으로 보고, 그 날짜 뒤 보고서만 `갈래_YYYY-MM-DD.md` 로 만든다. 묶음 기준은 데이터 폴더 `bundle_state.json` 에 기록한다. 기본으로 `시황코멘트` 갈래의 모닝·장마감 코멘트와 날짜형 `KB데일리`는 빼며, 뺀 제목·날짜·갈래·이유는 `번들_제외목록.csv` 에 쓴다. `--include-daily` 는 날짜별 KB 데일리를 넣을 때만 쓴다. 소스 하나가 45만 낱말에 닿으면 갈래 안에서 번호를 붙여 나눈다. 원본 PDF 는 건드리지 않는다.
+3. 올리기: 먼저 `C:\Python313\python.exe -X utf8 ..\util-notebooklm\nb_upload.py --title "KB 리서치 2026-12" --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --check` 로 계정·노트북·기존 소스 4개·공유 `제한됨`을 읽기 확인한다. 중앙 `.env` 에 계정 주소가 없을 때만 `--account <주소>` 를 실행 인자로 준다. 새 묶음 파일을 같은 명령의 `--check` 뒤에 붙이지 않고, 다음 실행에서 `--check` 를 빼고 파일 경로로 넘긴다. 예: `... nb_upload.py --title "KB 리서치 2026-12" --account-env UTIL_NOTEBOOKLM__ACCOUNT "내 문서\my-skills-data\personal-claim-check\KB리서치\산업_기업_2026-12-31.md"`. 파일명 중복·계정 불일치·공유가 제한됨이 아니면 멈춘다. 보고서는 저작물이라 선생님 개인의 비공개 NotebookLM 에서만 다루고 공유 링크를 만들거나 다른 곳에 올리지 않는다.
 
 **새 공개 보고서 받아 와**: `C:\Python313\python.exe -X utf8 open_reports.py get --days 30 --limit 60` → `… bundle --days 30`. 목록만은 `list --days 30`. PDF와 글 묶음, `목록.csv` 는 `내 문서\my-skills-data\personal-claim-check\공개보고서` 에 둔다. `report-hunting.md` 표의 자동 수집 가능 여부를 먼저 따른다. 막힌 곳은 건너뛰고 계속한다. 한국은행은 RSS·원문 링크만 모으고 PDF는 직접 링크에서 연다. 국제금융센터·한경·네이버·미래에셋·금융연구원은 손으로 본다. 내려받은 자료는 혼자 읽고, 저장소나 볼트에는 두지 않는다.
 

@@ -209,7 +209,9 @@ def get_pdfs(items: list[dict], limit: int = 20, pause: float = 2.0) -> int:
         page = context.new_page()
         page.route("**/*", _guard_route)
         _open_report_list(page, context, state)
-        for item in items[:limit]:
+        for item in items:
+            if count >= limit:
+                break
             folder = safe_filename(str(item.get("갈래", "기타")).split(" / ")[0])
             target = app_data() / "pdf" / folder / document_filename(
                 str(item.get("날짜", "")), str(item.get("제목", "report")), str(item.get("documentid", "unknown"))
@@ -269,13 +271,13 @@ def bundle_pdfs(days: int = 7) -> list[Path]:
     from pypdf import PdfReader
 
     root = app_data() / "pdf"
-    metadata: dict[tuple[str, str], dict[str, str]] = {}
+    metadata: dict[str, dict[str, str]] = {}
     cutoff = date.today() - timedelta(days=days - 1)
     index = app_data() / "목록.csv"
     if index.is_file():
         with index.open("r", encoding="utf-8-sig", newline="") as f:
             for row in csv.DictReader(f):
-                metadata[(row.get("날짜", ""), safe_filename(row.get("제목", "")))] = row
+                metadata[safe_filename(row.get("documentid", ""))] = row
     outputs = []
     for folder in sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []:
         chunks = []
@@ -287,8 +289,8 @@ def bundle_pdfs(days: int = 7) -> list[Path]:
             except ValueError:
                 continue
             reader = PdfReader(str(pdf))
-            _, _, title = pdf.stem.partition("_")
-            row = metadata.get((day, title), {})
+            title, _, doc_id = pdf.stem.partition("_")[2].rpartition("__")
+            row = metadata.get(doc_id, {})
             chunks.append(
                 f"# {row.get('제목') or title or pdf.stem}\n\n"
                 f"- 날짜: {row.get('날짜', day)}\n- 쓴 사람: {row.get('쓴 사람', '확인 안 됨')}\n"
@@ -345,7 +347,8 @@ def main() -> int:
             return 0
         if args.match:
             items = [item for item in items if args.match.casefold() in item["제목"].casefold()]
-        print(f"대상 {min(len(items), args.limit)}건")
+        append_csv(items, app_data() / "목록.csv")
+        print(f"기간 안 {len(items)}건, 새로 받는 상한 {args.limit}건")
         saved = get_pdfs(items, args.limit)
         print(f"PDF 저장 {saved}건")
     except (RuntimeError, PlaywrightError) as exc:

@@ -46,7 +46,7 @@ SKILLS = SKILL_DIR.parent
 sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir, documents_dir, env_values, load_env  # noqa: E402
 
-AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac"}
+AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac", ".webm"}
 TEXT_EXT = {".txt", ".docx"}
 SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording",
                      "그림책 ")   # 아기에게 읽어 준 책 — personal-storybook-reader 가 쓴다
@@ -624,7 +624,12 @@ def whisper_text(audio: Path) -> Path:
 # ──────────────────────────── 명령 ────────────────────────────
 
 def open_clova(log=print, account: int = 1):
-    import clova as clova_mod  # 크롬·websockets 는 필요할 때만
+    shared_dir = str(SKILLS / "util-transcribe")
+    sys.path.insert(0, shared_dir)
+    try:
+        import clova as clova_mod  # 크롬·websockets 는 필요할 때만
+    finally:
+        sys.path.remove(shared_dir)
     profile = data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
     c = clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1])
     try:
@@ -682,9 +687,16 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
                 log(f"  안 올림({it['source']}): {it['error']}")
     openers = {1: factory} if callable(factory) else factory or {
         n: (lambda log, n=n: open_clova(log, n)) for n in clova_accounts()}
+    available = set(openers)
+    for it in recs:
+        if (it["status"] == "클로바 변환 중" and it.get("account", 1) not in available
+                or it["status"] == "클로바 대기" and it.get("account") is not None and it["account"] not in available):
+            it["error"] = f"기록된 계정{it.get('account', 1)}번이 현재 계정 목록에 없어요. PERSONAL_KNOWLEDGE_INBOX__NAVER 설정을 확인해 주세요."
+            log(f"클로바 노트 대기({it['source']}): {it['error']}")
     first = next(iter(openers))
     for n, opener in openers.items():
-        waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)]
+        waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)
+                   and (it.get("account") is None or it["account"] in available)]
         mine = [it for it in recs if it["status"] == "클로바 변환 중" and it.get("account", 1) == n]
         if waiting or mine or (app_notes and n == first):
             _clova_account(st, n, opener, waiting, mine, log, app_notes and n == first, wait_minutes)
@@ -703,15 +715,42 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
         return
     try:
         notes = c.recent_notes()
-        by_name = {norm_stem(x.get("noteName", "")): x for x in notes}
+        # 이름이 같은 노트가 여럿이면 소리가 든 노트를 고른다(길이 0 인 빈 노트가 가리지 않게)
+        by_name = {norm_stem(x.get("noteName", "")): x for x in sorted(notes, key=lambda x: bool(x.get("audioDuration")))}
         try:
             left, refill = c.remaining()
         except Exception:  # noqa: BLE001 — 남은 시간을 못 읽으면 예전처럼 그냥 올려 본다
             left, refill = None, ""
         uploaded = False
+        tf_path = SKILLS / "util-transcribe" / "transcribe_file.py"
+        import importlib.util
+        tf_spec = importlib.util.spec_from_file_location("my_skills_util_transcribe_file", tf_path)
+        tf = importlib.util.module_from_spec(tf_spec); tf_spec.loader.exec_module(tf)
         for it in waiting:
             same = by_name.get(norm_stem(it["source"]))
+            if it.get("path") and Path(it["path"]).is_file():
+                saved_id, saved_account = tf.lookup(Path(it["path"]))
+                if saved_id:
+                    if saved_account is not None and saved_account != n:
+                        continue
+                    same = next((x for x in notes if x.get("noteId") == saved_id), {"noteId": saved_id, "audioDuration": 1})
             need = it.get("minutes")
+            # 올리다 실패하면 클로바에 0분짜리 빈 노트가 남는다(2026-12-24) → '이미 올림'으로 보지 않고 한 번만 다시 올림
+            same_state = c.status(same) if same else ""
+            if same and same_state in {"FAIL", "ERROR"}:
+                if it.get("failed_retry_used"):
+                    it["error"] = f"{who} 올리기·전사가 두 번 실패했어요 — python collect.py whisper 로 받아쓰세요"
+                    log(f"  {it['source']}: {it['error']}")
+                    continue
+                it["failed_retry_used"] = True
+                same = None
+            if same and it.get("upload_tries") and not same.get("audioDuration") and same_state in {"FAIL", "ERROR"}:
+                if it["upload_tries"] > 1:
+                    it["error"] = f"{who} 올리기가 두 번 실패해 빈 노트만 남음 — python collect.py whisper 로 받아쓰기"
+                    log(f"  {it['source']}: {it['error']}")
+                    continue
+                log(f"  앞서 올리다 실패한 빈 노트가 있어 다시 올려요({who}): {it['source']}")
+                same = None
             if same:  # 휴대폰에서 올렸거나 이미 올라간 녹음 — 다시 올리지 않음
                 it["note_id"] = same["noteId"]
             elif it.get("path") and Path(it["path"]).is_file():
@@ -720,7 +759,10 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
                     log(f"  {it['source']}: {it['error']}")
                     continue
                 try:
-                    it["note_id"] = c.upload(Path(it["path"]))
+                    it["upload_tries"] = it.get("upload_tries", 0) + 1
+                    save_state(st)  # 올리다 PC 가 꺼져도 다음 실행이 알 수 있게 먼저 적음
+                    it["note_id"] = tf.upload_only(Path(it["path"]), client=c, account=n)
+                    it.pop("upload_tries")
                     uploaded = True
                     if left is not None:
                         left -= need or 0
@@ -748,7 +790,8 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
             for it in mine:
                 if it["status"] != "클로바 변환 중":
                     continue
-                state, text = c.transcript(it["note_id"])
+                state, text = (tf.transcript_with_client(Path(it["path"]), it["note_id"], client=c, account=n)
+                               if it.get("path") and Path(it["path"]).is_file() else c.transcript(it["note_id"]))
                 if state == "DONE":
                     out = data_dir() / "transcripts" / f"{safe_name(Path(it['source']).stem)}.txt"
                     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1130,7 +1173,7 @@ def main(argv=None) -> int:
     if args.cmd == "schedule":
         return schedule(args.time)
     if args.cmd == "clova-login":
-        import clova as clova_mod
+        import clova as clova_mod  # The compatibility module exports the shared implementation.
         try:
             c = open_clova(account=args.account)
             left, refill = c.remaining()

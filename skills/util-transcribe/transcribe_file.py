@@ -39,7 +39,7 @@ def audio_duration(path: Path) -> float:
     try:
         with wave.open(str(path), "rb") as w:
             return w.getnframes() / w.getframerate()
-    except (wave.Error, OSError, ZeroDivisionError):
+    except (wave.Error, OSError, EOFError, ZeroDivisionError):
         pass
     try:
         spec = importlib.util.spec_from_file_location("teacherlesson_audio_export", SKILL_DIR.parent / "teacherlesson-assistant" / "audio_export.py")
@@ -136,6 +136,8 @@ def _collect_module():
             raise RuntimeError("기존 클로바 로그인 설정을 불러오지 못했어요.")
         collect = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(collect)
+        # 따로 불릴 때도 계정 목록·자동 로그인을 쓰게 — 안 읽으면 1번 계정만, 로그인도 못 한다(ISSUE-001)
+        collect.load_env(skill="personal-knowledge-inbox")
         return collect
     finally:
         try:
@@ -174,7 +176,7 @@ def _upload_audio(source: Path, digest: str, source_duration: float) -> tuple[Pa
     if source.suffix.lower() in CLOVA_EXTENSIONS:
         return source, "clova"
     if source.suffix.lower() != ".webm":
-        raise ValueError(f"클로바 업로드 화면에서 확인한 형식({', '.join(sorted(CLOVA_EXTENSIONS))})이 아니에요. 올리지 않았어요.")
+        raise ValueError(f"클로바가 직접 받지 않는 형식({source.suffix or '확장자 없음'}): {', '.join(sorted(CLOVA_EXTENSIONS))}만 올릴 수 있어요. python collect.py whisper 로 받아쓰세요.")
     spec = importlib.util.spec_from_file_location("teacherlesson_audio_export", SKILL_DIR.parent / "teacherlesson-assistant" / "audio_export.py")
     if not spec or not spec.loader:
         raise ValueError("webm 변환 도구를 불러오지 못했어요. 올리지 않았어요.")
@@ -199,11 +201,88 @@ def _upload_audio(source: Path, digest: str, source_duration: float) -> tuple[Pa
     return dest, "clova (webm→m4a)"
 
 
+def lookup(audio: Path) -> tuple[str | None, int | None]:
+    """Return the note id and account saved for this audio hash."""
+    source = Path(audio).expanduser().resolve()
+    return _note_entry(_load_state(_state_path()).get(_hash(source)))
+
+
+def remember(audio: Path, note_id: str, account: int, *, digest: str | None = None) -> None:
+    """Save a note discovered by another workflow in the shared hash ledger."""
+    source = Path(audio).expanduser().resolve()
+    ledger = _state_path()
+    notes = _load_state(ledger)
+    notes[digest or _hash(source)] = {"note_id": note_id, "account": account}
+    _save_state(ledger, notes)
+
+
+def upload_only(audio: Path, *, client, account: int) -> str:
+    """Upload a recording without waiting for recognition to finish."""
+    source = Path(audio).expanduser().resolve()
+    if not source.is_file():
+        raise ValueError(f"녹음 파일이 없어요: {source}")
+    if source.suffix.lower() not in CLOVA_EXTENSIONS | {".webm"}:
+        raise ValueError(f"클로바가 직접 받지 않는 형식({source.suffix or '확장자 없음'}): {', '.join(sorted(CLOVA_EXTENSIONS))}만 올릴 수 있어요. python collect.py whisper 로 받아쓰세요.")
+    digest = _hash(source)
+    ledger = _state_path()
+    notes = _load_state(ledger)
+    note_id, _saved_account = _note_entry(notes.get(digest))
+    if note_id:
+        state, _ = client.transcript(note_id)
+        if state == "FAIL":
+            notes.pop(digest, None)
+            _save_state(ledger, notes)
+            note_id = None
+    if note_id:
+        return note_id
+    try:
+        duration = audio_duration(source)
+    except ValueError:
+        duration = None  # inbox 기존 경로는 길이 판별 도구가 없어도 클로바에 올릴 수 있었다
+    if duration is not None:
+        if duration <= 0:
+            raise ValueError("녹음 길이가 0초예요.")
+        if duration > MAX_MINUTES * 60:
+            raise ValueError(f"클로바 파일 길이 한도 180분을 넘어요({duration / 60:.1f}분). 올리지 않았어요.")
+    if source.suffix.lower() == ".webm":
+        upload_path, _ = _upload_audio(source, digest, duration)
+    elif source.suffix.lower() in CLOVA_EXTENSIONS:
+        upload_path = source
+    else:
+        raise ValueError(f"클로바가 직접 받지 않는 형식({source.suffix or '확장자 없음'}): {', '.join(sorted(CLOVA_EXTENSIONS))}만 올릴 수 있어요. python collect.py whisper 로 받아쓰세요.")
+    try:
+        note_id = client.upload(upload_path)
+        notes[digest] = {"note_id": note_id, "account": account}
+        _save_state(ledger, notes)
+        return note_id
+    finally:
+        if upload_path != source:
+            upload_path.unlink(missing_ok=True)
+
+
+def transcript_with_client(audio: Path, note_id: str, *, client, account: int) -> tuple[str, str]:
+    result = client.transcript(note_id)
+    if result[0] != "DONE":
+        return result
+    source = Path(audio).expanduser().resolve()
+    try:
+        duration = audio_duration(source)
+        info = (client.note(note_id).get("noteInfo") or {})
+        note_duration = info.get("audioDuration")
+        if duration > 0 and note_duration is not None and abs(duration - float(note_duration) / 1000) <= 2:
+            remember(source, note_id, account, digest=_hash(source))
+    except (AttributeError, OSError, ValueError, TypeError, RuntimeError):
+        pass
+    return result
+
+
 def transcribe(audio, out=None, *, client=None, state_path=None, poll_seconds=5, timeout=1800):
     """전사 후 결과 경로·길이·끝 시각·글자 수·방법을 반환한다."""
     source = Path(audio).expanduser().resolve()
     if not source.is_file():
         raise ValueError(f"녹음 파일이 없어요: {source}")
+    if source.suffix.lower() not in CLOVA_EXTENSIONS | {".webm"}:
+        raise ValueError(f"클로바가 직접 받지 않는 형식({source.suffix or '확장자 없음'}): {', '.join(sorted(CLOVA_EXTENSIONS))}만 올릴 수 있어요. python collect.py whisper 로 받아쓰세요.")
     if out is not None and Path(out).expanduser().resolve() == source:
         raise ValueError("결과 파일이 원본 녹음과 같아요. 원본을 보존하려고 멈췄어요.")
     duration = audio_duration(source)

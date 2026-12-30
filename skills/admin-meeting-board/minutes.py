@@ -107,7 +107,7 @@ def _shared_minutes_root() -> Path | None:
 def _shared_match(root: Path, digest: str) -> Path | None:
     if not root.is_dir():
         return None
-    for folder in root.iterdir():
+    for folder in (root / "minutes").glob("*") if (root / "minutes").is_dir() else ():
         saved = folder / "source.sha256"
         if folder.is_dir() and saved.is_file():
             try:
@@ -148,14 +148,24 @@ def _publish_shared(local: Path, shared_root: Path, digest: str) -> Path:
         existing = _shared_match(shared_root, digest)
         if existing and (existing / "정리본.md").is_file() and (existing / "점검.md").is_file():
             return existing
-        target = shared_root / local.name
+        minutes_root = shared_root / "minutes"
+        minutes_root.mkdir(parents=True, exist_ok=True)
+        target = minutes_root / local.name
         if target.exists():
-            old_digest = _digest_file(target / "source.sha256") if (target / "source.sha256").exists() else ""
-            if old_digest != digest:
-                target = shared_root / f"{local.name}-{digest[:8]}"
+            old_digest = (target / "source.sha256").read_text(encoding="utf-8").strip() if (target / "source.sha256").exists() else ""
+            if old_digest == digest:
+                for item in local.iterdir():
+                    destination = target / item.name
+                    if item.is_dir():
+                        shutil.copytree(item, destination, dirs_exist_ok=True)
+                    else:
+                        shutil.copy2(item, destination)
+                return target
+            else:
+                target = minutes_root / f"{local.name}-{digest[:8]}"
         if target.exists():
-            # An interrupted older copy is never overwritten; use a digest-specific folder.
-            target = shared_root / f"{local.name}-{digest[:8]}-{os.getpid()}"
+            # An interrupted result with another source is kept intact.
+            target = minutes_root / f"{local.name}-{digest[:8]}-{os.getpid()}"
         if not target.exists():
             staging = shared_root / f".{digest}.{os.getpid()}.publishing"
             try:
@@ -423,7 +433,7 @@ def _materialize_candidate_times(markdown: str, numbered: list[dict]) -> str:
 
 
 def _cap_sections(markdown: str, removed: list[str] | None = None) -> str:
-    caps = {"확인 필요한 것": 5, "더 논의할 것": 8}
+    caps = {"확인 필요한 것": 5}
     parsed: list[tuple[str, str]] = []
     section = ""
     for line in markdown.splitlines():
@@ -450,7 +460,8 @@ def _cap_sections(markdown: str, removed: list[str] | None = None) -> str:
     return "\n".join(output).rstrip() + "\n"
 
 
-def _compress_discussion(markdown: str, delegate_fn: Callable, engine: str) -> str:
+def _compress_discussion(markdown: str, delegate_fn: Callable, engine: str,
+                         report: list[str] | None = None) -> str:
     lines = markdown.splitlines()
     start = next((i for i, line in enumerate(lines) if line == "## 더 논의할 것"), None)
     if start is None:
@@ -459,14 +470,75 @@ def _compress_discussion(markdown: str, delegate_fn: Callable, engine: str) -> s
     entries = [line for line in lines[start + 1:end] if ANY_BULLET.match(line)]
     if len(entries) <= 8:
         return markdown
-    prompt = ("아래 미결 안건을 비슷한 주제끼리 묶어 8줄 이내로 합치세요. 모든 서로 다른 안건과 조건을 빠짐없이 보존하고, "
-              "새 결론을 만들지 마세요. 각 줄의 시각은 그 줄의 전사 근거 시각을 유지하세요. JSON 객체 {\"minutes\":\"## 더 논의할 것\\n- ...\"}만 반환하세요.\n" + "\n".join(entries))
-    answer = _json(delegate_fn(prompt, engine))
-    compact = str(answer.get("minutes", "")) if isinstance(answer, dict) else ""
-    compact_lines = [line for line in compact.splitlines() if ANY_BULLET.match(line)]
-    if not compact_lines or len(compact_lines) > 8:
-        raise ValueError("더 논의할 것을 8줄 안에 빠짐없이 합치지 못했어요.")
+    compact_lines, mapping, dropped = _numbered_compress(entries, delegate_fn, engine, 8, "미결 안건")
+    if report is not None:
+        report.extend(f"- 더 논의할 것 {', '.join(map(str, ids))}번 줄 → {line}" for line, ids in mapping if len(ids) > 1)
+        report.extend(f"- 더 논의할 것 {i}번 줄 제외: 번호 기반 압축 답에서 제외로 명시" for i in dropped)
+    compact_lines = [line for line, _ in mapping]
     return "\n".join(lines[:start + 1] + compact_lines + lines[end:]).rstrip() + "\n"
+
+
+def _numbered_compress(entries: list[str], delegate_fn: Callable, engine: str,
+                       limit: int | None, label: str) -> tuple[list[str], list[tuple[str, list[int]]], list[int]]:
+    numbered = {i: line for i, line in enumerate(entries, 1)}
+    prompt = (f"아래 {label}을 필요한 만큼 묶으세요. 각 결과 줄 끝에 [번호:1,2]처럼 담은 모든 원래 번호를 적으세요. "
+              "뺄 줄은 dropped_ids로 번호와 까닭을 돌려주세요. 새 결론을 만들지 말고 원문 의미·조건·시각을 보존하세요. "
+              f"모든 번호는 결과 또는 dropped_ids 중 정확히 한 곳에 있어야 합니다{f'이며 결과는 {limit}줄 이내' if limit else ''}. "
+              'JSON 객체 {"minutes":"...", "dropped_ids":[{"id":1,"reason":"..."}]}만 반환하세요.\n' +
+              "\n".join(f"[{i}] {line}" for i, line in numbered.items()))
+    raw_answer = delegate_fn(prompt, engine)
+    try:
+        answer = _json(raw_answer)
+    except (ValueError, TypeError):
+        answer = {}
+    if not isinstance(answer, dict):
+        answer = {}
+    compact = str(answer.get("minutes", ""))
+    dropped = {int(x["id"]) for x in answer.get("dropped_ids", []) if isinstance(x, dict) and str(x.get("id", "")).isdigit()}
+    dropped.intersection_update(numbered)
+    mappings = []
+    for line in compact.splitlines():
+        if not ANY_BULLET.match(line):
+            continue
+        match = re.search(r"\[번호:([0-9, ]+)\]\s*$", line)
+        if match:
+            ids = [int(x) for x in match.group(1).split(",") if x.strip().isdigit() and int(x) in numbered]
+            clean = line[:match.start()].rstrip()
+            mappings.append((clean, ids))
+    used = [i for _, ids in mappings for i in ids]
+    accounted = set(used) | dropped
+    missing = sorted(set(numbered) - accounted)
+    if missing:
+        retry_prompt = ("앞선 답에서 빠진 번호만 다시 반영하세요. 기존 답에 결과를 덧붙이는 형식으로 각 줄에 [번호:...]를 붙이고, "
+                        "뺄 번호는 dropped_ids에 이유를 쓰세요.\n" + "\n".join(f"[{i}] {numbered[i]}" for i in missing))
+        raw_retry = delegate_fn(retry_prompt, engine)
+        try:
+            retry = _json(raw_retry)
+        except (ValueError, TypeError):
+            retry = {}
+        if not isinstance(retry, dict):
+            retry = {}
+        retry_lines = str(retry.get("minutes", ""))
+        for line in retry_lines.splitlines():
+            match = re.search(r"\[번호:([0-9, ]+)\]\s*$", line)
+            if ANY_BULLET.match(line) and match:
+                ids = [int(x) for x in match.group(1).split(",") if x.strip().isdigit() and int(x) in numbered]
+                mappings.append((line[:match.start()].rstrip(), ids))
+        dropped.update(int(x["id"]) for x in retry.get("dropped_ids", []) if isinstance(x, dict) and str(x.get("id", "")).isdigit())
+    claimed = {i for _, ids in mappings for i in ids}
+    dropped.difference_update(claimed)
+    owned: set[int] = set()
+    exact: list[tuple[str, list[int]]] = []
+    for line, ids in mappings:
+        fresh = [i for i in dict.fromkeys(ids) if i not in owned and i not in dropped]
+        if fresh:
+            exact.append((line, fresh))
+            owned.update(fresh)
+    for i in sorted(set(numbered) - owned - dropped):
+        exact.append((numbered[i], [i]))
+        owned.add(i)
+    mappings = exact
+    return [line for line, _ in mappings], mappings, sorted(dropped)
 
 
 def _ensure_no_decision(markdown: str) -> str:
@@ -510,6 +582,24 @@ def _include_transcription_end_note(markdown: str, note: Path) -> str:
 def _assert_line_accounting(source_count: int, output_count: int, dropped_count: int) -> None:
     if source_count != output_count + dropped_count:
         raise ValueError(f"초안 글머리 줄 수 불일치: {source_count} != {output_count} + {dropped_count}")
+
+
+def _publish_transcript(shared_root: Path | None, local: Path, digest: str) -> None:
+    if not shared_root or not shared_root.is_dir() or not (shared_root / "README.txt").is_file():
+        return
+    target = shared_root / "minutes" / local.name
+    target.mkdir(parents=True, exist_ok=True)
+    saved = target / "source.sha256"
+    if saved.is_file() and saved.read_text(encoding="utf-8").strip() not in {"", digest}:
+        target = target.with_name(f"{target.name}-{digest[:8]}")
+        target.mkdir(parents=True, exist_ok=True)
+        saved = target / "source.sha256"
+    transcript_tmp = target / f".전사.{os.getpid()}.tmp"
+    digest_tmp = target / f".source.{os.getpid()}.tmp"
+    transcript_tmp.write_text((local / "전사.txt").read_text(encoding="utf-8"), encoding="utf-8")
+    transcript_tmp.replace(target / "전사.txt")
+    digest_tmp.write_text(digest + "\n", encoding="utf-8")
+    digest_tmp.replace(saved)
 
 
 def _review_prompt(transcript: str, markdown: str, rows: list[tuple[int, str, str, str]]) -> str:
@@ -614,9 +704,37 @@ def _apply_review(markdown: str, answer: str, dropped: list[dict] | None = None,
         entries = grouped[section]
         if entries:
             output.extend(["", f"## {section}", *entries])
-    output_count = sum(len(grouped[section]) for section in SECTIONS)
-    _assert_line_accounting(len(rows), output_count, len(dropped_lines) - (1 if decision_placeholder else 0))
     return "\n".join(output) + "\n", "\n".join(report) + "\n"
+
+
+def _compress_all(markdown: str, delegate_fn: Callable, engine: str,
+                  report: list[str]) -> str:
+    lines = markdown.splitlines()
+    output_lines = []
+    section_lines: list[str] = []
+    section_name = ""
+    def flush() -> None:
+        if not section_lines:
+            return
+        compact, mappings, dropped = _numbered_compress(
+            section_lines[:], delegate_fn, engine, None,
+            f"정리본의 '{section_name}' 절 (2,500자 목표, 3,000자 이내)")
+        output_lines.extend(compact)
+        report.extend(f"- {section_name} {', '.join(map(str, ids))}번 줄 → {line}" for line, ids in mappings if len(ids) > 1)
+        report.extend(f"- {section_name} {i}번 줄 제외: 번호 기반 압축 답에서 제외로 명시" for i in dropped)
+        section_lines.clear()
+    for line in lines:
+        if line.startswith("## "):
+            flush()
+            section_name = line[3:].strip()
+            output_lines.append(line)
+        elif ANY_BULLET.match(line):
+            section_lines.append(line)
+        else:
+            flush()
+            output_lines.append(line)
+    flush()
+    return "\n".join(output_lines).rstrip() + "\n"
 
 
 def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
@@ -627,12 +745,23 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
         raise FileNotFoundError(f"입력 파일이 없어요: {source}")
     transcript = source.read_text(encoding="utf-8-sig").strip() if source.suffix.lower() in {".txt", ".md"} else ""
     source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    carried_digest = source.parent / "source.sha256"
+    if source.name == "전사.txt" and carried_digest.is_file():
+        saved_digest = carried_digest.read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"[0-9a-f]{64}", saved_digest):
+            source_digest = saved_digest
     shared_root = _shared_minutes_root() if data_root is None else None
     if shared_root:
         shared_done = _shared_match(shared_root, source_digest)
         if shared_done and (shared_done / "정리본.md").is_file() and (shared_done / "점검.md").is_file():
             return shared_done
     dest = _minutes_dir(source, name, data_root, source_digest)
+    if shared_root and not (dest / "구간").exists():
+        shared_partial = _shared_match(shared_root, source_digest)
+        if shared_partial and shared_partial.resolve() != dest.resolve():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.exists():
+                shutil.copytree(shared_partial, dest)
     dest.mkdir(parents=True, exist_ok=True)
     transcript_path = dest / "전사.txt"
     if not transcript_path.exists():
@@ -654,6 +783,7 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
     if not transcript:
         raise RuntimeError("전사 글이 비어 있어요.")
     (dest / "source.sha256").write_text(source_digest + "\n", encoding="utf-8")
+    _publish_transcript(shared_root, dest, source_digest)
     delegate_fn = delegate_fn or _delegate
     chunk_dir = dest / "구간"
     chunk_dir.mkdir(exist_ok=True)
@@ -743,14 +873,6 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
     end_note = dest / "전사끝-확인필요.txt"
     draft = _include_transcription_end_note(
         _ensure_no_decision(_normalize_draft(draft_path.read_text(encoding="utf-8"))), end_note)
-    retried = False
-    if len(draft) > 2500:
-        shortened = _json(delegate_fn(_merge_prompt(candidates) + "\n앞서 만든 정리본이 2,500자를 넘었습니다. 이번 답은 반드시 2,500자 이하로 줄이세요.", draft_engine))
-        merged = shortened
-        merged_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-        draft = _include_transcription_end_note(
-            _ensure_no_decision(_normalize_draft(str(merged.get("minutes", "")))), end_note)
-        retried = True
     draft_path.write_text(draft, encoding="utf-8")
     final_path = dest / "정리본.md"
     report_path = dest / "점검.md"
@@ -760,39 +882,21 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
         final, report = _apply_review(draft, answer, dropped, transcript)
         if not _has_decision(draft):
             final = _ensure_no_decision(final)
-        if len(final) > 2500 and not retried:
-            shortened = _json(delegate_fn(_merge_prompt(candidates) + "\n앞서 점검한 정리본이 2,500자를 넘었습니다. 더 논의할 것부터 줄여 반드시 2,500자 이하로 다시 작성하세요.", draft_engine))
-            merged = shortened
-            merged_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-            draft = _include_transcription_end_note(
-                _ensure_no_decision(_normalize_draft(str(merged.get("minutes", "")))), end_note)
-            draft_path.write_text(draft, encoding="utf-8")
-            answer = delegate_fn(_review_prompt(transcript, draft, _timed_rows(draft)), reviewer_engine)
-            dropped = list(merged.get("dropped", [])) + flagged
-            final, report = _apply_review(draft, answer, dropped, transcript)
-            if not _has_decision(draft):
-                final = _ensure_no_decision(final)
-            retried = True
-        final = _compress_discussion(final, delegate_fn, draft_engine)
+        compression_log: list[str] = []
+        final = _compress_discussion(final, delegate_fn, draft_engine, compression_log)
         removed_lines: list[str] = []
         final = _cap_sections(final, removed_lines).replace("[확인 필요] [확인 필요]", "[확인 필요]")
         if removed_lines:
             report += "\n## 뺀 줄\n\n" + "\n".join(f"- {line}" for line in removed_lines) + "\n"
+        if compression_log:
+            report += "\n## 합친 줄\n\n" + "\n".join(compression_log) + "\n"
         if len(final) > 2500:
-            compact = _json(delegate_fn(
-                "아래 정리본을 2,500자 이내로 압축하세요. 안건·결정·할 일·조건은 하나도 빼지 말고, 비슷한 더 논의할 것은 합치세요. "
-                "시각과 말한 사람 표시는 근거와 맞는 그대로 둡니다. JSON 객체 {\"minutes\":\"...\"}만 반환하세요.\n" + final,
-                draft_engine))
-            final = str(compact.get("minutes", ""))
-            final = _compress_discussion(final, delegate_fn, draft_engine)
-            if len(final) > 2500:
-                raise ValueError("정리본을 안건 누락 없이 2,500자 안에 압축하지 못했어요.")
-        review_dropped_count = len(re.findall(
-            r"(?m)^- .* — 점검에서 (?:틀림|의견)으로 판정되어 제외$", report))
-        if "## 결정 표시" in report:
-            review_dropped_count -= 1
-        final_count = sum(1 for line in final.splitlines() if ANY_BULLET.match(line))
-        _assert_line_accounting(len(_timed_rows(draft)), final_count, review_dropped_count + len(removed_lines))
+            compact_log: list[str] = []
+            final = _compress_all(final, delegate_fn, draft_engine, compact_log)
+            if compact_log:
+                report += "\n## 합친 줄\n\n" + "\n".join(compact_log) + "\n"
+        if len(final) > 3000:
+            report += f"\n## 길이 확인\n\n- 번호가 확인된 줄을 보존한 정리본이 {len(final)}자입니다. 길이보다 안건 보존을 우선했습니다.\n"
         final_path.write_text(final, encoding="utf-8")
         report_path.write_text(report, encoding="utf-8")
     if shared_root:

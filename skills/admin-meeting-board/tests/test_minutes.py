@@ -247,7 +247,7 @@ class MinutesTests(unittest.TestCase):
         draft = "# 회의 정리\n\n## 더 논의할 것\n" + "\n".join(f"- [00:00:{i:02}] 안건 {i}." for i in range(9))
         def combine(prompt, engine):
             self.assertIn("안건 8", prompt)
-            return '{"minutes":"## 더 논의할 것\\n- [00:00:00] 안건 0~4를 함께 검토.\\n- [00:00:05] 안건 5~8을 함께 검토."}'
+            return '{"minutes":"- [00:00:00] 안건 0~4를 함께 검토. [번호:1,2,3,4,5]\\n- [00:00:05] 안건 5~8을 함께 검토. [번호:6,7,8,9]"}'
         result = minutes._compress_discussion(draft, combine, "test")
         self.assertEqual(2, len([line for line in result.splitlines() if line.startswith("- ")]))
         self.assertIn("안건 5~8", result)
@@ -255,6 +255,7 @@ class MinutesTests(unittest.TestCase):
     def test_shared_result_is_published_then_reused_by_other_pc(self):
         shared = self.root / "drive" / "회의판"
         shared.mkdir(parents=True)
+        (shared / "minutes").mkdir()
         (shared / "README.txt").write_text("shared", encoding="utf-8")
         old_env = os.environ.get("ADMIN_MEETING_BOARD__SHARED_DIR")
         os.environ["ADMIN_MEETING_BOARD__SHARED_DIR"] = str(shared)
@@ -279,7 +280,7 @@ class MinutesTests(unittest.TestCase):
                     return '{"minutes":""}'
                 return '[]'
             out = minutes.run(self.source, delegate_fn=fake)
-            self.assertEqual(shared, out.parent)
+            self.assertEqual(shared / "minutes", out.parent)
             self.assertTrue((out / "정리본.md").is_file())
             count = len(calls)
             self.assertEqual(out, minutes.run(self.source, delegate_fn=lambda *_: self.fail("shared result should be reused")))
@@ -295,8 +296,8 @@ class MinutesTests(unittest.TestCase):
         audio = self.root / "same.wav"
         audio.write_bytes(b"same recording bytes")
         digest = minutes._digest_file(audio)
-        completed = shared / "already-done"
-        completed.mkdir()
+        completed = shared / "minutes" / "already-done"
+        completed.mkdir(parents=True)
         (completed / "source.sha256").write_text(digest + "\n", encoding="utf-8")
         (completed / "전사.txt").write_text("cached transcript", encoding="utf-8")
         (completed / "정리본.md").write_text("# cached", encoding="utf-8")
@@ -308,6 +309,41 @@ class MinutesTests(unittest.TestCase):
             self.assertEqual(completed, result)
         finally:
             minutes._shared_minutes_root = original_root
+
+    def test_transcript_published_before_failure_can_resume_on_another_pc(self):
+        shared = self.root / "drive"
+        (shared / "minutes" / "2026-12-30-case").mkdir(parents=True)
+        (shared / "README.txt").write_text("shared", encoding="utf-8")
+        partial = shared / "minutes" / "2026-12-30-case"
+        source = self.root / "2026-12-30-case" / "same.wav"
+        source.parent.mkdir()
+        source.write_bytes(b"audio")
+        digest = minutes._digest_file(source)
+        (partial / "source.sha256").write_text(digest + "\n", encoding="utf-8")
+        (partial / "\uc804\uc0ac.txt").write_text("[00:01:00] transcript line", encoding="utf-8")
+        original_root = minutes._shared_minutes_root
+        original_data_dir = minutes.skill_env.data_dir
+        minutes._shared_minutes_root = lambda: shared
+        minutes.skill_env.data_dir = lambda skill, *sub, **kwargs: self.root / "other-pc" / skill
+        try:
+            calls = []
+            def resume(prompt, engine):
+                calls.append(prompt)
+                if engine == "agy":
+                    return "[]"
+                if "정함·이의 없이 넘어감·할 일 후보" in prompt:
+                    return '{"minutes":"# 정리\\n\\n## 정한 것\\n- 정한 것 없음","dropped_ids":[]}'
+                if "미결 후보를 안건별" in prompt:
+                    return '{"minutes":""}'
+                return "[]"
+            result = minutes.run(partial / "\uc804\uc0ac.txt", name="case", delegate_fn=resume,
+                                 transcribe_fn=lambda *_: self.fail("must resume from transcript"))
+            self.assertTrue(calls)
+            self.assertTrue((result / "정리본.md").is_file())
+            self.assertEqual(digest, (result / "source.sha256").read_text(encoding="utf-8").strip())
+        finally:
+            minutes._shared_minutes_root = original_root
+            minutes.skill_env.data_dir = original_data_dir
 
     def test_missing_or_lost_shared_folder_keeps_partial_work_local(self):
         original_root = minutes._shared_minutes_root

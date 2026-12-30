@@ -13,6 +13,7 @@
 - **실제 모양(2026-12-29 학교 PC)**: 목록 `이름 학부모(별명)` · 머리글 `이름 학부모 (별명)` · 같은 학생에 별명이 다른 학부모 둘이 있음 · 글 칸 contenteditable DIV(`input` 이벤트만으론 '보내기'가 안 켜지고 `execCommand('insertText')` 로 켜짐) · 같은 짧은 문구가 대화에 이미 있을 수 있음
 - **검토에서 나온 것(176, PR #339)**: 첫 판은 textarea·별명 없는 가짜 화면에만 맞아, 실제 모양에서는 늘 `unsure` 였고 보내도 DIV 칸의 글이 함께 세어져 `unknown` 이었음 → 별명을 떼고 판단, 칸의 글은 빼고 셈, 꺼진 단추는 누르기 전에 `blocked`
 - **확인 필요(교사 PC)**: ① 학생 방 제목에도 `(별명)` 이 붙는지(`학생` 글자 없이 `이름(별명)` 이면 지금은 늘 멈춤) ② 여러 줄을 `insertLineBreak` 로 넣은 것이 그대로 보내지는지(실제로는 한 줄만 확인됨) ③ 보낸 글이 화면 글에 잡히는지, 전송 실패 표시의 모양 ④ 목록이 화면 밖 방을 안 그리는지
+- **실제 화면 점검(2026-12-30, 9222 크롬, 발송 없이 멈춤)**: `send_one.py fill` 이 `code: "no_chrome"` 으로 막힘(`config.json` `remote_port` 9223 vs 로그인 크롬 9222, 포트 인자 없음). 같은 9222 하이톡 탭(Tailwind 화면)에서 읽기 전용 확인: `.profile-info-wrap`·`.name`·`.chatting-top-wrap`·`.chatting-opponent-info p` **모두 0개**. `ul li` 23개 중 2개는 하위 `li` 를 품은 감싸개, 잎 `li` 첫 줄은 번호(둘째 줄이 `이름 학부모(별명)`). 머리글은 `p.min-w-0.shrink.truncate.font-bold.text-leading-b1.text-text-default`(`이름 학부모 (별명)`). 검색칸 `input[placeholder="이름, #태그 검색"]` 1개, 글 칸 `contenteditable=true` `DIV` 1개(`textarea` 0개), `보내기` 단추 1개(빈칸일 때 `disabled: true`, `aria-disabled: null`). 같은 날 승인받은 한 줄(73자)은 도구 없이 9222 탭에서 `execCommand('insertText')` → 보내기 한 번으로 보냈고, 대화에 시각과 함께 한 번 보이고 칸이 비는 것을 확인함(전송 표시 ③ 은 한 줄 글에서 확인)
 - **종류**: 엉뚱한 대상에 보내기 막기
 - **관련 파일**: `send_one.py`, `tests/test_send_one.py`
 - → 노하우: SKILL.md '고칠 때'

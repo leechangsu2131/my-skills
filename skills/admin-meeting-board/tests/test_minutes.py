@@ -1,6 +1,8 @@
+import json
 import tempfile
 import unittest
 import importlib.util
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -158,10 +160,10 @@ class MinutesTests(unittest.TestCase):
         self.assertIn("JSON 객체만 반환하세요", calls[1])
 
     def test_cap_records_every_removed_line(self):
-        draft = "## 확인 필요한 것\n" + "".join(f"- [{i:02}:00:00] 확인 {i}\n" for i in range(7))
+        draft = "## 확인 필요한 것\n" + "".join(f"- [{i:02}:00:00] 확인 {i}\n" for i in range(12))
         removed = []
         capped = minutes._cap_sections(draft, removed)
-        self.assertEqual(5, capped.count("- ["))
+        self.assertEqual(10, capped.count("- ["))
         self.assertEqual(2, len(removed))
 
     def test_candidate_reference_supplies_timestamp_and_canonical_heading(self):
@@ -224,6 +226,163 @@ class MinutesTests(unittest.TestCase):
         audio.write_bytes(b"fake")
         with self.assertRaisesRegex(RuntimeError, "실패 이유"):
             minutes.run(audio, transcribe_fn=lambda *_: {"status":"실패", "reason":"실패 이유"}, data_root=self.root / "out")
+
+    def test_opinion_is_dropped_and_empty_decision_has_no_time(self):
+        draft = "# 회의 정리\n\n## 정한 것\n- [00:00:08] 설문 결과를 소개함.\n"
+        final, report = minutes._apply_review(
+            draft, '[{"line":1,"result":"의견","evidence":"00:00:08","section":"확인 필요한 것"}]')
+        self.assertIn("## 정한 것\n- 정한 것 없음", final)
+        self.assertNotIn("설문 결과", final)
+        self.assertIn("의견으로 판정되어 제외", report)
+
+    def test_lines_from_decisions_come_first_in_confirmation(self):
+        draft = "# 회의 정리\n\n## 확인 필요한 것\n- [00:01:00] 우산꽂이 자리\n## 정한 것\n- [00:02:00] 도서관을 연다.\n"
+        answer = '[{"line":1,"result":"모름","section":"확인 필요한 것"},{"line":2,"result":"모름","section":"확인 필요한 것"}]'
+        final, _ = minutes._apply_review(draft, answer)
+        self.assertLess(final.index("도서관을 연다"), final.index("우산꽂이 자리"))
+
+    def test_decision_survives_when_many_tasks_need_confirmation(self):
+        draft = ("# 회의 정리\n\n## 할 일\n" + "".join(f"- [00:01:{i:02}] 우산 {i}번을 옮긴다.\n" for i in range(12))
+                 + "## 이의 없이 넘어감\n- [00:02:00] 도서관을 연다.\n")
+        answer = json.dumps([{"line": i, "result": "모름", "section": "확인 필요한 것"} for i in range(1, 14)])
+        final, _ = minutes._apply_review(draft, answer)
+        kept = minutes._cap_sections(final)
+        self.assertIn("도서관을 연다", kept)
+        self.assertLess(kept.index("우산 0번"), kept.index("우산 1번"))
+
+    def test_fixed_line_uses_only_nearby_transcript_evidence_time(self):
+        draft = "# 회의 정리\n\n## 정한 것\n- [00:00:08] 잘못 적힌 줄.\n"
+        transcript = "[00:00:08] 앞 문장.\n[00:00:19] 실제 고친 내용은 이 문장입니다.\n[00:05:00] 무관한 문장.\n"
+        answer = '[{"line":1,"result":"틀림","fix":"실제 고친 내용은 이 문장입니다.","evidence":"00:00:19","section":"정한 것"}]'
+        final, _ = minutes._apply_review(draft, answer, transcript=transcript)
+        self.assertIn("[00:00:19] 실제 고친 내용", final)
+        final, _ = minutes._apply_review(draft, answer.replace("00:00:19", "00:05:00"), transcript=transcript)
+        self.assertIn("[00:00:08] 실제 고친 내용", final)  # 무관한 근거 시각 대신 원래 시각을 지킨다
+
+    def test_discussion_over_eight_is_combined_not_dropped(self):
+        draft = "# 회의 정리\n\n## 더 논의할 것\n" + "\n".join(f"- [00:00:{i:02}] 안건 {i}." for i in range(9))
+        def combine(prompt, engine):
+            self.assertIn("안건 8", prompt)
+            return '{"minutes":"- [00:00:00] 안건 0~4를 함께 검토. [번호:1,2,3,4,5]\\n- [00:00:05] 안건 5~8을 함께 검토. [번호:6,7,8,9]"}'
+        result = minutes._compress_discussion(draft, combine, "test")
+        self.assertEqual(2, len([line for line in result.splitlines() if line.startswith("- ")]))
+        self.assertIn("안건 5~8", result)
+
+    def test_shared_result_is_published_then_reused_by_other_pc(self):
+        shared = self.root / "drive" / "회의판"
+        shared.mkdir(parents=True)
+        (shared / "minutes").mkdir()
+        (shared / "README.txt").write_text("shared", encoding="utf-8")
+        old_env = os.environ.get("ADMIN_MEETING_BOARD__SHARED_DIR")
+        os.environ["ADMIN_MEETING_BOARD__SHARED_DIR"] = str(shared)
+        self.assertEqual(shared, minutes._shared_minutes_root())
+        if old_env is None:
+            os.environ.pop("ADMIN_MEETING_BOARD__SHARED_DIR", None)
+        else:
+            os.environ["ADMIN_MEETING_BOARD__SHARED_DIR"] = old_env
+        original_root = minutes._shared_minutes_root
+        original_data_dir = minutes.skill_env.data_dir
+        minutes._shared_minutes_root = lambda: shared
+        minutes.skill_env.data_dir = lambda skill, *sub, **kwargs: self.root / "pc-local" / skill
+        try:
+            calls = []
+            def fake(prompt, engine):
+                calls.append(prompt)
+                if 'JSON 배열만 반환하세요' in prompt:
+                    return '[]'
+                if '정함·이의 없이 넘어감·할 일 후보' in prompt:
+                    return '{"minutes":"# 정리","used_ids":[],"dropped_ids":[]}'
+                if '미결 후보를 안건별' in prompt:
+                    return '{"minutes":""}'
+                return '[]'
+            out = minutes.run(self.source, delegate_fn=fake)
+            self.assertEqual(shared / "minutes", out.parent)
+            self.assertTrue((out / "정리본.md").is_file())
+            count = len(calls)
+            self.assertEqual(out, minutes.run(self.source, delegate_fn=lambda *_: self.fail("shared result should be reused")))
+            self.assertEqual(count, len(calls))
+        finally:
+            minutes._shared_minutes_root = original_root
+            minutes.skill_env.data_dir = original_data_dir
+
+    def test_same_audio_hash_reuses_shared_transcript_without_transcriber(self):
+        shared = self.root / "drive"
+        shared.mkdir()
+        (shared / "README.txt").write_text("shared", encoding="utf-8")
+        audio = self.root / "same.wav"
+        audio.write_bytes(b"same recording bytes")
+        digest = minutes._digest_file(audio)
+        completed = shared / "minutes" / "already-done"
+        completed.mkdir(parents=True)
+        (completed / "source.sha256").write_text(digest + "\n", encoding="utf-8")
+        (completed / "전사.txt").write_text("cached transcript", encoding="utf-8")
+        (completed / "정리본.md").write_text("# cached", encoding="utf-8")
+        (completed / "점검.md").write_text("# checked", encoding="utf-8")
+        original_root = minutes._shared_minutes_root
+        minutes._shared_minutes_root = lambda: shared
+        try:
+            result = minutes.run(audio, transcribe_fn=lambda *_: self.fail("same hash must skip transcription"))
+            self.assertEqual(completed, result)
+        finally:
+            minutes._shared_minutes_root = original_root
+
+    def test_transcript_published_before_failure_can_resume_on_another_pc(self):
+        shared = self.root / "drive"
+        (shared / "minutes" / "2026-12-30-case").mkdir(parents=True)
+        (shared / "README.txt").write_text("shared", encoding="utf-8")
+        partial = shared / "minutes" / "2026-12-30-case"
+        source = self.root / "2026-12-30-case" / "same.wav"
+        source.parent.mkdir()
+        source.write_bytes(b"audio")
+        digest = minutes._digest_file(source)
+        (partial / "source.sha256").write_text(digest + "\n", encoding="utf-8")
+        (partial / "\uc804\uc0ac.txt").write_text("[00:01:00] transcript line", encoding="utf-8")
+        original_root = minutes._shared_minutes_root
+        original_data_dir = minutes.skill_env.data_dir
+        minutes._shared_minutes_root = lambda: shared
+        minutes.skill_env.data_dir = lambda skill, *sub, **kwargs: self.root / "other-pc" / skill
+        try:
+            calls = []
+            def resume(prompt, engine):
+                calls.append(prompt)
+                if engine == "agy":
+                    return "[]"
+                if "정함·이의 없이 넘어감·할 일 후보" in prompt:
+                    return '{"minutes":"# 정리\\n\\n## 정한 것\\n- 정한 것 없음","dropped_ids":[]}'
+                if "미결 후보를 안건별" in prompt:
+                    return '{"minutes":""}'
+                return "[]"
+            result = minutes.run(partial / "\uc804\uc0ac.txt", name="case", delegate_fn=resume,
+                                 transcribe_fn=lambda *_: self.fail("must resume from transcript"))
+            self.assertTrue(calls)
+            self.assertTrue((result / "정리본.md").is_file())
+            self.assertEqual(digest, (result / "source.sha256").read_text(encoding="utf-8").strip())
+        finally:
+            minutes._shared_minutes_root = original_root
+            minutes.skill_env.data_dir = original_data_dir
+
+    def test_missing_or_lost_shared_folder_keeps_partial_work_local(self):
+        original_root = minutes._shared_minutes_root
+        original_data_dir = minutes.skill_env.data_dir
+        missing = self.root / "not-mounted"
+        minutes._shared_minutes_root = lambda: missing if missing.exists() else None
+        minutes.skill_env.data_dir = lambda skill, *sub, **kwargs: self.root / "pc-local" / skill
+        try:
+            self.assertIsNone(minutes._shared_minutes_root())
+            shared = self.root / "drive"
+            shared.mkdir()
+            (shared / "README.txt").write_text("shared", encoding="utf-8")
+            minutes._shared_minutes_root = lambda: shared if shared.exists() else None
+            def interrupted(prompt, engine):
+                shared.rename(missing)
+                raise RuntimeError("interrupted")
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                minutes.run(self.source, delegate_fn=interrupted)
+            self.assertTrue((self.root / "pc-local" / "admin-meeting-board" / "minutes").is_dir())
+            self.assertFalse(missing.exists() and list(missing.glob("20*-*")))
+        finally:
+            minutes._shared_minutes_root = original_root
+            minutes.skill_env.data_dir = original_data_dir
 
 
 if __name__ == "__main__":

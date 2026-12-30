@@ -221,9 +221,64 @@ def test_oversized_result_returns_all_unaccounted_lines_instead_of_stopping(tmp_
     result = minutes.run(source, name="case", data_root=out, delegate_fn=delegate)
     final = (result / "정리본.md").read_text(encoding="utf-8")
     report = (result / "점검.md").read_text(encoding="utf-8")
-    assert len(merge_calls) == 5
+    assert len(merge_calls) == 7  # retry and decision title calls are included
     assert len(final) > 3000
     assert "번호가 확인된 줄을 보존" in report
+
+
+def test_decisions_retries_missing_id_and_flags_out_of_range_time(tmp_path: Path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "전사.txt").write_text("[00:01:00] 두 사람이 일정에 동의했다.\n", encoding="utf-8")
+    (folder / "정리본.md").write_text(
+        "## 정한 것\n- [00:01:00] 일정은 다음 주로 정함 [후보:1]\n"
+        "## 확인 필요한 것\n- [00:02:00] 장소를 확인해야 함 [후보:2]\n", encoding="utf-8")
+    prompts = []
+    def delegate(prompt, _engine):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return json.dumps({"already_decided": [{"text": "일정", "ids": [1], "time": "00:01:00"}]})
+        return json.dumps({"check_first": [{"text": "장소", "ids": [2], "time": "00:02:00"}]})
+    minutes.ensure_decisions(folder, delegate)
+    result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+    assert len(prompts) == 2
+    assert "일정" in result
+    assert "장소" in result
+    assert "두 번 확인해도 빠진" not in result
+    assert "시각 확인 필요" in result
+    assert "범위를 벗어난 시각" in result
+
+
+def test_delegate_from_pythonw_uses_python_and_hides_child_window(tmp_path: Path, monkeypatch):
+    calls = []
+    class Result:
+        returncode, stdout, stderr = 0, "answer", ""
+    def runner(command, **kwargs):
+        calls.append((command, kwargs))
+        return Result()
+    monkeypatch.setattr(minutes.sys, "executable", r"C:\Python313\pythonw.exe")
+    monkeypatch.setattr(minutes.skill_env, "data_dir", lambda _skill=None: tmp_path)
+    monkeypatch.setattr(minutes.os, "name", "nt")
+    assert minutes._delegate("prompt", "codex", runner=runner) == "answer"
+    assert calls[0][0][0].endswith("python.exe")
+    assert calls[0][1]["creationflags"] == getattr(minutes.subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def test_decisions_rejects_unconfirmed_consensus_and_non_decision_as_decided(tmp_path: Path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "전사.txt").write_text("[00:01:00] 화자 1 의견.\n", encoding="utf-8")
+    (folder / "정리본.md").write_text(
+        "## 확인 필요한 것\n- [00:01:00] 장소를 확인해야 함 [후보:1]\n"
+        "## 더 논의할 것\n- [00:01:00] 일정 의견이 하나 나옴 [후보:2]\n", encoding="utf-8")
+    answer = {"already_decided": [{"text": "장소 확정", "ids": [1]}],
+              "aligned": [{"topic": "일정", "shared": "검토", "open": "", "supporters": ["화자 1"],
+                           "ids": [2]}]}
+    minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+    result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+    assert "## 이미 정한 것\n- 없음" in result
+    assert "## 뜻이 모인 것\n- 없음" in result
+    assert "장소를 확인해야 함" in result and "일정 의견이 하나 나옴" in result
 
 
 def test_line_without_reference_never_borrows_another_candidates_time():

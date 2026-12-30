@@ -809,6 +809,7 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
 
 
 def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> None:
+    meeting_minutes_on = cfg("MEETING_MINUTES", "0").lower() in {"1", "true", "yes", "on"}
     engine = cfg("AUDIO", "clova").lower()
     kakao, *extra = audio_dirs()
     for d in extra:
@@ -826,6 +827,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
             continue
         it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기",
                       size=a.stat().st_size, recorded=recorded_on(a, [kakao, *extra]))
+        if meeting_minutes_on:
+            it["minutes_eligible"] = True
         st["files"][file_key(a)] = it["no"]
         log(f"새 녹음: {a.name}")
         if engine == "whisper":
@@ -834,6 +837,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         copy = recorder_copy(src)
         it = add_item(st, kind="녹음", source=copy.name, path=str(copy), title=src.stem, status="클로바 대기",
                       size=copy.stat().st_size, recorded=datetime.fromtimestamp(src.stat().st_mtime).strftime("%Y-%m-%d"))
+        if meeting_minutes_on:
+            it["minutes_eligible"] = True
         st["files"][file_key(src)] = it["no"]
         log(f"새 녹음(Windows 녹음기): {src.name}")
         if engine == "whisper":
@@ -866,7 +871,10 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         if it and it.get("transcript"):  # 이미 받아쓴 글이 있는 녹음(클로바에서 자동으로 가져옴 등)
             continue
         src = copy_source(t)
+        is_new = it is None
         it = it or add_item(st, kind="녹음", source=t.name, title=t.stem)
+        if is_new and meeting_minutes_on:
+            it["minutes_eligible"] = True
         it.update(transcript=str(src), status="요약 대기")
         st["files"][file_key(t)] = it["no"]
         log(f"클로바 받아쓰기: {t.name}")
@@ -901,6 +909,77 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         save_state(st)
 
     auto_inbox(st, log)  # 준비된 것은 모두 00_Inbox 로 — 거르기·옮기기는 인박스에서
+
+    # 회의록 작업은 볼트·하루기록·Keep 작업이 모두 끝난 뒤 시도한다.
+    if meeting_minutes_on:
+        save_state(st)
+        for it in st["items"]:
+            if (it.get("kind") != "녹음" or it.get("hint") or not it.get("minutes_eligible")
+                    or it.get("note_kind") != "회의" or it.get("minutes_status") == "완료"
+                    or it.get("minutes_status") == "중단"):
+                continue
+            if int(it.get("minutes_attempts", 0)) >= 3:
+                it["minutes_status"] = "중단"
+                continue
+            try:
+                if not it.get("transcript") or not Path(it["transcript"]).is_file():
+                    raise FileNotFoundError("회의 전사본을 찾을 수 없어요.")
+                audio = Path(it.get("path", ""))
+                source_hash = hashlib.sha256(audio.read_bytes()).hexdigest() if audio.is_file() else None
+                minutes_mod = _load_minutes_module()
+                folder = minutes_mod.run(Path(it["transcript"]), source_hash=source_hash)
+                it["minutes_status"] = "완료"
+                it["minutes_path"] = str(folder)
+                it.pop("minutes_error", None)
+                _update_meeting_index(minutes_mod, folder, it)
+                log(f"  회의 정리 완료: {folder.name}")
+            except Exception as exc:  # noqa: BLE001 — 회의 정리 실패가 prep 결과를 되돌리지 않게
+                it["minutes_attempts"] = int(it.get("minutes_attempts", 0)) + 1
+                it["minutes_error"] = str(exc)[:500]
+                it["minutes_status"] = "중단" if it["minutes_attempts"] >= 3 else "다음 실행 재시도"
+                try:
+                    minutes_mod = _load_minutes_module()
+                    folder = Path(it.get("minutes_path") or (minutes_mod._shared_minutes_root() / "minutes" /
+                                   f"{it.get('recorded','날짜 확인 필요')}-{it.get('title','회의')}"))
+                    _update_meeting_index(minutes_mod, folder, it, failure=it["minutes_error"],
+                                          stopped=it["minutes_status"] == "중단")
+                except Exception:
+                    pass
+                log(f"  회의 정리 실패({it.get('source','')}), {it['minutes_attempts']}/3: {str(exc)[:120]}")
+            finally:
+                save_state(st)
+
+
+def _load_minutes_module():
+    import importlib.util
+    path = SKILLS / "admin-meeting-board" / "minutes.py"
+    spec = importlib.util.spec_from_file_location("inbox_meeting_minutes", path)
+    if not spec or not spec.loader:
+        raise RuntimeError("회의 정리 기능을 불러오지 못했어요.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = "", stopped: bool = False) -> None:
+    root = minutes_mod._shared_minutes_root()
+    if not root:
+        return
+    index = root / "회의 목록.md"
+    existing = index.read_text(encoding="utf-8") if index.is_file() else "# 회의 목록\n"
+    lines = existing.splitlines()
+    summary = f"정리 중단(3회): {failure} — 수동 확인 필요" if stopped else (
+        f"정리 재시도 대기: {failure} — 다음 예약 실행에서 이어서" if failure else "결정할 것 확인 필요")
+    decision_file = folder / "결정할 것.md"
+    if not failure and decision_file.is_file():
+        summary = next((line[2:].strip() for line in decision_file.read_text(encoding="utf-8").splitlines()
+                        if line.startswith("- ") and line[2:].strip() != "없음"), "결정할 것 확인 필요")
+    day = str(item.get("recorded") or folder.name[:10])
+    new_row = f"- [{day}] {folder.name} — 완료 — {summary}"[:500]
+    lines = [line for line in lines if folder.name not in line]
+    insert_at = 2 if lines and lines[0].startswith("# ") else 0
+    lines.insert(insert_at, new_row)
+    index.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
 
 def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:

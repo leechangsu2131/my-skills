@@ -38,7 +38,7 @@ class MinutesTests(unittest.TestCase):
         result = (output / "정리본.md").read_text(encoding="utf-8")
         self.assertIn("확인 필요한 것", result)
         self.assertIn("[확인 필요]", result)
-        self.assertEqual(5, len(calls))
+        self.assertEqual(8, len(calls))
         self.assertTrue((output / "구간" / "001.json").exists())
 
     def test_chunk_overlap_keeps_transcript_at_boundaries(self):
@@ -267,6 +267,33 @@ class MinutesTests(unittest.TestCase):
         result = minutes._compress_discussion(draft, combine, "test")
         self.assertEqual(2, len([line for line in result.splitlines() if line.startswith("- ")]))
         self.assertIn("안건 5~8", result)
+
+    def test_minute_second_timestamps_are_in_range_and_empty_decision_is_not_counted(self):
+        self.assertEqual(3360, minutes._seconds("56:00"))
+        folder = self.root / "timestamp-case"
+        folder.mkdir()
+        (folder / "전사.txt").write_text("[00:00] start\n[56:00] end\n", encoding="utf-8")
+        (folder / "정리본.md").write_text(
+            "## 정한 것\n- 정한 것 없음\n", encoding="utf-8")
+        called = []
+        minutes.ensure_decisions(folder, lambda *_: called.append(1))
+        self.assertEqual([], called)
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("- 없음", result)
+        self.assertNotIn("시각 확인 필요", result)
+
+    def test_automatic_folder_uses_short_title_from_minutes(self):
+        folder = self.root / "out" / "minutes" / "2026-12-30-meeting"
+        folder.mkdir(parents=True)
+        (folder / "source.sha256").write_text("a" * 64, encoding="utf-8")
+        prompts = []
+        def title(prompt, _engine):
+            prompts.append(prompt)
+            return "Agenda review"
+        result = minutes._title_folder(folder, "# Meeting\n", title, "test", "a" * 64)
+        self.assertEqual("2026-12-30-Agenda-review", result.name)
+        self.assertEqual(1, len(prompts))
+        self.assertIn("Meeting", prompts[0])
 
     def test_shared_result_is_published_then_reused_by_other_pc(self):
         shared = self.root / "drive" / "회의판"

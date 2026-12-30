@@ -48,10 +48,16 @@ def _delegate(prompt: str, engine: str, repo: Path = REPO,
     prompt_path.parent.mkdir(parents=True, exist_ok=True)
     prompt_path.write_text(prompt, encoding="utf-8")
     try:
-        proc = runner([sys.executable, str(DELEGATE), "run", "--engine", engine,
+        python_exe = Path(sys.executable)
+        if python_exe.name.lower() == "pythonw.exe":
+            python_exe = python_exe.with_name("python.exe")
+        kwargs = {"cwd": repo, "capture_output": True, "text": True, "encoding": "utf-8",
+                  "errors": "replace", "timeout": 3600}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        proc = runner([str(python_exe), str(DELEGATE), "run", "--engine", engine,
                        "--full", "--cd", str(repo), "--prompt-file", str(prompt_path)],
-                      cwd=repo, capture_output=True, text=True, encoding="utf-8",
-                      errors="replace", timeout=3600)
+                      **kwargs)
     finally:
         prompt_path.unlink(missing_ok=True)
     if proc.returncode:
@@ -71,7 +77,7 @@ def _date_name(source: Path, name: str | None) -> tuple[str, str]:
         prefix = stem[:match.start()].strip(" -_")
         inferred = inferred.strip() or prefix.removeprefix("회의 ").strip()
         chosen = name or inferred.strip() or "회의"
-        return day, f"{clock}-{chosen}"
+        return day, chosen if name else f"{clock}-{chosen}"
     date_match = re.search(r"20\d{2}-\d{2}-\d{2}", str(source.parent))
     day = date_match.group(0) if date_match else datetime.fromtimestamp(source.stat().st_mtime).strftime("%Y-%m-%d")
     return day, name or "회의"
@@ -190,8 +196,14 @@ def _digest_file(path: Path) -> str:
 
 
 def _seconds(stamp: str) -> int:
-    h, m, s = map(int, stamp.split(":"))
-    return h * 3600 + m * 60 + s
+    parts = list(map(int, stamp.split(":")))
+    if len(parts) == 2:
+        m, s = parts
+        return m * 60 + s
+    if len(parts) == 3:
+        h, m, s = parts
+        return h * 3600 + m * 60 + s
+    raise ValueError(f"invalid timestamp: {stamp}")
 
 
 def _chunks(transcript: str, span: int = 780, overlap: int = 120) -> list[str]:
@@ -353,7 +365,7 @@ def _unclear_confirmation_lines(unclear: list[dict]) -> list[str]:
             continue
         stamp = str(item.get("time", "")).strip()
         topic = str(item.get("topic", "")).strip()
-        if not re.fullmatch(r"\d{1,2}:\d{2}:\d{2}", stamp):
+        if not re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", stamp):
             stamp = "시각 확인 필요"
         detail = f"{topic}: " if topic else ""
         lines.append(f"- [{stamp}] {detail}무슨 이야기였고 결론이 잘 안 들림 [확인 필요]")
@@ -746,12 +758,12 @@ def _compress_all(markdown: str, delegate_fn: Callable, engine: str,
 
 def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
         reviewer_engine: str = "agy", transcribe_fn=None, delegate_fn=None,
-        data_root: Path | None = None) -> Path:
+        data_root: Path | None = None, source_hash: str | None = None) -> Path:
     source = source.expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(f"입력 파일이 없어요: {source}")
     transcript = source.read_text(encoding="utf-8-sig").strip() if source.suffix.lower() in {".txt", ".md"} else ""
-    source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    source_digest = source_hash or hashlib.sha256(source.read_bytes()).hexdigest()
     carried_digest = source.parent / "source.sha256"
     if source.name == "전사.txt" and carried_digest.is_file():
         saved_digest = carried_digest.read_text(encoding="utf-8").strip()
@@ -761,6 +773,7 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
     if shared_root:
         shared_done = _shared_match(shared_root, source_digest)
         if shared_done and (shared_done / "정리본.md").is_file() and (shared_done / "점검.md").is_file():
+            ensure_decisions(shared_done, delegate_fn or _delegate, draft_engine)
             return shared_done
     dest = _minutes_dir(source, name, data_root, source_digest)
     if shared_root and not (dest / "구간").exists():
@@ -907,17 +920,203 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
         final_path.write_text(final, encoding="utf-8")
         report_path.write_text(report, encoding="utf-8")
     if shared_root:
-        return _publish_shared(dest, shared_root, source_digest)
+        ensure_decisions(dest, delegate_fn or _delegate, draft_engine)
+        if name is None:
+            dest = _title_folder(dest, final, delegate_fn or _delegate, draft_engine, source_digest)
+        published = _publish_shared(dest, shared_root, source_digest)
+        return published
+    ensure_decisions(dest, delegate_fn or _delegate, draft_engine)
+    if name is None:
+        dest = _title_folder(dest, final, delegate_fn or _delegate, draft_engine, source_digest)
     return dest
+
+
+def _title_folder(folder: Path, minutes_text: str, delegate_fn, engine: str, digest: str) -> Path:
+    """Use a short, content-based title for newly generated meeting folders."""
+    match = re.match(r"(20\d{2}-\d{2}-\d{2})-", folder.name)
+    if not match:
+        return folder
+    prompt = ("아래 회의 정리본을 대표하는 짧은 폴더 제목 하나만 한국어로 답한다. "
+              "5~20자, 날짜·번호·사람 이름·평가·험담은 넣지 않는다. 안건의 핵심을 담고, "
+              "설명이나 따옴표 없이 제목만 반환한다.\n\n" + minutes_text)
+    try:
+        title = str(delegate_fn(prompt, engine)).strip().splitlines()[0].strip(" #\t\"'`")
+        title = re.sub(r"[^\w-]+", "-", title, flags=re.UNICODE).strip("-.")[:40].strip("-.")
+    except Exception:
+        title = ""
+    if not title:
+        title = "회의"
+    target = folder.parent / f"{match.group(1)}-{title}"
+    if target == folder:
+        return folder
+    if target.exists():
+        saved = target / "source.sha256"
+        old_digest = saved.read_text(encoding="utf-8").strip() if saved.is_file() else ""
+        if old_digest == digest:
+            return target
+        target = folder.parent / f"{match.group(1)}-{title}-{digest[:8]}"
+        if target.exists():
+            return folder
+    folder.rename(target)
+    return target
+
+
+def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex") -> Path:
+    """완성 정리본에서 회의 결정 선택지를 만들고 근거 범위·번호 누락을 점검한다."""
+    result = folder / "결정할 것.md"
+    minutes = folder / "정리본.md"
+    transcript_file = folder / "전사.txt"
+    if result.is_file() or not minutes.is_file() or not transcript_file.is_file():
+        return result
+    delegate_fn = delegate_fn or _delegate
+    transcript = transcript_file.read_text(encoding="utf-8-sig")
+    minute_text = minutes.read_text(encoding="utf-8")
+    numbered = []
+    section = ""
+    for line in minute_text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+        elif ANY_BULLET.match(line) and section in {"정한 것", "확인 필요한 것", "더 논의할 것"}:
+            if section == "정한 것" and "없음" in line:
+                continue
+            numbered.append((len(numbered) + 1, section, line.strip()))
+    if not numbered:
+        result.write_text("## 이미 정한 것\n- 없음\n\n## 뜻이 모인 것\n- 없음\n\n## 의견이 갈린 것\n- 없음\n\n"
+                          "## 이야기만 나오고 안이 없는 것\n- 없음\n\n## 먼저 확인하면 결정이 쉬워지는 것\n- 없음\n",
+                          encoding="utf-8")
+        return result
+    timestamps = [m.group(1) for m in re.finditer(r"(?m)^\[(\d{1,2}:\d{2}(?::\d{2})?)\]", transcript)]
+    max_seconds = max((_seconds(x) for x in timestamps), default=0)
+    input_lines = "\n".join(f"{i}. [{section}] {line}" for i, section, line in numbered)
+    prompt = ("전사본과 확인된 정리본을 바탕으로 업무상 결정할 내용을 한국어 JSON 객체로 정리한다. "
+              "사람 평가·험담은 빼고 안건과 까닭만 쓴다. 전사에 없는 시각이나 결론을 만들지 않는다. "
+              "서로 다른 화자 둘 이상의 명시적 찬성과 뚜렷한 반대가 없을 때만 뜻이 모인 것으로 분류한다. "
+              "이미 정한 것은 정리본의 '정한 것'만 옮긴다. 정하지 않은 일을 결정으로 쓰지 않는다. "
+              "다음 JSON 형식만 반환한다: {\"already_decided\":[{\"text\":\"...\",\"ids\":[1],\"time\":\"00:00:00\"}], "
+              "\"aligned\":[{\"topic\":\"...\",\"shared\":\"...\",\"open\":\"...\",\"supporters\":[\"화자 1\",\"화자 2\"],\"opposition\":false,\"ids\":[2],\"time\":\"00:00:00\"}], "
+              "\"divided\":[{\"topic\":\"...\",\"options\":[\"가 ...\",\"나 ...\"],\"ids\":[3],\"time\":\"00:00:00\"}], "
+              "\"discussion\":[{\"text\":\"...\",\"ids\":[4],\"time\":\"00:00:00\"}], "
+              "\"check_first\":[{\"text\":\"...\",\"ids\":[5],\"time\":\"00:00:00\"}]. 각 id는 아래 정리본 줄 번호이며 가능한 모든 줄을 한 번씩 포함한다.\n"
+              f"전사본 시각 범위: 00:00:00–{timestamps[-1] if timestamps else '시각 없음'}\n"
+              f"<정리본 줄>\n{input_lines}\n</정리본 줄>\n<전사본>\n{transcript}\n</전사본>")
+    raw = delegate_fn(prompt, engine)
+    try:
+        data = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        match = re.search(r"\{.*\}", str(raw), re.S)
+        data = json.loads(match.group(0)) if match else {}
+    if not isinstance(data, dict):
+        data = {}
+    expected = {i for i, _, _ in numbered}
+    def row_ids(row):
+        refs = row.get("ids", []) if isinstance(row, dict) else []
+        return [item for item in refs if isinstance(item, int)] if isinstance(refs, list) else []
+
+    def ids_in(value):
+        found = set()
+        for section_rows in data.values():
+            if isinstance(section_rows, list):
+                for row in section_rows:
+                    found.update(row_ids(row))
+        return found
+    missing = sorted(expected - ids_in(data))
+    source_rows = {i: (kind, line) for i, kind, line in numbered}
+    validation_notes = []
+    decisions = data.get("already_decided", []) if isinstance(data.get("already_decided", []), list) else []
+    kept_decisions = []
+    for row in decisions:
+        refs = row_ids(row)
+        if refs and all(source_rows.get(ref, (None,))[0] == "정한 것" for ref in refs):
+            kept_decisions.append(row)
+        else:
+            validation_notes.append("정리본의 '정한 것' 외 줄은 이미 정한 것으로 올리지 않았습니다.")
+            data.setdefault("discussion", []).append({"text": " / ".join(re.sub(r"^\s*[-*]\s+", "", source_rows[x][1]) for x in refs if x in source_rows),
+                                                        "ids": refs})
+    data["already_decided"] = kept_decisions
+    aligned = data.get("aligned", []) if isinstance(data.get("aligned", []), list) else []
+    kept_aligned = []
+    for row in aligned:
+        supporters = row.get("supporters", []) if isinstance(row, dict) else []
+        distinct_supporters = {str(x).strip() for x in supporters if str(x).strip()}
+        if len(distinct_supporters) >= 2 and not row.get("opposition", True):
+            kept_aligned.append(row)
+        else:
+            refs = row_ids(row)
+            validation_notes.append("뜻이 모였다는 두 화자의 찬성 또는 반대 없음이 확인되지 않아 합의로 분류하지 않았습니다.")
+            data.setdefault("discussion", []).append({"text": " / ".join(re.sub(r"^\s*[-*]\s+", "", source_rows[x][1]) for x in refs if x in source_rows),
+                                                        "ids": refs})
+    data["aligned"] = kept_aligned
+    if missing:
+        original_data = data
+        retry = delegate_fn(prompt + f"\n\n빠진 정리본 줄 번호만 반드시 포함해 다시 JSON으로 답한다: {missing}", engine)
+        try:
+            data = json.loads(retry)
+        except (TypeError, json.JSONDecodeError):
+            match = re.search(r"\{.*\}", str(retry), re.S)
+            if match:
+                data = json.loads(match.group(0))
+        if not isinstance(data, dict):
+            data = {}
+        for key, rows in original_data.items():
+            if isinstance(rows, list):
+                data[key] = list(rows) + list(data.get(key, []))
+    missing = sorted(expected - ids_in(data))
+    out_of_range = []
+    def render(key, title):
+        rows = data.get(key, []) if isinstance(data, dict) else []
+        lines = []
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            stamp = str(row.get("time", ""))
+            if stamp and (not re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", stamp) or _seconds(stamp) > max_seconds):
+                out_of_range.append(stamp)
+                stamp = "시각 확인 필요"
+            label = f"[{stamp}] " if stamp else ""
+            text_value = row.get("text") or row.get("topic") or row.get("shared") or ""
+            if key == "aligned":
+                text_value = f"{row.get('topic','')}: 모인 뜻 {row.get('shared','')}; 아직 비어 있는 것 {row.get('open','')}"
+            elif key == "divided":
+                options = row.get("options", [])
+                text_value = f"{row.get('topic','')}: " + " / ".join(str(x) for x in options)
+            lines.append(f"- {label}{text_value}".rstrip())
+        return lines
+    sections = [("이미 정한 것", "already_decided"), ("뜻이 모인 것", "aligned"), ("의견이 갈린 것", "divided"),
+                ("이야기만 나오고 안이 없는 것", "discussion"), ("먼저 확인하면 결정이 쉬워지는 것", "check_first")]
+    content = []
+    for title, key in sections:
+        rows = render(key, title)
+        content.extend([f"## {title}", *(rows or ["- 없음"]), ""])
+    audit_notes = [f"정리본 줄 번호 {len(expected)}개 중 {len(expected) - len(missing)}개를 분류했습니다."]
+    if missing:
+        discussion_at = content.index("## 이야기만 나오고 안이 없는 것") + 1
+        content[discussion_at:discussion_at] = [f"- [시각 확인 필요] {re.sub(r'^\s*[-*]\s+', '', numbered[i-1][2])}"
+                                               for i in missing if 0 < i <= len(numbered)]
+        audit_notes.append(f"두 번 확인해도 빠진 {len(missing)}개 줄은 원문대로 이야기만 나온 것으로 보존했습니다.")
+    if validation_notes:
+        audit_notes.extend(validation_notes)
+    if out_of_range:
+        audit_notes.append(f"전사본 범위를 벗어난 시각 {len(out_of_range)}개는 확인 필요로 바꿨습니다.")
+    content.extend(["## 점검", *[f"- {note}" for note in audit_notes], ""])
+    result.write_text("\n".join(content).rstrip() + "\n", encoding="utf-8")
+    return result
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="회의 녹음 또는 전사 글에서 정리본을 만듭니다.")
     parser.add_argument("source", help="녹음 파일 또는 UTF-8 전사 글")
     parser.add_argument("--name", help="회의 이름(생략하면 파일 이름에서 가져옴)")
+    parser.add_argument("--source-hash", help="원본 소리 파일 SHA-256")
     args = parser.parse_args(argv)
     try:
-        print(run(Path(args.source), name=args.name))
+        source = Path(args.source)
+        if source.is_dir():
+            source = source / "전사.txt"
+        existing_folder = source.parent
+        if (existing_folder / "정리본.md").is_file() and not (existing_folder / "결정할 것.md").is_file():
+            print(ensure_decisions(existing_folder))
+        else:
+            print(run(source, name=args.name, source_hash=args.source_hash))
     except Exception as exc:
         print(f"회의 정리 실패: {exc}", file=sys.stderr)
         return 1

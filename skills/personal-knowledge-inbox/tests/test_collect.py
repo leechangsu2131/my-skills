@@ -53,6 +53,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS", str(down))
     monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__DROP", raising=False)
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR", "")
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "0")   # 넣기는 아래 시험에서 따로
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF", "0")   # 시험이 진짜 작업자에게 보내지 않게
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR", str(tmp_path / "recorder"))   # 진짜 녹음 폴더를 안 봄

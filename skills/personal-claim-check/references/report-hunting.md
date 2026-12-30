@@ -24,3 +24,8 @@
 |---|---|
 | AI 관련 논문·편지·보고서 원문 | `gwern.net/doc/ai/…` (연구자의 공개 자료실) |
 | 미국 투자설명서·연간보고서 | SEC EDGAR → [data-sources.md](data-sources.md) |
+| 한국 증권사 보고서(로그인 없음) | 한경 컨센서스 `consensus.hankyung.com`, 네이버 `finance.naver.com/research`, 미래에셋 `securities.miraeasset.com/bbs/board/message/list.do?categoryId=1521` |
+| KB증권 보고서(로그인) | `kb_reports.py` (→ [SKILL.md](../SKILL.md)) |
+| 한국은행 | 금융안정 `bok.or.kr/portal/bbs/P0000593/news.do?menuNo=200769`, 경제전망 `…/P0002359/news.do?menuNo=200443`(둘 다 RSS), 이슈노트 `…/main/contents.do?menuNo=200433`, 통화신용정책 `menuNo=200067` |
+| 한국 연구소 | 국제금융센터 `kcif.or.kr/report/reportList`(거의 매일), KDI `kdi.re.kr/research/reportList`, 자본시장연구원 `kcmi.re.kr/report/report_list`, 금융연구원 `kif.re.kr/kif4/publication/pub_list?mid=14` |
+| 투자자의 편지·글 | 버크셔 `berkshirehathaway.com/letters/letters.html`, 하워드 막스 `oaktreecapital.com/insights/memos`(1990년부터 모음 PDF), GMO `gmo.com/americas/research-library`, 모부신 `michaelmauboussin.com`, 다모다란 `pages.stern.nyu.edu/~adamodar`, 홍진채 글 `buffettclub.co.kr/article` |

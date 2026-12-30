@@ -2,7 +2,7 @@
 name: personal-claim-check
 description: >-
   투자 영상·분석가의 말이나 종목·기업에 대한 주장을 원자료 숫자로 확인할 때 쓴다. "이 말이 맞나", "검증해 줘", "비판적으로 봐 줘",
-  "통했는지 세어 봐", "종목 자료 찾아 줘", "그 보고서 원문 찾아 줘" 같은 요청에 반응한다. 주장을 셀 수 있는 문장으로 바꾸고, 원자료를 받아 직접 세고,
+  "통했는지 세어 봐", "종목 자료 찾아 줘", "그 보고서 원문 찾아 줘", "KB 새 보고서 받아 와" 같은 요청에 반응한다. 주장을 셀 수 있는 문장으로 바꾸고, 원자료를 받아 직접 세고,
   맞다·틀리다·모른다로 가른다. 예측이나 매매 권유는 만들지 않는다.
 metadata:
   category: 개인·생활
@@ -72,7 +72,7 @@ python claimcheck.py after    prices.csv --col ^GSPC --when "c <= peak(c)*0.9" -
 python claimcheck.py report   "결과폴더" "https://…/report.pdf" --grep "moat|margin"
 ```
 
-KB 리서치 목록만 갱신: `python kb_reports.py list --days 7` (분류는 `--kind 산업/기업`). PDF 받기: `python kb_reports.py get --days 7 --limit 5`; 이미 받은 문서는 건너뛰고 문서 번호를 파일명에 붙인다. 허용 주소는 `rc.kbsec.com`, `rcv.kbsec.com`, `rdata.kbsec.com`이며, 다른 호스트로 향하는 요청·리다이렉트는 막는다. 뷰어에서 암호·저장 제한 안내가 보이면 멈춘다. 로컬 PDF 묶기: `python kb_reports.py bundle --days 7` (갈래별 글자 수·낱말 수·그림뿐 PDF 표시 포함).
+**KB증권 새 보고서**("KB 새 보고서 받아 와"): `C:\Python313\python.exe -X utf8 kb_reports.py get --days 7 --limit 40` → `… bundle --days 7`. 로그인·목록·새것만 받기를 스스로 하고, 갈래마다 글 묶음 md 를 `내 문서\my-skills-data\personal-claim-check\KB리서치` 에 만든다. 하루 9건쯤 올라온다. 목록만은 `list --days 7`, 고르기는 `--kind 산업/기업`·`--match 낱말`. 리서치 사이트의 주소 셋만 열고 주문 사이트는 열지 않는다. 보고서는 저작물이라 혼자 읽는 데만 쓰고 저장소·볼트에는 요지와 출처만 남긴다.
 
 ## 입력 / 출력
 - 입력: 영상 주소·분석가 이름, 또는 종목과 확인할 주장

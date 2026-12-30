@@ -58,9 +58,10 @@ def test_unverified_candidates_reach_merge_and_are_marked_for_confirmation(tmp_p
     folder = minutes._minutes_dir(source.resolve(), "case", out, minutes._digest_file(source))
     chunk_dir = folder / "구간"
     chunk_dir.mkdir(parents=True)
-    (chunk_dir / "001.json").write_text(json.dumps([{
-        "kind": "미결", "content": "unverified candidate", "quote": "not present", "time": "00:01:00"
+    (chunk_dir / "001-1.json").write_text(json.dumps([{
+        "kind": "\uC815\uD568", "content": "unverified candidate", "quote": "not present", "time": "00:01:00"
     }]), encoding="utf-8")
+    (chunk_dir / "001-2.json").write_text("[]", encoding="utf-8")
     prompts = []
 
     def delegate(prompt, engine):
@@ -83,14 +84,17 @@ def test_oversized_draft_requests_one_shrink_retry(tmp_path: Path):
     folder = minutes._minutes_dir(source.resolve(), "case", out, minutes._digest_file(source))
     chunk_dir = folder / "구간"
     chunk_dir.mkdir(parents=True)
-    (chunk_dir / "001.json").write_text("[]", encoding="utf-8")
+    (chunk_dir / "001-1.json").write_text("[]", encoding="utf-8")
+    (chunk_dir / "001-2.json").write_text("[]", encoding="utf-8")
     merge_calls = []
 
     def delegate(prompt, engine):
+        if engine == "codex" and '"unclear"' in prompt:
+            return json.dumps({"minutes": "", "unclear": []}, ensure_ascii=False)
         if engine == "codex":
             merge_calls.append(prompt)
-            body = "x" * 2501 if len(merge_calls) == 1 else "# Minutes\n\n## 더 논의할 것\n- [00:01:00] concise"
-            return json.dumps({"minutes": body, "dropped": []}, ensure_ascii=False)
+            body = "x" * 2501 if len(merge_calls) == 1 else "# Minutes\n\n- [00:01:00] concise"
+            return json.dumps({"minutes": body, "dropped": [], "dropped_ids": []}, ensure_ascii=False)
         return "[]"
 
     minutes.run(source, name="case", data_root=out, delegate_fn=delegate)

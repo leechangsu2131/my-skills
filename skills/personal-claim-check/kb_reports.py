@@ -90,6 +90,21 @@ def unique_reports(items: list[dict], known: set[str] | None = None) -> list[dic
     return result
 
 
+def report_matches_period_category(
+    item: dict, since: date, until: date, category_filter: str | None = None
+) -> bool:
+    try:
+        published = date.fromisoformat(str(item.get("날짜", ""))[:10])
+    except ValueError:
+        return False
+    if published < since or published > until:
+        return False
+    if category_filter:
+        top_category = str(item.get("갈래", "")).split(" / ", 1)[0].strip()
+        return top_category.casefold() == category_filter.strip().casefold()
+    return True
+
+
 def safe_filename(value: str, fallback: str = "보고서") -> str:
     value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", value).strip(" .")
     return (value or fallback)[:120]
@@ -179,7 +194,13 @@ def _open_report_list(page, context, state: Path) -> None:
     context.storage_state(path=str(state))
 
 
-def read_reports(days: int, kind: str | None = None) -> list[dict]:
+def read_reports(
+    days: int | None = None,
+    kind: str | None = None,
+    since: date | None = None,
+    until: date | None = None,
+    category_filter: str | None = None,
+) -> list[dict]:
     """로그인 상태로 사이트의 목록 API만 읽고, 요청한 기간으로 거른다."""
     from playwright.sync_api import Error as PlaywrightError
 
@@ -190,10 +211,11 @@ def read_reports(days: int, kind: str | None = None) -> list[dict]:
         page = context.new_page()
         _open_report_list(page, context, state)
         # 페이지가 쓰는 공개 목록 API만 호출한다. 외부 링크 필드는 사용하지 않는다.
-        cutoff = date.today() - timedelta(days=days - 1)
+        end_date = until or date.today()
+        cutoff = since or (end_date - timedelta(days=(days or 1) - 1))
         query = {
             "pageSize": 60, "registdateFrom": cutoff.strftime("%Y%m%d"),
-            "registdateTo": date.today().strftime("%Y%m%d"),
+            "registdateTo": end_date.strftime("%Y%m%d"),
             "keyword": "", "templateid": "", "lowTempId": "", "folderid": "",
             "callGbn": "RCLIST",
         }
@@ -224,7 +246,7 @@ def read_reports(days: int, kind: str | None = None) -> list[dict]:
             published = date.fromisoformat(str(raw.get("publicDate", ""))[:10])
         except ValueError:
             continue
-        if published < cutoff:
+        if published < cutoff or published > end_date:
             continue
         category = str(raw.get("foldertemplate") or "").replace(">", " / ")
         item = {
@@ -235,7 +257,9 @@ def read_reports(days: int, kind: str | None = None) -> list[dict]:
             "목록주소": BASE + "/detailView.able?documentid=" + str(raw.get("documentid", "")),
             "_raw": raw,
         }
-        if not kind or kind.casefold() in category.casefold():
+        if (not kind or kind.casefold() in category.casefold()) and report_matches_period_category(
+            item, cutoff, end_date, category_filter
+        ):
             result.append(item)
     return result
 
@@ -481,9 +505,16 @@ def main() -> int:
     subs = parser.add_subparsers(dest="command", required=True)
     listing = subs.add_parser("list")
     listing.add_argument("--days", type=int, default=7)
+    listing.add_argument("--since", help="시작 날짜(YYYY-MM-DD), 포함")
+    listing.add_argument("--until", help="끝 날짜(YYYY-MM-DD), 포함")
+    listing.add_argument("--category", help="최상위 갈래 이름(정확히)")
     listing.add_argument("--kind")
     getting = subs.add_parser("get")
     getting.add_argument("--days", type=int, default=1)
+    getting.add_argument("--since", help="시작 날짜(YYYY-MM-DD), 포함")
+    getting.add_argument("--until", help="끝 날짜(YYYY-MM-DD), 포함")
+    getting.add_argument("--category", help="최상위 갈래 이름(정확히)")
+    getting.add_argument("--ids", help="쉼표로 나눈 문서 번호만 받기")
     getting.add_argument("--kind")
     getting.add_argument("--match")
     getting.add_argument("--limit", type=int, default=20)
@@ -501,18 +532,27 @@ def main() -> int:
                 image_only = content.count("이미지뿐 PDF: 예")
                 print(f"{path} | {path.stat().st_size} bytes | 글자 {chars} | 낱말 {words} | 그림뿐 {image_only}건")
             return 0
-        items = read_reports(args.days, args.kind)
+        since = date.fromisoformat(args.since) if args.since else None
+        until = date.fromisoformat(args.until) if args.until else None
+        if since and until and since > until:
+            raise RuntimeError("시작 날짜가 끝 날짜보다 늦습니다.")
+        items = read_reports(args.days, args.kind, since, until, args.category)
         if args.command == "list":
             path = app_data() / "목록.csv"
             print(f"새로 추가 {append_csv(items, path)}건; 전체 결과 {len(items)}건; {path}")
             return 0
         if args.match:
             items = [item for item in items if args.match.casefold() in item["제목"].casefold()]
+        if args.ids:
+            requested_ids = {value.strip() for value in args.ids.split(",") if value.strip()}
+            items = [item for item in items if item["documentid"] in requested_ids]
         append_csv(items, app_data() / "목록.csv")
         print(f"기간 안 {len(items)}건, 새로 받는 상한 {args.limit}건")
         failures = []
         saved = get_pdfs(items, args.limit, failures=failures)
         print(f"PDF 저장 {saved}건; 실패 {len(failures)}건")
+        for failure in failures:
+            print(f"실패 문서 {failure.get('documentid', '확인 안 됨')}: {failure.get('kind', '확인 안 됨')}")
     except (RuntimeError, PlaywrightError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

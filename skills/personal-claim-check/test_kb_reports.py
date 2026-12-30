@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import date
 from unittest.mock import patch
 from pypdf.errors import PdfReadError
 
@@ -16,6 +17,7 @@ from kb_reports import (
     bundle_exclusion_reason,
     document_filename,
     get_pdfs,
+    report_matches_period_category,
     _open_report_list,
     safe_filename,
     unique_reports,
@@ -24,6 +26,12 @@ from kb_reports import (
 
 
 class KBReportHelpersTest(unittest.TestCase):
+    def test_period_and_category_filters_use_inclusive_dates_and_top_level_category(self):
+        item = {"날짜": "2026-09-01", "갈래": "산업/기업 / 해외 투자 / 산업/기업"}
+        self.assertTrue(report_matches_period_category(item, date(2026, 9, 1), date(2026, 11, 30), "산업/기업"))
+        self.assertFalse(report_matches_period_category(item, date(2026, 9, 2), date(2026, 11, 30), "산업/기업"))
+        self.assertFalse(report_matches_period_category(item, date(2026, 9, 1), date(2026, 11, 30), "해외 투자"))
+
     def test_since_last_uses_bundle_document_ids_including_same_day_new_reports(self):
         class Page:
             def extract_text(self):

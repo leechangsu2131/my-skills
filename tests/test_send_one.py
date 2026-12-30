@@ -578,6 +578,12 @@ def test_header_uses_one_visible_title_shaped_candidate_without_argument():
     assert so.Screen(d).header() == "학생A 학부모 (별명)"
 
 
+def test_header_without_nickname_is_read_on_new_screen():
+    header = El("학생A 학부모")
+    d = Driver(kids={"p.min-w-0.shrink.truncate.font-bold.text-leading-b1.text-text-default": [header]})
+    assert so.Screen(d).header() == "학생A 학부모"
+
+
 def test_header_ignores_title_shaped_element_inside_ul():
     header = El("학생A 학부모 (별명)", in_header=True)
     header.find_elements = lambda by, selector: [header] if "ancestor-or-self::ul" in selector else []

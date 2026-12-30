@@ -175,7 +175,7 @@ class Screen:
                 if el.find_elements(XPATH, "ancestor-or-self::ul"):
                     continue
                 value = " ".join(el.text.split())
-                if re.fullmatch(rf".+\s+{PARENT}\s*\(.*\)", value):
+                if re.fullmatch(rf".+\s+{PARENT}(?:\s*\(.*\))?", value):
                     candidates.append(value)
         if len(candidates) > 1:
             raise Blocked("header_candidates", "방 제목 모양의 머리글 후보가 둘 이상입니다. 보내지 않았습니다.")

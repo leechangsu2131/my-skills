@@ -81,3 +81,4 @@
 - 2026-12-29 18:10 S8 (personal-storybook-reader) 진행 — ② ⚙ 왼쪽으로 밀어 [고치며 읽기]·[어른 화면] (core GearSwipe 시험 3개, ToddlerRulesTest 6개 통과) / 다음: 귀퉁이 맞추기
 - 2026-12-30 05:10 S8 (personal-storybook-reader) 진행 — ①② 자동 빌드 검사(storybook-android) 통과 확인 / 다음: ③ 귀퉁이 맞추기(core CropState·ShotLog·CoverStore.replace → CornerView·화면)
 - 2026-12-30 05:14 S8 (personal-storybook-reader) 진행 — ③-1 core: CropQuad·CropState·ShotLog·CoverStore.replace, 새 시험 11개 + CoverSeedTest 3개 통과 / 다음: 앱 화면(CornerView·CropDialog, 표지 찍기·다른 책이에요·다시 자르기)
+- 2026-12-30 10:59 S8 (personal-storybook-reader) 진행 — ③-2 앱: CoverShot·CornerView·CropDialog·dialog_crop 만듦(로컬, 아직 안 올림) / 다음: RegisterActivity·MainActivity·ParentActivity 연결 → 올려서 자동 빌드 검사

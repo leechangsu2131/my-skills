@@ -124,6 +124,7 @@ metadata:
 ## 고칠 때 확인할 곳
 
 - 나이스 화면 동작 공용 노하우(확인창 타이밍, 결재자지정 순서, 체험학습·결석신고 화면 카드, 오류 문구별 처방): [docs/knowhow/neis.md](../../docs/knowhow/neis.md). 새로 알게 된 동작은 ISSUES.md 에 경위, 같은 커밋에서 그 파일에 한두 줄.
+- `chrome.scripting.executeScript`에 넘기는 함수는 함수 글자만 MAIN 세계로 가므로, 그 함수 안에서 쓰는 판단 도우미도 안에 정의하고 시험도 해당 함수의 `toString()`만 새 VM에서 실행한다.
 
 - NEIS 항목이나 화면이 바뀌었을 때: `docs/data-contract.md`, `extension/neis-reader.js`, `extension/popup.js`
 - 화면 표시와 저장 자료 읽기: `extension/viewer.*`

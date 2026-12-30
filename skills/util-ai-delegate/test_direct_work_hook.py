@@ -235,9 +235,41 @@ class DirectWorkHookTests(unittest.TestCase):
                 self.assertEqual(result, "")
         self.assertEqual(results, [True, False, False, False, False, True, False, False, False, False])
 
+    def test_realistic_commands_detected_without_any_script_files(self):
+        work = Path(self.temp.name) / "Documents" / "x"
+        commands = [
+            'WW=$(cygpath -m "$USERPROFILE/Documents/x"); export NODE_PATH="$WW/hp187/e2e/node_modules"; cd "$WW/C1"; CONCURRENCY=2 node run_batch.js "$WW/hp187" 42200 "$WW/C1/r2" w3d_limit w3d_floating_block 2>&1',
+            'cd "$WW/hp187"; for f in w3d_guest_first w3d_guest_deleted; do echo "== $f"; timeout 50 node e2e/$f.js 2>&1 | tail -5; done',
+            'timeout 75 node "$WW/S2/one.cjs" "$WW/hp187"',
+            '(timeout 110 node test_1_matrix.cjs > m1.log 2>&1; echo "matrix exit=$?") &',
+            'for f in w3d_rtext_test.cjs; do (o=$(timeout 150 node -r "$WW/C1/pwhook.cjs" scripts/$f 2>&1); echo "$f exit=$?") & done; wait',
+            'Set-Location $w; $env:NODE_PATH="$w\\node_modules"; node e2e\\w3d_limit.js',
+            'npx playwright test e2e/site.test.js',
+        ]
+        for command in commands:
+            with self.subTest(command=command):
+                started = time.perf_counter()
+                self.assertEqual(hook._direct_action(command, self.root), "test")
+                self.assertLess(time.perf_counter() - started, 1)
+
+    def test_merge_and_non_command_text_boundaries(self):
+        for command in ("git merge-tree HEAD topic", "git merge-base HEAD topic", "git merge main"):
+            self.assertIsNone(hook._direct_action(command, self.root))
+        for command in (
+            'grep -n "gh pr merge" docs/x.md', 'rg "foreman.py finish"',
+            'cat docs/x.md', 'sed -n "gh pr merge" docs/x.md',
+            "python - <<'E'\ngh pr merge 12\nnode e2e/nope.js\nE",
+            'echo "gh pr merge 12"; node -e "console.log(1)"',
+        ):
+            self.assertIsNone(hook._direct_action(command, self.root), command)
+        self.assertEqual(hook._direct_action('python -u "C:/x/foreman.py" finish topic', self.root), "merge")
+        self.assertEqual(hook._direct_action('python -h -c "print(1)"; python -u "C:/x/foreman.py" finish topic', self.root), "merge")
+        self.assertIsNone(hook._direct_action('python -u "C:/x/foreman.py" finish --help', self.root))
+        self.assertIsNone(hook._direct_action('echo -h; python -u "C:/x/foreman.py" finish --no-merge', self.root))
+
     def test_direct_merge_alerts_each_time_and_ignores_help_or_no_merge(self):
         for command in ("python -u skills/util-worker-foreman/foreman.py finish 홈페이지 187 --worker 168",
-                        "gh pr merge 345", "glab mr merge 12", "git merge topic",
+                        "gh pr merge 345", "glab mr merge 12",
                         "curl -X PUT https://example.test/projects/1/merge_requests/7/merge"):
             result = hook.main(json.dumps(payload("Bash", command, self.root, session="merge-actions")), self.action_state)
             self.assertIn("합치기", result)

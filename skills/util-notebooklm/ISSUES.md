@@ -10,6 +10,7 @@
 - **증상**: 기존 `_find_target` 이 카드 전체 글과 제목을 견줘 홈 카드(`KB 리서치 2026-12`)를 못 찾았고, 못 찾으면 `--create` 없이 새 노트북을 만들었다. 파일 올리기가 실제 된 방식과 달랐고 `--check` 에 소스 4개가 고정되어 있었다.
 - **해결/조치**: ① 홈 카드의 제목 칸(`.project-button-title`·`aria-labelledby` `-title`)만 견주고, 같은 제목이 둘 이상이거나 `--create` 없이 못 찾으면 홈 제목 목록을 알리며 멈추게 수정. ② `Page.setInterceptFileChooserDialog` + 백그라운드 탭 `Page.captureScreenshot`·0.5초 대기·좌표 재조회 + CDP 클릭(`Input.dispatchMouseEvent`) + `DOM.setFileInputFiles` 로 교체. ③ `--check` 는 `--expect-sources N`(없으면 개수만 알림)으로 변경. ④ 백그라운드 탭 제목 입력도 CDP 직접 입력(`captureScreenshot` 후 좌표 재조회·클릭·`insertText`·`Enter`)으로 변경하고, 실패 시 실제 `title`/`docTitle` 을 오류에 남기도록 보강. ⑤ `KNOWHOW.md` 의 반대로 적힌 줄과 `SKILL.md` 를 실제 동작대로 수정.
 - **시험**: 단위 시험 8개 통과. 실제 시험(개인 계정, `notebook.google.com`, 포트 `9225`): ① `KB 리서치 2026-12` `--check --expect-sources 4` 통과(소스 4개, 공유 제한됨, 미변경). ② 새 노트북 `공개 보고서 2026-12`(`05b98204-5b7b-4868-bc93-303128d7f867`)에 `자본시장연구원.md`·`KDI.md` 차례로 업로드됨(홈 1개뿐, 소스 2개, 제목·공유 `제한됨` 유지, `--check --expect-sources 2` 통과). 다만 **두 업로드 모두 소스 읽힘 직후 `_ensure_title_after_upload` 안 `_set_title` 에서 멈춤**이 났고, 다시 열어 보니 서버 제목·`document.title` 은 `공개 보고서 2026-12` 로 유지돼 있었다(원인은 아직 미확인 — 실패 시 `title`/`docTitle` 을 찍도록 보강함). ③ `KDI.md` 재실행은 `같은 이름의 소스가 이미 있습니다: KDI.md` 로 멈춤. 사진: `공개보고서/노트북/01_home.png`·`02_sources.png`·`03_share.png`.
+- **덧붙임(총괄)**: 올린 직후 제목 확인에서 잘못 멈추던 것은, 멈추기 전에 새로 읽어 맞으면 성공으로 치게 고침. 단위 시험만 했고 실제 화면 확인은 다음 KB 새 묶음을 올릴 때.
 - **관련 파일**: `nb_upload.py`, `test_nb_upload.py`, `KNOWHOW.md`, `SKILL.md`
 - → 노하우: KNOWHOW.md §1
 

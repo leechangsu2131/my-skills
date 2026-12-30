@@ -238,5 +238,23 @@ class NotebookUploadTests(unittest.TestCase):
         self.assertFalse(client.calls[-1][1]["enabled"])
 
 
+class EnsureTitleTest(unittest.TestCase):
+    def _run(self, after):
+        client = unittest.mock.Mock()
+        client.js.return_value = {}
+        with patch.object(nb_upload, "_snapshot", side_effect=[{"title": "자동 제목", "docTitle": "자동 제목"}, after]), \
+             patch.object(nb_upload, "_set_title", return_value=False), \
+             patch.object(nb_upload, "_wait_notebook_ready"), patch.object(nb_upload.time, "sleep"):
+            nb_upload._ensure_title_after_upload(client, "KB")
+        client.call.assert_called_once_with("Page.reload")
+
+    def test_reload_shows_title_was_saved(self):
+        self._run({"title": "KB", "docTitle": "KB - Gemini Notebook"})
+
+    def test_still_wrong_after_reload_stops(self):
+        with self.assertRaises(RuntimeError):
+            self._run({"title": "자동 제목", "docTitle": "자동 제목"})
+
+
 if __name__ == "__main__":
     unittest.main()

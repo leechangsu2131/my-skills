@@ -1,5 +1,6 @@
 import base64
 import csv
+import json
 import os
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from kb_reports import (
     _safe_url,
     _redirect_url,
     append_csv,
+    bundle_pdfs,
     bundle_exclusion_reason,
     document_filename,
     get_pdfs,
@@ -22,6 +24,43 @@ from kb_reports import (
 
 
 class KBReportHelpersTest(unittest.TestCase):
+    def test_since_last_uses_2026_12_30_baseline_and_advances_once(self):
+        class Page:
+            def extract_text(self):
+                return "새 보고서 내용"
+
+        class Reader:
+            pages = [Page()]
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pdf_dir = root / "pdf" / "산업"
+            pdf_dir.mkdir(parents=True)
+            (pdf_dir / "2026-12-30_old__old.pdf").write_bytes(b"fake")
+            (pdf_dir / "2026-12-31_new__new.pdf").write_bytes(b"fake")
+            with (root / "목록.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["documentid", "날짜", "제목", "쓴 사람", "갈래"])
+                writer.writeheader()
+                writer.writerow({"documentid": "old", "날짜": "2026-12-30", "제목": "옛 보고서", "갈래": "산업"})
+                writer.writerow({"documentid": "new", "날짜": "2026-12-31", "제목": "새 보고서", "갈래": "산업"})
+            with patch("kb_reports.app_data", return_value=root), patch("pypdf.PdfReader", return_value=Reader()):
+                first = bundle_pdfs(since_last=True)
+                (pdf_dir / "2026-12-31_later__later.pdf").write_bytes(b"fake")
+                with (root / "목록.csv").open("a", encoding="utf-8-sig", newline="") as stream:
+                    writer = csv.DictWriter(stream, fieldnames=["documentid", "날짜", "제목", "쓴 사람", "갈래"])
+                    writer.writerow({"documentid": "later", "날짜": "2026-12-31", "제목": "같은 날 늦게 온 보고서", "갈래": "산업"})
+                second = bundle_pdfs(since_last=True)
+                third = bundle_pdfs(since_last=True)
+            self.assertEqual(1, len(first))
+            self.assertRegex(first[0].name, r"^산업_\d{4}-\d{2}-\d{2}\.md$")
+            self.assertEqual(1, len(second))
+            self.assertIn("추가02", second[0].name)
+            self.assertEqual([], third)
+            saved = json.loads((root / "bundle_state.json").read_text(encoding="utf-8"))
+            self.assertEqual("2026-12-30", saved["baseline_date"])
+            self.assertEqual("2026-12-31", saved["last_bundle_date"])
+            self.assertEqual(["later", "new"], saved["bundled_ids"])
+
     def test_bundle_omits_daily_comment_and_date_named_daily(self):
         morning = {"갈래": "한국 투자 / 시황코멘트", "제목": "12/30 KB 리서치 모닝코멘트 연말"}
         closing = {"갈래": "한국 투자 / 시황코멘트", "제목": "12/30 KB 리서치 장마감코멘트 연말"}

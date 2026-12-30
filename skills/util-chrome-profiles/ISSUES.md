@@ -1,5 +1,17 @@
 # util-chrome-profiles 이슈 로그
 
+### ISSUE-291: 파일 첨부 맡기기·답 보내기도 손 쉼 20초를 기다리지 않게 (`attach_behind`) (2026-12-30, 선생님 "왜 또 20초고", "그때 한번 고쳤는데")
+- **상태**: 🟡 고침·시험 — 매니저를 다시 켠 뒤 실제로 파일 붙여 한 번 보내 확인할 것
+- **종류**: 화면 뺏기
+- **증상**: 16:31 에 hwpx 하나를 붙인 `new_chat` 이 `손을 20초 떼면 시작(30분까지 기다림)` 에 걸렸다.
+- **앞 고침이 못 막은 까닭**: ISSUE-287 은 새 대화의 글 보내기만 창 뒤에서 하게 고치고 `files` 가 있으면 `front = front or bool(files)`·`selected = … if send and not files …` 로 옛 20초 길에 남겼다. `reply_from_dashboard` 도 `if QUIET_SEND and not files:` 로 파일 답을 옛 길로 보냈다. 기존 `attach_files` 는 창을 앞에 둔 채 칩이 뜰 때까지 90초까지 기다렸다.
+- **고친 것**: ① 첫째 길(메뉴 '파일, 커넥터 등 추가' `ExpandCollapse` → '업로드' `Invoke` → `#32770` 열기 창)을 묶어 재 보니 열기 창이 뜨기만 0.58~0.67초·전체 앞 시간 1.47~2.16초에 1회차 `chips_missing`, 2회차 `COMError(-2146233079)` 가 나 버렸다. ② 둘째 길 `attach_behind` — 손이 1.5초 쉰 뒤 기존 클립보드(`_snapshot_clipboard`, GDI 핸들 형식 제외)를 적어 두고 `CF_HDROP` 설정 → 창을 잠깐만 꺼내 초점을 짧게 확인(`_wait_focus`, 최대 0.15초)하고 `Ctrl+V` → **바로** 쓰던 창으로 복귀 → 칩은 창 뒤에서 대기 → 시퀀스 번호(`GetClipboardSequenceNumber`)가 같을 때만 클립보드 복원(그사이 새로 복사했으면 안 덮음). ③ `reply_from_dashboard`·`_assign_behind`·`run_assign`·`wait_new_chat`·`new_chat` 안내 문구가 파일이 있어도 `attach_behind` → `send_behind` 로 손 쉼 1.5초부터 시작하게 연결. ④ 파일 없음은 즉시 실패, 최소화·입력칸 없음·붙이기 전 예외(`NEED_FRONT`)만 옛 20초 길, 활성화 실패는 `NOT_FRONT`, 붙이기 전 창 전환·손 바쁨은 `INTERRUPTED`(1.5초 재시도). `send_behind` 가 보내기 성공 시 `_attached_at` 를 비우고, 칩이 일부만 뜬 경우에도 뜬 파일은 `_attached_at` 에 남겨 중복 첨부를 막는다. ⑤ 보내기 단추를 누른 뒤 오류는 절대 다시 보내지 않는다.
+- **20초가 남은 곳**: 최소화된 창, 저장된 프로젝트 주소가 없는 계정, 붙이기 전 `NEED_FRONT` 실패 뒤의 옛 길, 차례 보내기(`send_queue`), 답·첨부의 `NOT_FRONT`.
+- **실제 창 시험**(`Profile 27` 새 창, 보내기 안 누름, 끝나고 닫음): ① 묶음 열기 창 시험(`probe_bundle.py`) 0/2(앞 시간 1.47~2.16초). ② `probe_paste_behind.py` 5/5(앞 시간 0.160~0.170초, 2파일 0.220초). ③ 실제 `cp.attach_behind` 1차(`task-81`): 1회차 `첨부 안 됨`(`fg~=2.875초`, `NAVER - Chrome` 조작 중) · 2~5회차·2파일 성공(`fg~=0.080~0.130초`, `clip_same=True`). ④ 실제 `cp.attach_behind` 2차(`task-92`, VS Code `[Administrator]` 앞): **5/5 연속 + 2파일 모두 성공**, 앞 시간 **0.085~0.105초**, 매 회차 쓰던 창 복귀(`fg_is_home=True`), `clip_same=True`.
+- **시험**: `test_attach_behind_291.py` 13개 추가(됨·시퀀스 변경 시 복원 생략·파일 없음·손 안 뗌·칩 일부/미뜸·`NOT_FRONT`·붙이기 전 창 전환·최소화/입력칸 없음·이미 붙인 칩 재사용·붙이기 예외·클립보드 왕복·`reply_from_dashboard` 보낸 뒤 재시도 금지·`_assign_behind` 보낸 뒤 재시도 금지). `test_assign_behind_287.py`·`test_send_behind_279.py` 의 옛 '파일이면 20초/옛 길' 단언 2개 갱신. 전체 6묶음(B1~B4·UI·`test_task_done.py`): 2,125 통과, 4 실패 → `test_pc_tidy_ui` 단독 재실행 통과. 남은 3 실패(`test_web_stop` 자정, `test_shell_result` `[typing]`, `test_ui_stall` 속도 문턱 46ms)는 기존 실패·이 PC 속도 문턱.
+- **확인 신호**: `창 뒤에서 파일 첨부 (ISSUE-291)`
+- → 노하우: [KNOWHOW.md](KNOWHOW.md) §3 · [quiet-window.md](../../docs/knowhow/quiet-window.md) §0·§3
+
 ### ISSUE-290: 코멧 계정 네 개를 돌려 가며 맡기기 (2026-12-30)
 - **상태**: 🟡 세 계정 대화 읽기·출처 저장·프로필 복귀 확인 — 기본 프로필 1개, 소연 프로필 2개. 기본 프로필의 두 번째 계정과 넷째 계정은 아직 확인 못 함.
 - **종류**: 새 도구

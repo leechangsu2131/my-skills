@@ -132,10 +132,15 @@ def test_reply_does_not_fall_back_after_press(screen):
     assert not screen.old_way and "보내기 단추가 남음" in mgr._last_reply_error
 
 
-def test_files_still_use_the_old_way(screen):
+def test_files_use_attach_behind_first(screen, monkeypatch, tmp_path):
+    """ISSUE-291: 파일이 있어도 attach_behind → send_behind 로 먼저 보낸다."""
+    f = tmp_path / "a.png"
+    f.write_bytes(b"img")
+    attached = []
+    monkeypatch.setattr(cp, "attach_behind", lambda h, files: attached.extend(files) or "")
     mgr = _manager()
-    assert mgr.reply_from_dashboard(22, TEXT, URL, files=["a.png"]) is True
-    assert screen.old_way == [1] and not screen.sent
+    assert mgr.reply_from_dashboard(22, TEXT, URL, files=[str(f)]) is True
+    assert attached == [str(f)] and screen.sent == [TEXT] and not screen.old_way
 
 
 def test_busy_hands_wait_for_another_turn(screen, monkeypatch):

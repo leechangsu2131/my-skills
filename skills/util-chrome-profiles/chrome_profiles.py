@@ -3154,6 +3154,203 @@ def _file_stamp(path: str) -> int:
         return 0
 
 
+_CLIP_SKIP_FMTS = {
+    win32con.CF_BITMAP, win32con.CF_METAFILEPICT, win32con.CF_ENHMETAFILE,
+    win32con.CF_PALETTE, win32con.CF_OWNERDISPLAY, win32con.CF_DSPBITMAP,
+    win32con.CF_DSPMETAFILEPICT, win32con.CF_DSPENHMETAFILE,
+    win32con.CF_TEXT, win32con.CF_OEMTEXT, win32con.CF_LOCALE,   # CF_UNICODETEXT 로 자동 생성
+}
+
+
+def _clipboard_seq() -> int:
+    try:
+        return int(win32clipboard.GetClipboardSequenceNumber())
+    except Exception:
+        return 0
+
+
+def _snapshot_clipboard() -> list[tuple[int, object]] | None:
+    """클립보드에 든 값(글·파일 목록·그림 바이트 등)을 적어 둔다. 못 열면 None(ISSUE-291)."""
+    items: list[tuple[int, object]] = []
+    try:
+        _open_clipboard()
+    except Exception:
+        return None
+    try:
+        fmt = win32clipboard.EnumClipboardFormats(0)
+        while fmt:
+            if fmt not in _CLIP_SKIP_FMTS:
+                try:
+                    data = win32clipboard.GetClipboardData(fmt)
+                    if fmt == win32con.CF_HDROP and isinstance(data, tuple):
+                        items.append((fmt, list(data)))
+                    elif isinstance(data, (bytes, str)):
+                        items.append((fmt, data))
+                except Exception:
+                    pass
+            fmt = win32clipboard.EnumClipboardFormats(fmt)
+    finally:
+        win32clipboard.CloseClipboard()
+    return items
+
+
+def _restore_clipboard(items: list[tuple[int, object]] | None, expected_seq: int) -> bool:
+    """그사이 사용자가 새로 복사하지 않았을 때만(_clipboard_seq 일치) 클립보드를 되돌린다(ISSUE-291)."""
+    if items is None or expected_seq <= 0:
+        return False
+    if _clipboard_seq() != expected_seq:
+        return False
+    import struct
+    try:
+        _open_clipboard()
+    except Exception:
+        return False
+    try:
+        win32clipboard.EmptyClipboard()
+        for fmt, data in items:
+            try:
+                if fmt == win32con.CF_HDROP and isinstance(data, list):
+                    blob = struct.pack("IiiII", 20, 0, 0, 0, 1) + ("\0".join(data) + "\0\0").encode("utf-16-le")
+                    win32clipboard.SetClipboardData(fmt, blob)
+                elif fmt == win32con.CF_UNICODETEXT and isinstance(data, str):
+                    win32clipboard.SetClipboardText(data, win32con.CF_UNICODETEXT)
+                elif isinstance(data, bytes):
+                    win32clipboard.SetClipboardData(fmt, data)
+            except Exception:
+                pass
+    finally:
+        win32clipboard.CloseClipboard()
+    return True
+
+
+def _wait_focus(control, limit: float = 0.15) -> bool:
+    """입력칸에 초점이 들어왔는지 짧게 본다(앞에 나오는 시간을 0.5초 안으로 줄이려고, ISSUE-291)."""
+    auto, client = _uia()
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        try:
+            focused = auto.GetFocusedControl()
+            if focused and client.CompareElements(focused.Element, control.Element):
+                return True
+        except Exception:
+            pass
+        time.sleep(0.01)
+    try:
+        control.SetFocus()
+    except Exception:
+        pass
+    time.sleep(0.02)
+    return False
+
+
+def attach_behind(hwnd: int, files: list[str], timeout: float = 90) -> str:
+    """창을 잠깐만(약 0.2초) 앞으로 꺼내 Ctrl+V 로 파일을 붙이고 바로 쓰던 창으로 되돌린 뒤,
+    칩이 뜰 때까지는 창 뒤에서 기다린다(ISSUE-291). 클립보드는 그사이 새로 복사하지 않았으면 되돌린다.
+    '' = 됨 · NEED_FRONT = 붙이기 전에 못 함(옛 길로 해도 됨) · NOT_FRONT = 창을 앞으로 못 가져옴 · 그 밖 = 까닭."""
+    _typing_interrupted.pop(hwnd, None)
+    _typing_why.pop(hwnd, None)
+    if not files:
+        return ""
+    paths = [str(Path(f)) for f in files]
+    missing = [f for f in paths if not Path(f).is_file()]
+    if missing:
+        why = "파일이 없음: " + ", ".join(Path(f).name for f in missing)
+        _typing_why[hwnd] = why
+        return why
+    ours = [f for f in paths if _attached_at.get((hwnd, f)) == _file_stamp(f)]
+    if ours:
+        still = attached_names(hwnd, [Path(f).name for f in ours])
+        paths = [f for f in paths if not (f in ours and Path(f).name in still)]
+        if not paths:
+            return ""
+    if win32gui.IsIconic(hwnd):
+        _typing_why[hwnd] = "창이 최소화됨"
+        return NEED_FRONT
+    hit = find_input(hwnd)
+    if not hit:
+        _typing_why[hwnd] = "입력칸을 못 찾음"
+        return NEED_FRONT
+    control = hit[0]
+    if not _hands_still(20):
+        _typing_why[hwnd], _typing_interrupted[hwnd] = "손을 안 떼심", True
+        return "손을 안 떼심"
+    snap = _snapshot_clipboard()
+    home = win32gui.GetForegroundWindow()
+    if home and home != hwnd:
+        user_picked_window(hwnd)   # 전에 눌린 것은 비운다
+    try:
+        set_clipboard_files(paths)
+        our_seq = _clipboard_seq()
+    except Exception as exc:
+        _typing_why[hwnd] = f"클립보드 오류 {type(exc).__name__}"
+        return NEED_FRONT
+    pasted = False
+    try:
+        try:
+            control.SetFocus()
+        except Exception:
+            pass
+        if win32gui.GetForegroundWindow() != hwnd:
+            activate(hwnd)
+        if win32gui.GetForegroundWindow() != hwnd:
+            _typing_why[hwnd] = NOT_FRONT
+            return NOT_FRONT
+        _wait_focus(control, 0.15)
+        if win32gui.GetForegroundWindow() != hwnd:
+            _typing_why[hwnd], _typing_interrupted[hwnd] = "붙이기 전에 다른 창으로 넘어감", True
+            return "붙이기 전에 다른 창으로 넘어감"
+        press_ctrl_v()
+        pasted = True
+        time.sleep(0.04)
+    except Exception as exc:
+        if not pasted:
+            _typing_why[hwnd] = f"붙이기 오류 {type(exc).__name__}"
+            return NEED_FRONT
+    finally:
+        if home and home != hwnd:
+            if win32gui.GetForegroundWindow() == hwnd and not user_picked_window(hwnd):
+                keep_foreground(home)
+            if pasted:
+                start = calm = tried = time.monotonic()
+                while (now := time.monotonic()) - start < 1.2 and now - calm < 0.4:
+                    time.sleep(0.04)
+                    if win32gui.GetForegroundWindow() != hwnd:
+                        continue
+                    if user_picked_window(hwnd):
+                        break
+                    calm = time.monotonic()
+                    if calm - tried > 0.25:
+                        keep_foreground(home)
+                        tried = calm
+        if not pasted:
+            _restore_clipboard(snap, our_seq)
+    if not pasted:
+        return _typing_why.get(hwnd) or NEED_FRONT
+    names = [Path(f).name for f in paths]
+    got: list[str] = []
+    try:
+        end = time.monotonic() + timeout
+        while True:
+            got = attached_names(hwnd, names)
+            if len(got) == len(names) or time.monotonic() >= end:
+                break
+            time.sleep(0.3)
+    finally:
+        _restore_clipboard(snap, our_seq)
+    for f in paths:
+        if Path(f).name in got:
+            _attached_at[(hwnd, f)] = _file_stamp(f)
+    if len(got) == len(names):
+        time.sleep(1.5)   # 칩이 뜬 뒤 올리기 마무리
+        confirm_signal(291, "창 뒤에서 파일 첨부", cooldown=0)
+        automation_log("파일 첨부 (ISSUE-291)", [f"창 뒤에서 성공 {len(names)}개"])
+        return ""
+    why = "첨부 안 됨: " + ", ".join(n for n in names if n not in got)
+    _typing_why[hwnd] = why
+    automation_log("파일 첨부 (ISSUE-291)", [f"실패 — {why}"])
+    return why
+
+
 def attach_files(hwnd: int, control, files: list[str], timeout: float = 90) -> str:
     """파일을 입력칸에 붙인다 — 파일 선택 창 없이 클립보드(CF_HDROP)+Ctrl+V. 칩이 다 뜰 때까지(올리기) 기다림.
     '' = 됨, 아니면 까닭. 컴퓨터 유스·사람 손 없이 된다(12-14 Edge 에서 확인, ISSUE-105)."""
@@ -3335,6 +3532,8 @@ def send_behind(hwnd: int, text: str, send: bool = True) -> bool | None:
         pass   # 눌렸을 수도 있다 — 아래에서 단추가 사라졌는지로 본다
     for _ in range(12):
         if unsent_send_button(hwnd) is None:
+            for key in [k for k in _attached_at if k[0] == hwnd]:
+                _attached_at.pop(key, None)
             return True
         time.sleep(0.5)
     _typing_why[hwnd] = "보내기 단추가 남음(글은 칸에 있음)"
@@ -14695,15 +14894,21 @@ class Manager(QMainWindow):
             dismiss_popups(hwnd)
             if is_streaming(hwnd):
                 return False, "답하는 중"
-            if QUIET_SEND and not files:   # 파일은 클립보드로만 붙는다
-                done = send_behind(hwnd, text, send=send)
-                if done:
-                    _sent_quietly.add(hwnd)
-                    return True, ""
-                if done is False:
-                    return False, INTERRUPTED if _typing_interrupted.get(hwnd) else f"입력칸에 못 넣음 · {_typing_why.get(hwnd)}"
-                if is_streaming(hwnd):
-                    return False, "답하는 중"
+            if QUIET_SEND:
+                awhy = attach_behind(hwnd, files) if files else ""
+                if awhy == NOT_FRONT:
+                    return False, NOT_FRONT
+                if awhy and awhy != NEED_FRONT:
+                    return False, INTERRUPTED if _typing_interrupted.get(hwnd) else f"입력칸에 못 넣음 · 파일 첨부 · {awhy}"
+                if not awhy:
+                    done = send_behind(hwnd, text, send=send)
+                    if done:
+                        _sent_quietly.add(hwnd)
+                        return True, ""
+                    if done is False:
+                        return False, INTERRUPTED if _typing_interrupted.get(hwnd) else f"입력칸에 못 넣음 · {_typing_why.get(hwnd)}"
+                    if is_streaming(hwnd):
+                        return False, "답하는 중"
             if win32gui.GetForegroundWindow() != hwnd and not activate(hwnd):
                 return False, NOT_FRONT
             hit = find_input(hwnd)
@@ -15204,7 +15409,7 @@ class Manager(QMainWindow):
                     automation_log("새 대화 건너뜀", [f"{self.label(hwnd)} — {why}"])
                     continue
                 title = req.get("title") or " ".join(req["text"].split())[:40]
-                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 손을 {QUIET_IDLE if _req_files(req) else QUIET_HANDS_SEC:g}초 떼면 시작(30분까지 기다림)",
+                self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 새 대화로 맡기기 — 손을 {QUIET_HANDS_SEC if QUIET_SEND else QUIET_IDLE:g}초 떼면 시작(30분까지 기다림)",
                                     done=False)
                 self.wait_new_chat(hwnd, group, title, req["text"], project, _req_files(req))
             elif action in ("reply", "run_cmd", "new_chat"):
@@ -15317,8 +15522,8 @@ class Manager(QMainWindow):
     # ───── 맡기기 (ISSUE-048): 맡김표 ❗ 항목 → 빈 창의 프로젝트 새 대화 → 첫 메시지 → 대화 이름 ─────
     def wait_new_chat(self, hwnd: int, group: str, title: str, text: str, project: str, files: list[str],
                       tries: int = 0, on_sent=None, front: bool = False) -> None:
-        """현황판·작업반장이 시킨 새 대화. 창 뒤에서 보내므로 손이 1.5초 쉬면 시작한다(ISSUE-287).
-        front(뒤에서 안 됨)·파일이 있으면 창을 앞에 꺼내야 해서 20초 쉴 때까지 기다린다.
+        """현황판·작업반장이 시킨 새 대화. 창 뒤에서 보내므로 파일이 있어도 손이 1.5초 쉬면 시작한다(ISSUE-287·291).
+        front(뒤에서 안 됨)일 때만 창을 앞에 꺼내야 해서 20초 쉴 때까지 기다린다.
         기다리는 글은 매니저를 끌 때도 할 일로 남게 적어 두고, 같은 창·같은 글은 한 번만 줄에 둔다."""
         waiting = self.__dict__.setdefault("_new_chat_waiting", [])
         active = self.__dict__.setdefault("_new_chat_active", set())   # 지금 보내는 중
@@ -15326,7 +15531,7 @@ class Manager(QMainWindow):
         if row in waiting or row in active:
             self.dashboard_note(hwnd, f"📌 {self.label(hwnd)}: 같은 글이 이미 기다리는 중 — 한 번만 보냄(30분까지 기다림)", done=False)
             return
-        front = front or bool(files)
+        front = front or (bool(files) and not QUIET_SEND)
         waiting.append(row)
 
         def go() -> None:
@@ -15645,10 +15850,10 @@ class Manager(QMainWindow):
         selected, _why = find_saved_project(self.cfg.get("project_ids", {}).get(sid, {}), clean_project_title(name))
         return selected
 
-    def _assign_behind(self, hwnd: int, pid: str, message: str) -> tuple[bool | None, str, str]:
-        """창을 앞으로 안 꺼내고 프로젝트 새 대화에 보낸다(ISSUE-287, 뒤 스레드에서). (결과, 까닭, 주소).
+    def _assign_behind(self, hwnd: int, pid: str, message: str, files: list[str] | None = None) -> tuple[bool | None, str, str]:
+        """창을 앞으로 안 꺼내고 프로젝트 새 대화에 보낸다(ISSUE-287·291, 뒤 스레드에서). (결과, 까닭, 주소).
         True = 보냄 · None = 안 보낸 것이 분명함(옛 길로 해도 됨) · False = 멈춤, 옛 길로 또 보내면 안 됨.
-        클립보드·주소창을 안 쓰니 복사하신 것과 쓰시던 창을 되돌릴 일도 없다."""
+        파일이 없으면 클립보드·주소창을 안 쓰고, 파일이 있으면 attach_behind 로 잠깐만 붙여넣은 뒤 칩은 뒤에서 기다린다."""
         there = lambda h: f"/project/{pid}" in (page_url(h) or "")
         try:
             if win32gui.IsIconic(hwnd):
@@ -15680,6 +15885,18 @@ class Manager(QMainWindow):
                 return None, "그사이 다른 화면으로 바뀜", ""
         except Exception as exc:   # 아직 글을 안 넣었다
             return None, f"오류 {type(exc).__name__}", ""
+        if files:
+            if not find_input(hwnd):
+                quiet_view.read(hwnd, lambda: find_input(hwnd), lambda r: bool(r))
+            if not there(hwnd):
+                return None, "그사이 다른 화면으로 바뀜", ""
+            awhy = attach_behind(hwnd, files)
+            if awhy:
+                if awhy == NEED_FRONT:
+                    return None, _typing_why.get(hwnd) or "뒤에서 파일 첨부 못 함", ""
+                if _typing_interrupted.get(hwnd):
+                    return False, INTERRUPTED, ""
+                return False, f"파일 첨부 · {awhy}", ""
         results: list = []
 
         def send_once():
@@ -15727,12 +15944,12 @@ class Manager(QMainWindow):
                 return
         before = self.windows[hwnd].get("chat_url") or ""   # 맡기기 전에 보던 대화 — 새 대화로 잘못 잡지 않게
         progress = None if quiet else self.progress(f"{label}: 새 대화 열고 첫 메시지 넣는 중…", 1)
-        selected = self.assign_saved_project(hwnd, group, pname) if send and not files and front != "yes" and QUIET_SEND else None
+        selected = self.assign_saved_project(hwnd, group, pname) if send and front != "yes" and QUIET_SEND else None
 
         def work() -> tuple[str | None, str]:   # 뒤 스레드에서 — 화면 것은 off_ui.on_ui 로만(ISSUE-244)
             if front != "yes":
-                done, why, url = (self._assign_behind(hwnd, selected[1], message) if selected else
-                                  (None, "파일이 있음" if files else "저장된 프로젝트 주소가 없거나 여럿", ""))
+                done, why, url = (self._assign_behind(hwnd, selected[1], message, files=files) if selected else
+                                  (None, "저장된 프로젝트 주소가 없거나 여럿", ""))
                 if done is not None:   # 보냈거나, 눌렀을 수 있음 — 옛 길로 또 보내지 않는다
                     return url, why
                 if front == "ask":

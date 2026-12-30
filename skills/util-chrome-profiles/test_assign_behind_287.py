@@ -172,7 +172,8 @@ def test_interrupted_behind_retries_behind(monkeypatch):
     assert seen["sent"] == 2 and seen["old"] == [] and mgr._last_assign_ok is True
 
 
-def test_file_waits_for_long_rest_from_the_start(monkeypatch):
+def test_file_waits_for_short_rest_from_the_start(monkeypatch):
+    """ISSUE-291: 파일이 있어도 attach_behind 로 먼저 시도하므로 처음부터 1.5초만 기다린다."""
     mgr, _seen, waits, _kept = _waiting(monkeypatch, [])
     mgr.wait_new_chat(22, "g", "제목", "맡길 글", "수업", ["C:/a.pdf"])
-    assert waits[0][1]["idle_seconds"] == cp.QUIET_IDLE
+    assert waits[0][1]["idle_seconds"] == cp.QUIET_HANDS_SEC

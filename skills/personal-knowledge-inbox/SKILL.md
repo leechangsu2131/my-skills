@@ -27,7 +27,7 @@ metadata:
 
 클로바 노트가 막히면(로그인·남은 시간·180분 넘음) 그래픽카드가 있는 PC 는 **저절로** faster-whisper large-v3 로 받아쓴다(`gpu_ready`, 준비: `pip install --user faster-whisper nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10"`). 카드가 없는 PC 는 `python collect.py whisper` — CPU 로 faster-whisper로 받아쓴다(수업 비서와 같은 엔진·고쳐 쓰기 사전, 95분 녹음이면 수십 분). 늘 이 PC로 하려면 `.env` 에 `PERSONAL_KNOWLEDGE_INBOX__AUDIO=whisper`.
 
-클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`clova.py`). 네이버 로그인이 풀려 있으면 중앙 `.env` 계정 모음의 `NAVER_1_ID`·`NAVER_1_PW` 로 자동 로그인한다('로그인 상태 유지' 켬). 계정이 잠기지 않게 횟수를 묶는다: 한 계정에 하루 2번까지, 막히면 24시간 쉼, 비밀번호를 바꾸면 바로 다시(`skills/_shared/naver_login.py`, 클로바·웹메일·다른 PC 를 함께 셈). 쉬는 동안 급하면 `python collect.py clova-login` 창에서 사람이 로그인한다. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
+클로바 노트는 개인용 공개 API가 없어, 화면이 쓰는 요청(`clovanote-api.naver.com/v2`)을 전용 크롬 안에서 그대로 부른다(`util-transcribe/clova.py`; legacy `clova.py` forwards imports to the shared implementation). 네이버 로그인이 풀려 있으면 중앙 `.env` 계정 모음의 `NAVER_1_ID`·`NAVER_1_PW` 로 자동 로그인한다('로그인 상태 유지' 켬). 계정이 잠기지 않게 횟수를 묶는다: 한 계정에 하루 2번까지, 막히면 24시간 쉼, 비밀번호를 바꾸면 바로 다시(`skills/_shared/naver_login.py`, 클로바·웹메일·다른 PC 를 함께 셈). 쉬는 동안 급하면 `python collect.py clova-login` 창에서 사람이 로그인한다. 로그인이 안 되면 녹음은 '클로바 대기'로 남고 표에 이유가 나온다. 파일 하나는 180분까지 — 넘으면 올리지 않고 표에 이유가 나온다(잘라서 올림).
 
 **계정 여러 개**: 중앙 `.env` 계정 모음에 `NAVER_<번호>_ID`·`_PW` 를 적고 `PERSONAL_KNOWLEDGE_INBOX__NAVER=1,2,3` 에 쓸 번호를 차례로 적는다(번호는 4까지). 올리기 전에 남은 시간을 읽어, 앞 계정에 모자란 녹음(또는 앞 계정 로그인이 막힌 때)만 다음 계정으로 올리고 받아쓴 글도 그 계정에서 가져온다. 모두 모자라면 '클로바 대기'로 두고 다시 채워지는 날을 적는다.
 

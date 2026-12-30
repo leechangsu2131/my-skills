@@ -828,7 +828,7 @@ class BrokenClova(FakeClova):
         super().upload(path)
         if self.fails:
             self.fails -= 1
-            self.notes.append({"noteId": f"N-empty{self.fails}", "noteName": Path(path).stem, "audioDuration": 0})
+            self.notes.append({"noteId": f"N-empty{self.fails}", "noteName": Path(path).stem, "audioDuration": 0, "recognitionStatus": {"status": "FAIL"}})
             raise RuntimeError("올리기가 끝나지 않았어요")
         return "N-new"
 
@@ -864,3 +864,49 @@ def test_note_with_audio_wins_over_empty_note_of_same_name(env, monkeypatch):
     st = collect.load_state(env["data"] / "state.json")
     collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=fake)
     assert fake.uploads == [] and st["items"][0]["note_id"] == "N-full"
+
+
+def test_processing_zero_duration_note_is_reused_not_reuploaded(env, monkeypatch):
+    monkeypatch.setattr(collect.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(collect, "audio_minutes", lambda _p: 1)
+    (env["kakao"] / "pending.m4a").write_bytes(b"x")
+    note = {"noteId": "N-processing", "noteName": "pending", "audioDuration": 0,
+            "recognitionStatus": {"status": "PROCESSING"}}
+    fake = FakeClova(notes=[note])
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda _f, _p: NOTE, log=lambda _m: None, clova=fake)
+    assert fake.uploads == [] and st["items"][0]["note_id"] == "N-processing"
+
+
+def test_transcribe_hash_record_is_reused_by_collect(env, monkeypatch):
+    import importlib.util
+    import wave
+    audio = env["kakao"] / "shared.wav"
+    with wave.open(str(audio), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 8000)
+    path = collect.SKILLS / "util-transcribe" / "transcribe_file.py"
+    spec = importlib.util.spec_from_file_location("test_shared_transcribe", path)
+    tf = importlib.util.module_from_spec(spec); spec.loader.exec_module(tf)
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name=None: env["data"].parent / "util-transcribe")
+    tf.remember(audio, "N-shared", 1)
+    fake = FakeClova(notes=[{"noteId": "N-shared", "noteName": "shared", "audioDuration": 60_000}])
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda _f, _p: NOTE, log=lambda _m: None, clova=fake)
+    assert fake.uploads == [] and st["items"][0]["note_id"] == "N-shared"
+
+
+def test_collect_upload_is_written_to_transcribe_hash_record(env, monkeypatch):
+    import importlib.util
+    import wave
+    audio = env["kakao"] / "collect.wav"
+    with wave.open(str(audio), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 8000)
+    monkeypatch.setattr(collect, "audio_minutes", lambda _p: 1)
+    path = collect.SKILLS / "util-transcribe" / "transcribe_file.py"
+    spec = importlib.util.spec_from_file_location("test_shared_transcribe_reverse", path)
+    tf = importlib.util.module_from_spec(spec); spec.loader.exec_module(tf)
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name=None: env["data"].parent / "util-transcribe")
+    fake = FakeClova()
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda _f, _p: NOTE, log=lambda _m: None, clova=fake)
+    assert tf.lookup(audio) == ("N-new", 1)

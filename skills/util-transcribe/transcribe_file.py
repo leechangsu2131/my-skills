@@ -199,6 +199,56 @@ def _upload_audio(source: Path, digest: str, source_duration: float) -> tuple[Pa
     return dest, "clova (webm→m4a)"
 
 
+def lookup(audio: Path) -> tuple[str | None, int | None]:
+    """Return the note id and account saved for this audio hash."""
+    source = Path(audio).expanduser().resolve()
+    return _note_entry(_load_state(_state_path()).get(_hash(source)))
+
+
+def remember(audio: Path, note_id: str, account: int) -> None:
+    """Save a note discovered by another workflow in the shared hash ledger."""
+    source = Path(audio).expanduser().resolve()
+    ledger = _state_path()
+    notes = _load_state(ledger)
+    notes[_hash(source)] = {"note_id": note_id, "account": account}
+    _save_state(ledger, notes)
+
+
+def upload_only(audio: Path, *, client, account: int) -> str:
+    """Upload a recording without waiting for recognition to finish."""
+    source = Path(audio).expanduser().resolve()
+    if not source.is_file():
+        raise ValueError(f"Audio file not found: {source}")
+    digest = _hash(source)
+    ledger = _state_path()
+    notes = _load_state(ledger)
+    note_id, _saved_account = _note_entry(notes.get(digest))
+    if note_id:
+        return note_id
+    duration = audio_duration(source) if source.suffix.lower() == ".webm" else None
+    if duration is not None and (duration <= 0 or duration > MAX_MINUTES * 60):
+        raise ValueError("Audio is empty or exceeds the 180-minute limit.")
+    if source.suffix.lower() == ".webm":
+        upload_path, _ = _upload_audio(source, digest, duration)
+    elif source.suffix.lower() in CLOVA_EXTENSIONS:
+        upload_path = source
+    else:
+        raise ValueError("Unsupported Clova audio format.")
+    try:
+        note_id = client.upload(upload_path)
+        notes[digest] = {"note_id": note_id, "account": account}
+        _save_state(ledger, notes)
+        return note_id
+    finally:
+        if upload_path != source:
+            upload_path.unlink(missing_ok=True)
+
+
+def transcript_with_client(audio: Path, note_id: str, *, client, account: int) -> tuple[str, str]:
+    remember(audio, note_id, account)
+    return client.transcript(note_id)
+
+
 def transcribe(audio, out=None, *, client=None, state_path=None, poll_seconds=5, timeout=1800):
     """전사 후 결과 경로·길이·끝 시각·글자 수·방법을 반환한다."""
     source = Path(audio).expanduser().resolve()

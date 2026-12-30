@@ -35,7 +35,7 @@ def test_normalize_draft_adds_brackets_and_recognized_section_headings():
 
 
 def test_review_accounts_for_unstamped_and_bold_timestamp_bullets_and_coalesces_headings():
-    draft = "# 회의 정리\n\n## 더 논의할 것\n- **00:12:58 의견이 갈렸다**\n## 더 논의할 것\n- 안건을 더 살펴보기로 했다 [확인 필요] [확인 필요]\n"
+    draft = "# 회의 정리\n\n## 더 논의할 것\n- **00:02:10 의견이 갈렸다**\n## 더 논의할 것\n- 안건을 더 살펴보기로 했다 [확인 필요] [확인 필요]\n"
     normalized = minutes._normalize_draft(draft)
     rows = minutes._timed_rows(normalized)
     assert len(rows) == 2
@@ -154,3 +154,10 @@ def test_oversized_draft_requests_one_shrink_retry(tmp_path: Path):
     minutes.run(source, name="case", data_root=out, delegate_fn=delegate)
     assert len(merge_calls) == 2
     assert "반드시 2,500자 이하" in merge_calls[1]
+
+
+def test_line_without_reference_never_borrows_another_candidates_time():
+    numbered = [{"id": 1, "time": "00:03:00", "verified": True}]
+    result = minutes._materialize_candidate_times("- 도서관 여는 시간은 더 이야기하기로 함", numbered)
+    assert "00:03:00" not in result
+    assert "[시각 확인 필요]" in result

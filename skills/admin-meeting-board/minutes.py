@@ -319,10 +319,8 @@ def _normalize_draft(markdown: str) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-def _materialize_candidate_times(markdown: str, numbered: list[dict], fallback_candidates: list[dict] | None = None) -> str:
+def _materialize_candidate_times(markdown: str, numbered: list[dict]) -> str:
     by_id = {x["id"]: x for x in numbered}
-    fallback_time = next((str(x.get("time")) for x in (fallback_candidates or numbered)
-                          if re.fullmatch(r"\d{1,2}:\d{2}:\d{2}", str(x.get("time", "")))), None)
     output = []
     for line in markdown.splitlines():
         refs = re.search(r"\[후보:([0-9, ]+)\]", line)
@@ -335,8 +333,8 @@ def _materialize_candidate_times(markdown: str, numbered: list[dict], fallback_c
                 if not re.search(STAMP, line):
                     line = re.sub(r"^(\s*[-*]\s*)", rf"\1[{stamp}] ", line, count=1)
         elif ANY_BULLET.match(line) and not re.search(STAMP, line) and "[시각 확인 필요]" not in line:
-            stamp = fallback_time or "시각 확인 필요"
-            line = re.sub(r"^(\s*[-*]\s*)", rf"\1[{stamp}] ", line, count=1)
+            # 어느 후보인지 모르는 줄에 다른 후보의 시각을 붙이면 엉뚱한 근거가 된다
+            line = re.sub(r"^(\s*[-*]\s*)", r"\1[시각 확인 필요] ", line, count=1)
         output.append(line)
     return "\n".join(output).rstrip() + "\n"
 
@@ -623,7 +621,7 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
                  "reason": "전사가 흐려 결론을 알 수 없어 정리본에서 제외; 확인 필요한 결정·할 일 가능성은 별도 표시"}
                 for item in unclear if isinstance(item, dict))
         merged["minutes"] = str(merged.get("minutes", "")) + "\n" + str(unresolved.get("minutes", ""))
-        merged["minutes"] = _materialize_candidate_times(merged["minutes"], numbered, candidates)
+        merged["minutes"] = _materialize_candidate_times(merged["minutes"], numbered)
         merged_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
     draft_path = dest / "정리본-초안.md"
     if not draft_path.exists():

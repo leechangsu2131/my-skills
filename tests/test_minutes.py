@@ -34,6 +34,60 @@ def test_normalize_draft_adds_brackets_and_recognized_section_headings():
     assert len(minutes._timed_rows(normalized)) == 1
 
 
+def test_review_accounts_for_unstamped_and_bold_timestamp_bullets_and_coalesces_headings():
+    draft = "# 회의 정리\n\n## 더 논의할 것\n- **00:02:10 의견이 갈렸다**\n## 더 논의할 것\n- 안건을 더 살펴보기로 했다 [확인 필요] [확인 필요]\n"
+    normalized = minutes._normalize_draft(draft)
+    rows = minutes._timed_rows(normalized)
+    assert len(rows) == 2
+    final, report = minutes._apply_review(
+        normalized,
+        '[{"line":1,"result":"맞음","section":"더 논의할 것"},{"line":2,"result":"모름","section":"확인 필요한 것"}]')
+    assert final.count("## 더 논의할 것") == 1
+    assert final.count("- [") == 2
+    assert "[시각 확인 필요]" in final
+    assert final.count("[확인 필요]") == 1
+    assert "## 확인 필요한 것" not in final
+    assert "## 뺀 줄" in report
+
+
+def test_line_accounting_failure_is_fatal():
+    with pytest.raises(ValueError, match="초안 글머리 줄 수 불일치"):
+        minutes._assert_line_accounting(3, 1, 1)
+
+
+def test_no_decisions_gets_explicit_marker():
+    result = minutes._ensure_no_decision("# 회의 정리\n\n## 더 논의할 것\n- [00:01:00] 여러 의견이 나왔다.\n")
+    assert "## 정한 것\n- [시각 확인 필요] 정한 것 없음" in result
+
+
+def test_no_decisions_marker_is_restored_if_review_removes_it():
+    draft = minutes._ensure_no_decision("# 회의 정리\n")
+    final, _ = minutes._apply_review(
+        draft,
+        '[{"line":1,"result":"틀림","fix":"","section":"정한 것"}]')
+    assert "## 정한 것\n- [시각 확인 필요] 정한 것 없음" in final
+
+
+def test_rejected_only_decision_candidate_becomes_no_decision_marker_without_losing_a_line():
+    draft = "# 회의 정리\n\n## 정한 것\n- [00:01:00] 정한 내용이 있다고 잘못 적혔다.\n"
+    final, report = minutes._apply_review(
+        draft,
+        '[{"line":1,"result":"틀림","fix":"","section":"정한 것"}]')
+    assert "## 정한 것\n- [시각 확인 필요] 정한 것 없음" in final
+    assert "점검에서 틀림으로 판정되어 제외" not in report
+    assert len(minutes._timed_rows(draft)) == sum(
+        1 for line in final.splitlines() if line.startswith("- "))
+
+
+def test_uncertain_opinion_stays_in_discussion_not_confirmation():
+    draft = "# 회의 정리\n\n## 더 논의할 것\n- [00:01:00] 의견이 나뉘었다.\n"
+    final, _ = minutes._apply_review(
+        draft,
+        '[{"line":1,"result":"모름","section":"확인 필요한 것"}]')
+    assert "## 더 논의할 것" in final
+    assert "## 확인 필요한 것" not in final
+
+
 def test_trim_discussion_reduces_text_without_touching_decisions():
     draft = "# 회의 정리\n\n## 정한 것\n- [00:01:00] decision\n\n## 더 논의할 것\n" + "- [00:02:00] " + ("x" * 100) + "\n"
     trimmed = minutes._trim_discussion(draft, 100)
@@ -100,3 +154,10 @@ def test_oversized_draft_requests_one_shrink_retry(tmp_path: Path):
     minutes.run(source, name="case", data_root=out, delegate_fn=delegate)
     assert len(merge_calls) == 2
     assert "반드시 2,500자 이하" in merge_calls[1]
+
+
+def test_line_without_reference_never_borrows_another_candidates_time():
+    numbered = [{"id": 1, "time": "00:03:00", "verified": True}]
+    result = minutes._materialize_candidate_times("- 도서관 여는 시간은 더 이야기하기로 함", numbered)
+    assert "00:03:00" not in result
+    assert "[시각 확인 필요]" in result

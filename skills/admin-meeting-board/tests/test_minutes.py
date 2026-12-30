@@ -5,6 +5,7 @@ import importlib.util
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "minutes.py"
 SPEC = importlib.util.spec_from_file_location("admin_meeting_minutes", SCRIPT)
@@ -46,6 +47,121 @@ class MinutesTests(unittest.TestCase):
         parts = minutes._chunks(text)
         self.assertEqual(2, len(parts))
         self.assertTrue("00:12:00" in parts[0] and "00:12:00" in parts[1])
+
+    def test_three_timestamp_shapes_canonicalize_to_same_chunks_without_changing_words(self):
+        variants = [
+            "[00:15] 참석자 1: 같은 발언입니다.\n[12:00] 참석자 2: 마지막 발언입니다.",
+            "[00:00:15] 참석자 1: 같은 발언입니다.\n[00:12:00] 참석자 2: 마지막 발언입니다.",
+            "[00:00:15] 말한 사람 1: 같은 발언입니다.\n[00:12:00] 말한 사람 2: 마지막 발언입니다.",
+        ]
+        normalized = [minutes._canonical_transcript(value) for value in variants]
+        self.assertEqual(1, len({len(minutes._chunks(value)) for value in normalized}))
+        self.assertEqual("[00:00:15] 말한 사람 1: 같은 발언입니다.\n[00:12:00] 말한 사람 2: 마지막 발언입니다.", normalized[0])
+        self.assertEqual(normalized[0], normalized[2])
+
+    def test_short_minute_timestamp_becomes_canonical_hour_minute_second(self):
+        self.assertEqual("[00:00:15] 말한 사람 1: 그대로 둔 말\n",
+                         minutes._canonical_transcript("[00:15] 참석자 1: 그대로 둔 말\n"))
+        self.assertEqual("[01:02:03] 말한 사람 2: 한 시간을 넘긴 말",
+                         minutes._canonical_transcript("[1:02:03] 참석자 2: 한 시간을 넘긴 말"))
+
+    def test_run_saves_canonical_transcript_without_changing_body_or_edge_lines(self):
+        source = self.root / "legacy.txt"
+        source_text = "\n[00:15] 참석자 1: 앞 공백 보존 \n[00:20] 참석자 2: 끝 공백 보존  \n\n"
+        source.write_text(source_text, encoding="utf-8")
+        def fake(prompt, _engine):
+            if 'JSON 배열만 반환하세요' in prompt:
+                return '[]'
+            if '정함·이의 없이 넘어감·할 일 후보' in prompt:
+                return '{"minutes":"# 회의 정리","used_ids":[],"dropped_ids":[]}'
+            if '미결 후보를 안건별' in prompt:
+                return '{"minutes":""}'
+            return '[]'
+        with patch.object(minutes, "_shared_minutes_root", return_value=None):
+            folder = minutes.run(source, name="시험", delegate_fn=fake, data_root=self.root / "run")
+        saved = (folder / "전사.txt").read_text(encoding="utf-8")
+        self.assertEqual("\n[00:00:15] 말한 사람 1: 앞 공백 보존 \n[00:00:20] 말한 사람 2: 끝 공백 보존  \n\n",
+                         saved)
+
+    def test_long_unstamped_transcript_stops_instead_of_silently_using_one_chunk(self):
+        with self.assertRaisesRegex(ValueError, "긴 전사"):
+            minutes._chunks("글" * 13000)
+
+    def test_aligned_needs_real_quotes_from_two_distinct_speakers(self):
+        folder = self.root / "2026-12-30-시험"
+        folder.mkdir()
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 그 안으로 하자는 데 동의합니다.\n"
+            "[00:00:15] 말한 사람 1: 그 안이라면 진행해도 좋습니다.\n"
+            "[00:00:20] 말한 사람 2: 그 안으로 하자는 데 동의합니다.\n", encoding="utf-8")
+        (folder / "정리본.md").write_text("## 더 논의할 것\n- 이 안을 정할지 확인한다.\n", encoding="utf-8")
+        answer = {"aligned": [{"topic":"이 안", "shared":"동의", "open":"기간", "opposition":False,
+            "evidence":[{"speaker":"말한 사람 1", "quote":"그 안으로 하자는 데 동의합니다."},
+                        {"speaker":"말한 사람 1", "quote":"그 안이라면 진행해도 좋습니다."}], "ids":[1], "time":"00:00:10"}]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertNotIn("| 이 안 |", result)
+        self.assertIn("## 이야기만 나오고 안이 없는 것", result)
+
+    def test_aligned_accepts_quotes_only_when_two_speakers_match_transcript(self):
+        folder = self.root / "2026-12-30-시험"
+        folder.mkdir()
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 그 안으로 하자는 데 동의합니다.\n"
+            "[00:00:20] 말한 사람 2: 그 안으로 하자는 데 동의합니다.\n", encoding="utf-8")
+        (folder / "정리본.md").write_text("## 더 논의할 것\n- 이 안을 정할지 확인한다.\n", encoding="utf-8")
+        answer = {"aligned": [{"topic":"이 안", "shared":"동의", "open":"기간", "opposition":False,
+            "evidence":[{"speaker":"말한 사람 1", "quote":"그 안으로 하자는 데 동의합니다."},
+                        {"speaker":"말한 사람 2", "quote":"그 안으로 하자는 데 동의합니다."}], "ids":[1], "time":"00:00:10"}]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("| 이 안 | 동의 | 기간 | 00:00:10 |", result)
+        self.assertIn("# 결정할 것 (2026-12-30 시험)", result)
+        self.assertNotIn("## 점검", result)
+
+    def test_decision_heading_uses_meeting_fallback_when_folder_title_is_blank(self):
+        folder = self.root / "2026-12-30-"
+        folder.mkdir()
+        (folder / "전사.txt").write_text("[00:00:10] 말한 사람 1: 인사합니다.\n", encoding="utf-8")
+        (folder / "정리본.md").write_text("# 회의 정리\n", encoding="utf-8")
+        minutes.ensure_decisions(folder, lambda *_: "{}")
+        heading = (folder / "결정할 것.md").read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual("# 결정할 것 (2026-12-30 회의)", heading)
+
+    def test_divided_rejects_same_speaker_and_keeps_only_verified_conflicting_options(self):
+        folder = self.root / "2026-12-30-시험"
+        folder.mkdir()
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 첫째 안으로 하자는 말입니다.\n"
+            "[00:00:20] 말한 사람 2: 둘째 안으로 하자는 말입니다.\n", encoding="utf-8")
+        (folder / "정리본.md").write_text("## 더 논의할 것\n- 두 안을 고른다.\n", encoding="utf-8")
+        answer = {"divided": [{"topic":"운영안", "conflict":True, "ids":[1], "options":[
+            {"text":"첫째 안", "speaker":"말한 사람 1", "quote":"첫째 안으로 하자는 말입니다."},
+            {"text":"둘째 안", "speaker":"말한 사람 1", "quote":"둘째 안으로 하자는 말입니다."},
+        ]}]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertNotIn("## 의견이 갈린 것\n운영안", result)
+        self.assertIn("## 이야기만 나오고 안이 없는 것", result)
+
+    def test_one_minutes_line_can_split_aligned_topic_from_other_discussion(self):
+        folder = self.root / "2026-12-30-시험"
+        folder.mkdir()
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 안내문을 보내는 데 동의합니다.\n"
+            "[00:00:20] 말한 사람 2: 안내문을 보내는 데 동의합니다.\n", encoding="utf-8")
+        (folder / "정리본.md").write_text("## 더 논의할 것\n- 안내문 발송과 담당 일정 논의.\n", encoding="utf-8")
+        answer = {
+            "aligned": [{"topic":"안내문 발송", "shared":"보내기로 함", "open":"날짜",
+                         "opposition":False, "ids":[1], "evidence":[
+                             {"speaker":"말한 사람 1", "quote":"안내문을 보내는 데 동의합니다."},
+                             {"speaker":"말한 사람 2", "quote":"안내문을 보내는 데 동의합니다."}]}],
+            "discussion": [{"text":"담당 일정", "ids":[1]}],
+        }
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("| 안내문 발송 | 보내기로 함 | 날짜 | 00:00:10 |", result)
+        self.assertIn("- 담당 일정", result)
 
     def test_saved_chunk_is_reused_after_later_chunk_failure(self):
         long_source = self.root / "long.txt"
@@ -112,6 +228,15 @@ class MinutesTests(unittest.TestCase):
         audio_dest.mkdir(parents=True)
         (audio_dest / "source.sha256").write_text(audio_digest)
         self.assertEqual(audio_dest, minutes._minutes_dir(named, None, out, audio_digest))
+        renamed_dest = out / "minutes" / "2026-12-29-제목이-바뀐-회의"
+        renamed_dest.mkdir()
+        (renamed_dest / "source.sha256").write_text("c" * 64)
+        complete_dest = out / "minutes" / "2026-12-29-제목이-바뀐-완성본"
+        complete_dest.mkdir()
+        (complete_dest / "source.sha256").write_text("c" * 64)
+        for filename in ("정리본.md", "결정할 것.md", "점검.md"):
+            (complete_dest / filename).write_text("", encoding="utf-8")
+        self.assertEqual(complete_dest, minutes._minutes_dir(named, None, out, "c" * 64))
 
     def test_transcription_end_gap_continues_but_exception_stops(self):
         audio = self.root / "회의.wav"
@@ -411,6 +536,85 @@ class MinutesTests(unittest.TestCase):
             minutes._shared_minutes_root = original_root
             minutes.skill_env.data_dir = original_data_dir
 
+
+    def test_three_timestamp_shapes_normalize_to_same_chunks_without_text_loss(self):
+        forms = [
+            "[00:15] 참석자 1: alpha\n[16:15] 참석자 2: beta\n",
+            "[1:02:03] 참석자 1: alpha\n[1:18:03] 참석자 2: beta\n",
+            "[00:00:15] 말한 사람 1: alpha\n[00:16:15] 말한 사람 2: beta\n",
+        ]
+        normalized = [minutes._canonical_transcript(value) for value in forms]
+        self.assertEqual(normalized[0], normalized[2])
+        self.assertEqual(2, len(minutes._chunks(normalized[0])))
+        self.assertEqual(2, len(minutes._chunks(normalized[1])))
+        self.assertEqual([2, 2, 2], [len(x.splitlines()) for x in normalized])
+        self.assertIn("alpha", normalized[0])
+        self.assertIn("beta", normalized[0])
+
+    def test_long_transcript_without_usable_timestamps_stops(self):
+        with self.assertRaisesRegex(ValueError, "시각을 하나도 찾지 못했어요"):
+            minutes._chunks("말 " * 3000)
+        with self.assertRaisesRegex(ValueError, "구간 시각을 제대로 찾지 못했어요"):
+            minutes._chunks("[00:00:00] " + "말 " * 3500 + "\n[00:01:00] 끝")
+
+    def test_decision_support_requires_real_quote_and_distinct_speakers(self):
+        folder = self.root / "evidence"
+        folder.mkdir()
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 일정은 금요일로 하자는 안입니다.\n"
+            "[00:00:20] 말한 사람 2: 일정은 금요일로 하자는 안에 동의합니다.\n"
+            "[00:00:30] 말한 사람 1: 금요일 일정은 괜찮습니다.\n",
+            encoding="utf-8")
+        (folder / "정리본.md").write_text("## 더 논의할 것\n- [00:00:10] 일정\n", encoding="utf-8")
+        answer = {"aligned": [
+            {"topic":"일정", "shared":"금요일", "open":"", "ids":[1], "evidence":[
+                {"speaker":"말한 사람 1", "quote":"일정은 금요일로 하자는 안입니다."},
+                {"speaker":"말한 사람 1", "quote":"일정은 금요일로 하자는 안입니다."},
+                {"speaker":"말한 사람 1", "quote":"금요일 일정은 괜찮습니다."},
+                {"speaker":"말한 사람 2", "quote":"지어낸 인용"}]}
+        ]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertNotIn("| 일정 |", result)
+        self.assertIn("## 이야기만 나오고 안이 없는 것", result)
+
+    def test_same_speaker_and_nonconflicting_options_do_not_count_as_division(self):
+        self.assertFalse(minutes._options_explicitly_conflict([
+            {"text":"금요일로 한다"}, {"text":"금요일에 한다"}]))
+        self.assertTrue(minutes._options_explicitly_conflict([
+            {"text":"금요일로 한다"}, {"text":"금요일로 하지 않는다"}]))
+        folder = self.root / "conflict"
+        folder.mkdir()
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 일정을 금요일로 하자는 의견입니다.\n"
+            "[00:00:20] 말한 사람 2: 금요일이 좋겠습니다.\n",
+            encoding="utf-8")
+        (folder / "정리본.md").write_text("## 더 논의할 것\n- [00:00:10] 일정 선택\n", encoding="utf-8")
+        answer = {"divided": [{"topic":"일정", "conflict":True, "ids":[1], "options":[
+            {"text":"금요일로 한다", "speaker":"말한 사람 1", "quote":"일정을 금요일로 하자는 의견입니다."},
+            {"text":"금요일에 한다", "speaker":"말한 사람 2", "quote":"금요일이 좋겠습니다."}
+        ]}]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertNotIn("## 의견이 갈린 것\n- 일정", result)
+
+    def test_one_minutes_row_can_be_split_across_decision_sections(self):
+        folder = self.root / "split-row"
+        folder.mkdir()
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 도서관 운영 시간을 넓히자는 안입니다.\n"
+            "[00:00:20] 말한 사람 2: 운영 시간을 넓히는 데 동의합니다.\n",
+            encoding="utf-8")
+        (folder / "정리본.md").write_text("## 더 논의할 것\n- [00:00:10] 도서관과 행사 일정\n", encoding="utf-8")
+        answer = {"aligned": [{"topic":"도서관 운영 시간", "shared":"시간을 넓힘", "open":"", "opposition":False, "ids":[1], "evidence":[
+            {"speaker":"말한 사람 1", "quote":"도서관 운영 시간을 넓히자는 안입니다."},
+            {"speaker":"말한 사람 2", "quote":"운영 시간을 넓히는 데 동의합니다."}]}],
+            "discussion": [{"text":"행사 일정", "ids":[1]}]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("| 도서관 운영 시간 |", result)
+        self.assertIn("행사 일정", result)
+        self.assertIn("정리본 번호 분류 1/1", (folder / "점검.md").read_text(encoding="utf-8"))
 
 if __name__ == "__main__":
     unittest.main()

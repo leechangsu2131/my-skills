@@ -25,8 +25,13 @@ def test_bridge_runs_only_new_meeting_transcripts_after_other_prep(monkeypatch, 
     shared = tmp_path / "shared"
     shared.mkdir()
     (shared / "회의 목록.md").write_text("# 회의 목록\n\n- [2026-12-29] 다른 PC 기록 — 완료 — 그대로 둠\n", encoding="utf-8")
+    result = shared / "minutes" / "2026-12-30-완료"
+    result.mkdir(parents=True)
+    (result / "source.sha256").write_text("a" * 64)
+    (result / "정리본.md").write_text("# 정리")
+    (result / "결정할 것.md").write_text("## 뜻이 모인 것\n| 제목 | 뜻 | 빈칸 | 시각 |\n|---|---|---|---|\n| 안건 | 뜻 | | |\n## 의견이 갈린 것\n- 없음\n")
     module = SimpleNamespace(_shared_minutes_root=lambda: shared,
-                             run=lambda source, **kwargs: calls.append((source, kwargs)) or tmp_path / "result")
+                             run=lambda source, **kwargs: calls.append((source, kwargs)) or result)
     monkeypatch.setattr(collect, "_load_minutes_module", lambda: module)
     monkeypatch.setattr(collect, "new_drops", lambda *_a: ([transcript], []))
     monkeypatch.setattr(collect, "match_audio", lambda *_a: None)
@@ -38,7 +43,32 @@ def test_bridge_runs_only_new_meeting_transcripts_after_other_prep(monkeypatch, 
     assert len(calls) == 1 and item["minutes_status"] == "완료"
     assert item["status"] == "요약 대기"  # 회의 상태는 원래 status와 별도
     assert (shared / "회의 목록.md").is_file()
-    assert "다른 PC 기록" in (shared / "회의 목록.md").read_text(encoding="utf-8")
+    rows = [line for line in (shared / "회의 목록.md").read_text(encoding="utf-8").splitlines() if line.startswith("- [")]
+    assert len(rows) == 1
+    assert "완료" in rows[0] and "모인 것 1 · 고를 것 0 · 확인할 것 0" in rows[0]
+
+
+def test_meeting_index_collapses_same_hash_and_shows_failure_status(tmp_path):
+    shared = tmp_path / "shared"
+    root = shared / "minutes"
+    first, renamed = root / "2026-12-30-옛제목", root / "2026-12-30-새제목"
+    for folder in (first, renamed):
+        folder.mkdir(parents=True)
+        (folder / "source.sha256").write_text("b" * 64)
+        (folder / "정리본.md").write_text("# 회의 정리\n")
+        (folder / "결정할 것.md").write_text(
+            "## 뜻이 모인 것\n| 정할 것 | 모인 뜻 | 아직 비어 있는 것 | 시각 |\n|---|---|---|---|\n| 안건 | 뜻 | | 00:00:10 |\n"
+            "## 의견이 갈린 것\n- 운영안\n  가 첫째\n  나 둘째\n"
+            "## 이야기만 나오고 안이 없는 것\n- 안건을 더 확인\n")
+    module = SimpleNamespace(_shared_minutes_root=lambda: shared)
+    collect._update_meeting_index(module, renamed, {"recorded":"2026-12-30"}, failure="구간 실패")
+    rows = [line for line in (shared / "회의 목록.md").read_text(encoding="utf-8").splitlines() if line.startswith("- [")]
+    assert len(rows) == 1
+    assert "다음 21:00 에 이어서" in rows[0]
+    assert "모인 것 1 · 고를 것 1 · 확인할 것 1" in rows[0]
+    collect._update_meeting_index(module, renamed, {"recorded":"2026-12-30"}, failure="세 번 실패", stopped=True)
+    rows = [line for line in (shared / "회의 목록.md").read_text(encoding="utf-8").splitlines() if line.startswith("- [")]
+    assert len(rows) == 1 and "멈춤 (세 번 실패)" in rows[0]
 
 
 def test_bridge_default_off_does_not_call_minutes(monkeypatch, tmp_path):

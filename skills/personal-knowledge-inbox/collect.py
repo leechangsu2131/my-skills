@@ -966,20 +966,46 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
     if not root:
         return
     index = root / "회의 목록.md"
-    existing = index.read_text(encoding="utf-8") if index.is_file() else "# 회의 목록\n"
-    lines = existing.splitlines()
-    summary = f"정리 중단(3회): {failure} — 수동 확인 필요" if stopped else (
-        f"정리 재시도 대기: {failure} — 다음 예약 실행에서 이어서" if failure else "결정할 것 확인 필요")
-    decision_file = folder / "결정할 것.md"
-    if not failure and decision_file.is_file():
-        summary = next((line[2:].strip() for line in decision_file.read_text(encoding="utf-8").splitlines()
-                        if line.startswith("- ") and line[2:].strip() != "없음"), "결정할 것 확인 필요")
-    day = str(item.get("recorded") or folder.name[:10])
-    new_row = f"- [{day}] {folder.name} — 완료 — {summary}"[:500]
-    lines = [line for line in lines if folder.name not in line]
-    insert_at = 2 if lines and lines[0].startswith("# ") else 0
-    lines.insert(insert_at, new_row)
-    index.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    entries: dict[str, tuple[str, str]] = {}
+    minutes_root = root / "minutes"
+    folders = [p for p in minutes_root.iterdir() if p.is_dir()] if minutes_root.is_dir() else []
+    if folder.is_dir() and folder not in folders:
+        folders.append(folder)
+    folders.sort(key=lambda p: p.resolve() == folder.resolve())
+    for found in folders:
+        hash_file = found / "source.sha256"
+        digest = hash_file.read_text(encoding="utf-8").strip() if hash_file.is_file() else ""
+        key = digest if re.fullmatch(r"[0-9a-f]{64}", digest) else found.name
+        decision_file = found / "결정할 것.md"
+        counts = {"모인 것": 0, "고를 것": 0, "확인할 것": 0}
+        section = ""
+        table_header_seen = False
+        if decision_file.is_file():
+            for line in decision_file.read_text(encoding="utf-8").splitlines():
+                if line.startswith("## "):
+                    section = line[3:].strip()
+                    table_header_seen = False
+                elif line.startswith("|"):
+                    if not table_header_seen or re.match(r"\|[-:\s|]+\|$", line):
+                        table_header_seen = True
+                        continue
+                    if section == "뜻이 모인 것": counts["모인 것"] += 1
+                elif line.startswith("- ") and line[2:].strip() != "없음":
+                    if section == "뜻이 모인 것": counts["모인 것"] += 1
+                    elif section == "의견이 갈린 것": counts["고를 것"] += 1
+                    elif section in {"이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"}:
+                        counts["확인할 것"] += 1
+        if found.resolve() == folder.resolve() and failure:
+            status = f"멈춤 ({failure})" if stopped else "다음 21:00 에 이어서"
+        elif (found / "정리본.md").is_file() and decision_file.is_file():
+            status = "완료"
+        else:
+            status = "다음 21:00 에 이어서"
+        day = found.name[:10] if re.match(r"20\d{2}-\d{2}-\d{2}", found.name) else str(item.get("recorded") or "날짜 확인 필요")
+        summary = f"모인 것 {counts['모인 것']} · 고를 것 {counts['고를 것']} · 확인할 것 {counts['확인할 것']}"
+        entries[key] = (day, f"- [{day}] {found.name} — {status} — {summary}")
+    rows = [value[1] for _, value in sorted(entries.items(), key=lambda pair: pair[1][0], reverse=True)]
+    index.write_text("# 회의 목록\n\n" + "\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
 
 
 def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:

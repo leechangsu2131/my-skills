@@ -238,7 +238,8 @@ def test_decisions_retries_missing_id_and_flags_out_of_range_time(tmp_path: Path
         prompts.append(prompt)
         if len(prompts) == 1:
             return json.dumps({"already_decided": [{"text": "일정", "ids": [1], "time": "00:01:00"}]})
-        return json.dumps({"check_first": [{"text": "장소", "ids": [2], "time": "00:02:00"}]})
+        return json.dumps({"check_first": [{"text": "장소", "unlocks_decision": True,
+                                             "ids": [2], "time": "00:02:00"}]})
     minutes.ensure_decisions(folder, delegate)
     result = (folder / "결정할 것.md").read_text(encoding="utf-8")
     assert len(prompts) == 2
@@ -246,7 +247,8 @@ def test_decisions_retries_missing_id_and_flags_out_of_range_time(tmp_path: Path
     assert "장소" in result
     assert "두 번 확인해도 빠진" not in result
     assert "시각 확인 필요" in result
-    assert "범위를 벗어난 시각" in result
+    assert "시각 확인 필요" in result
+    assert "범위를 벗어난 시각" in (folder / "점검.md").read_text(encoding="utf-8")
 
 
 def test_delegate_from_pythonw_uses_python_and_hides_child_window(tmp_path: Path, monkeypatch):
@@ -277,7 +279,7 @@ def test_decisions_rejects_unconfirmed_consensus_and_non_decision_as_decided(tmp
     minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
     result = (folder / "결정할 것.md").read_text(encoding="utf-8")
     assert "## 이미 정한 것\n- 없음" in result
-    assert "## 뜻이 모인 것\n- 없음" in result
+    assert "## 뜻이 모인 것\n| 정할 것 | 모인 뜻 | 아직 비어 있는 것 | 시각 |\n|---|---|---|---|\n| 없음 | | | |" in result
     assert "장소를 확인해야 함" in result and "일정 의견이 하나 나옴" in result
 
 

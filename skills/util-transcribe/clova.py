@@ -118,7 +118,7 @@ def kst_day(utc: str) -> str:
 
 class _Tab(cdp_tab.Tab):
     """cdp_tab.Tab 은 응답을 기다리는 동안 온 이벤트를 버린다 → 필요한 것은 모아 둔다."""
-    KEEP = ("Page.fileChooserOpened", "Network.requestWillBeSent")
+    KEEP = ("Page.fileChooserOpened", "Network.requestWillBeSent", "Network.responseReceived", "Network.loadingFailed")
 
     def __init__(self, *a, **kw):
         self.events: list[dict] = []
@@ -352,18 +352,58 @@ class Clova:
             self.t.call("Input.dispatchMouseEvent", {"type": typ, "x": xy[0], "y": xy[1], "button": "left", "clickCount": 1})
         return True
 
+    def _button_present(self, text: str) -> bool:
+        return bool(self.t.js("(() => { const b = Array.from(document.querySelectorAll('button')).find(b => b.innerText.trim() === %s);"
+                              " return !!(b && b.getClientRects().length && !b.disabled); })()"
+                              % json.dumps(text), await_promise=False))
+
     def upload(self, audio: Path, wait: float = 900) -> str:
         """녹음 하나를 새 노트로 올리고 받아쓰기를 시작시킨다 → 노트 id."""
         t = self.t
         t.goto(HOME, extra=3)
-        if not self._click("새 노트"):
-            raise ClovaError("'새 노트' 단추를 못 찾았어요(화면이 바뀌었을 수 있음).")
-        t.pump(3)
-        t.js("(() => { const d = document.querySelector('.MuiDialog-root'); if (d) { const b = d.querySelector('button'); if (b) b.click(); } })()",
-             await_promise=False)  # 처음 한 번 뜨는 안내 창
-        t.pump(1)
+        ready_until = time.time() + 15
+        while time.time() < ready_until and not self._button_present("새 노트"):
+            t.pump(0.25)
+        if not self._button_present("새 노트"):
+            raise ClovaError("홈 화면은 열렸지만 '새 노트' 단추가 나타나지 않았어요(화면이 준비되지 않음).")
+        tabs_before = ({tab.get("id") for tab in cdp_tab.list_tabs()} if hasattr(t, "target_id") else None)
         t.events.clear()
         t.call("Network.enable")
+        if not self._click("새 노트"):
+            t.call("Network.disable")
+            raise ClovaError("'새 노트' 단추를 확인한 뒤 누르려 했지만 사라졌어요(화면이 바뀜).")
+        attach_until = time.time() + 8
+        while time.time() < attach_until and not self._button_present("파일 첨부"):
+            t.pump(0.25)
+        if not self._button_present("파일 첨부"):
+            href = t.js("location.pathname", await_promise=False) or "주소 확인 실패"
+            try:
+                tabs_after = {tab.get("id") for tab in cdp_tab.list_tabs()} if tabs_before is not None else None
+                new_tabs = len(tabs_after - tabs_before) if tabs_after is not None else "확인 안 함"
+            except Exception:  # noqa: BLE001 — 실패한 탭 조회도 오류에 남긴다
+                new_tabs = "확인 실패"
+            requests = [event.get("params", {}) for event in t.events
+                        if event.get("method") == "Network.requestWillBeSent"]
+            action_requests = [event for event in requests
+                               if not event.get("request", {}).get("url", "").split("?")[0].endswith("/home/notes")]
+            request_ids = {event.get("requestId") for event in action_requests}
+            statuses = [str(event.get("response", {}).get("status")) for event in t.events
+                        if event.get("method") == "Network.responseReceived"
+                        and event.get("params", {}).get("requestId") in request_ids]
+            failures = [event.get("params", {}).get("errorText", "") for event in t.events
+                        if event.get("method") == "Network.loadingFailed"
+                        and event.get("params", {}).get("requestId") in request_ids]
+            t.call("Network.disable")
+            request_detail = (f"새 기능 요청 {len(action_requests)}건, 응답 상태 {','.join(statuses) or '없음'}, "
+                              f"실패 {','.join(failures) or '없음'}")
+            raise ClovaError(f"'새 노트'를 눌렀지만 '파일 첨부'가 나타나지 않았어요(주소 {href}, 새 탭 {new_tabs}개; {request_detail}).")
+        dialog = t.js("(() => [...document.querySelectorAll('.MuiDialog-root,[role=dialog]')]"
+                       ".filter(d => d.getClientRects().length).map(d => (d.innerText || '').trim()).filter(Boolean).join('\\n'))()",
+                      await_promise=False) or ""
+        if dialog:
+            t.call("Network.disable")
+            raise ClovaError(f"클로바 안내 창이 떠 있어 멈췄어요(단추는 누르지 않음): {dialog[:250]}")
+        t.events.clear()
         t.call("Page.setInterceptFileChooserDialog", {"enabled": True})
         try:
             if not self._click("파일 첨부"):

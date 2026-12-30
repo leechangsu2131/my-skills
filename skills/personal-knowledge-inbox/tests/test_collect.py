@@ -804,6 +804,14 @@ def test_clova_accounts_from_env(monkeypatch, tmp_path):
     assert len(set(clova.PORTS)) >= collect.MAX_CLOVA_ACCOUNTS
 
 
+def test_pending_note_with_missing_recorded_account_keeps_reason():
+    st = {"items": [{"kind": "녹음", "source": "음성.m4a", "status": "클로바 대기", "account": 3}]}
+    messages = []
+    collect.clova_step(st, log=messages.append, factory={1: lambda _log=None: pytest.fail("계정 1로 다시 올리면 안 됨")})
+    assert "계정3번이 현재 계정 목록에 없어요" in st["items"][0]["error"]
+    assert messages and "계정3번" in messages[0]
+
+
 def test_kst_day():
     import clova
     assert clova.kst_day("2027-01-07T15:00:00.000Z") == "2027-01-08" and clova.kst_day("") == ""

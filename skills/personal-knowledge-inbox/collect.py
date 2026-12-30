@@ -689,12 +689,14 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
         n: (lambda log, n=n: open_clova(log, n)) for n in clova_accounts()}
     available = set(openers)
     for it in recs:
-        if it["status"] == "클로바 변환 중" and it.get("account", 1) not in available:
+        if (it["status"] == "클로바 변환 중" and it.get("account", 1) not in available
+                or it["status"] == "클로바 대기" and it.get("account") is not None and it["account"] not in available):
             it["error"] = f"기록된 계정{it.get('account', 1)}번이 현재 계정 목록에 없어요. PERSONAL_KNOWLEDGE_INBOX__NAVER 설정을 확인해 주세요."
             log(f"클로바 노트 대기({it['source']}): {it['error']}")
     first = next(iter(openers))
     for n, opener in openers.items():
-        waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)]
+        waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)
+                   and (it.get("account") is None or it["account"] in available)]
         mine = [it for it in recs if it["status"] == "클로바 변환 중" and it.get("account", 1) == n]
         if waiting or mine or (app_notes and n == first):
             _clova_account(st, n, opener, waiting, mine, log, app_notes and n == first, wait_minutes)

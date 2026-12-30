@@ -102,6 +102,7 @@ def test_clova_upload_returns_rejection_without_waiting_for_timeout():
         def clear(self): pass
         def next_event(self): return self.queue.pop(0)
         def js(self, script, await_promise=False):
+            if "querySelectorAll('button')" in script: return True
             if "createTreeWalker" in script:
                 self.line_calls += 1
                 return ["지원 파일 형식 안내"] if self.line_calls == 1 else ["지원 파일 형식 안내", "이 파일 형식은 지원하지 않습니다."]
@@ -152,6 +153,7 @@ def test_upload_succeeds_with_guide_and_failed_note_already_visible():
         def clear(self): pass
         def next_event(self): return self.queue.pop(0)
         def js(self, script, await_promise=False):
+            if "querySelectorAll('button')" in script: return True
             if "location.href" in script:
                 return "https://clovanote.naver.com/note-detail/n123"
             if "createTreeWalker" in script:
@@ -186,6 +188,7 @@ def test_new_rejection_is_reported_but_started_request_alert_is_ignored():
         def clear(self): pass
         def next_event(self): return self.queue.pop(0)
         def js(self, script, await_promise=False):
+            if "querySelectorAll('button')" in script: return True
             if "location.href" in script:
                 return "https://clovanote.naver.com/note-detail/n123" if self.started else "https://clovanote.naver.com/"
             if "createTreeWalker" in script:
@@ -426,3 +429,12 @@ def test_existing_note_does_not_convert_webm_and_deletes_leftover_even_when_unco
     result = tf.transcribe(audio, state_path=ledger, client=client, poll_seconds=0)
     assert result["status"] == "확인 필요" and not leftover.exists()
     assert not client.uploads and audio.is_file()
+
+
+def test_collect_module_reads_account_settings_when_called_alone(monkeypatch):
+    """따로 불릴 때도 계정 목록·자동 로그인 값을 읽어야 한다(안 읽으면 1번 계정만 씀)."""
+    import skill_env
+    asked = []
+    monkeypatch.setattr(skill_env, "load_env", lambda *a, skill=None, **k: asked.append(skill))
+    tf._collect_module()
+    assert "personal-knowledge-inbox" in asked

@@ -136,6 +136,8 @@ def _collect_module():
             raise RuntimeError("기존 클로바 로그인 설정을 불러오지 못했어요.")
         collect = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(collect)
+        # 따로 불릴 때도 계정 목록·자동 로그인을 쓰게 — 안 읽으면 1번 계정만, 로그인도 못 한다(ISSUE-001)
+        collect.load_env(skill="personal-knowledge-inbox")
         return collect
     finally:
         try:

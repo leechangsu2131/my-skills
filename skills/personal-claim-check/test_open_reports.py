@@ -61,6 +61,95 @@ class ReportToolsTest(unittest.TestCase):
             self.assertEqual(reports.save_index(rows), 1)
             self.assertEqual(reports.save_index(rows), 0)
 
+    def test_save_index_keeps_telegram_attachment_name(self):
+        row = {"source": "텔레그램 한국투자증권 @example", "date": "2026-12-30",
+               "title": "report.pdf", "url": "https://t.me/example/1", "pdf_url": "",
+               "attachment": "report.pdf", "status": "텔레그램 글·링크만"}
+        with patch.object(reports, "OUT", Path(tempfile.mkdtemp())):
+            reports.save_index([row])
+            with (reports.OUT / "목록.csv").open(encoding="utf-8-sig", newline="") as f:
+                saved = next(iter(__import__("csv").DictReader(f)))
+        self.assertEqual(saved["attachment"], "report.pdf")
+
+    def test_toss_reader_accepts_only_corporate_site_pdf_links(self):
+        class Response:
+            url = "https://corp.tossinvest.com/ko/investment-info"
+            content = b'''<ul><li><a href="https://home-files.tossinvest.com/report.pdf">Toss report</a><span>2026.12.30</span></li><li><a href="https://example.test/report.pdf">Outside</a><span>2026.12.30</span></li></ul>'''
+            def raise_for_status(self): pass
+
+        class Session:
+            def get(self, *args, **kwargs): return Response()
+
+        rows = reports.read_toss(reports.TOSS_LIST, Session())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Toss report")
+
+    def test_telegram_keeps_research_link_and_skips_news_only(self):
+        class Response:
+            url = "https://t.me/s/example"
+            content = b'''<div class="tgme_widget_message" data-post="example/1"><time datetime="2026-12-30T01:00:00+00:00"></time><a class="tgme_widget_message_date" href="/example/1"></a><div class="tgme_widget_message_text"><b>Report</b><a href="https://research.koreainvestment.com/streamdocs/view/report">report</a></div></div><div class="tgme_widget_message" data-post="example/2"><time datetime="2026-12-30T02:00:00+00:00"></time><a class="tgme_widget_message_date" href="/example/2"></a><div class="tgme_widget_message_text"><a href="https://news.example/article">News</a></div></div>'''
+            def raise_for_status(self): pass
+
+        class Session:
+            def get(self, *args, **kwargs): return Response()
+
+        rows = reports.read_telegram("example", "한국투자증권", Session())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["date"], "2026-12-30")
+        self.assertTrue(rows[0]["url"].endswith("/example/1"))
+
+    def test_telegram_bundle_groups_posts_by_channel(self):
+        rows = [{"source": "텔레그램 한국투자증권 @example", "date": "2026-12-30",
+                 "title": "Report", "url": "https://t.me/example/1",
+                 "pdf_url": "https://research.example/report.pdf", "status": "텔레그램 글·링크만"}]
+        with patch.object(reports, "OUT", Path(tempfile.mkdtemp())):
+            reports.OUT.mkdir(parents=True, exist_ok=True)
+            reports.save_index(rows)
+            paths = reports.bundle(30)
+            self.assertEqual(len(paths), 1)
+            text = paths[0].read_text(encoding="utf-8")
+            self.assertIn("2026-12-30", text)
+            self.assertIn("https://t.me/example/1", text)
+            self.assertIn("https://research.example/report.pdf", text)
+
+    def test_telegram_reader_pages_back_to_cutoff(self):
+        class Response:
+            def __init__(self, content): self.content = content
+            def raise_for_status(self): pass
+
+        class Session:
+            def __init__(self): self.urls = []
+            def get(self, url, **kwargs):
+                self.urls.append(url)
+                if "before=" in url:
+                    return Response(b'''<div class="tgme_widget_message" data-post="example/8"><time datetime="2026-11-29T01:00:00+00:00"></time><a class="tgme_widget_message_date" href="/example/8"></a><div class="tgme_widget_message_text"><a href="https://research.koreainvestment.com/old.pdf">old</a></div></div>''')
+                return Response(b'''<div class="tgme_widget_message" data-post="example/9"><time datetime="2026-12-30T01:00:00+00:00"></time><a class="tgme_widget_message_date" href="/example/9"></a><div class="tgme_widget_message_text"><a href="https://research.koreainvestment.com/new.pdf">new</a></div></div>''')
+
+        session = Session()
+        rows = reports.read_telegram("example", "한국투자증권", session)
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(session.urls[1].endswith("?before=9"))
+
+    def test_telegram_attachment_app_redirect_is_not_saved_as_pdf(self):
+        class Response:
+            def __init__(self, url, content=b"", status_code=200):
+                self.url, self.content, self.status_code = url, content, status_code
+            def raise_for_status(self): pass
+
+        class Session:
+            def get(self, url, **kwargs):
+                if url.endswith("/1"):
+                    return Response(url, b'<a href="//telegram.org/dl?tme=sample">Download</a>')
+                return Response(url, status_code=302)
+
+        row = {"source": "텔레그램 한국투자증권 @example", "date": "2026-12-30",
+               "title": "report.pdf", "url": "https://t.me/example/1", "pdf_url": "",
+               "attachment": "report.pdf", "status": "텔레그램 글·링크만"}
+        with patch.object(reports, "OUT", Path(tempfile.mkdtemp())), patch.object(reports, "_session", return_value=Session()):
+            reports.get_reports([row])
+            self.assertIn("HTTP 302", row["status"])
+            self.assertFalse((reports.OUT / "pdf").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

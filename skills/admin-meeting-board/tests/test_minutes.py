@@ -27,14 +27,16 @@ class MinutesTests(unittest.TestCase):
             calls.append((prompt, engine))
             if 'JSON 배열만 반환하세요' in prompt:
                 return '[{"kind":"정함","content":"협의 일정을 다음 주에 정한다","who":"","when":"다음 주","time":"00:00:08","quote":"말한 사람 1: 협의 일정을 다음 주에 정하겠습니다."}]'
-            if '검증된 구간 후보' in prompt:
-                return '{"minutes":"# 회의 정리\\n\\n## 정한 것\\n- [00:00:08] 협의 일정을 다음 주에 정한다.","dropped":[]}'
+            if '정함·이의 없이 넘어감·할 일 후보' in prompt:
+                return '{"minutes":"# 회의 정리\\n\\n## 정한 것\\n- [00:00:08] 협의 일정을 다음 주에 정한다. [후보:1]","used_ids":[1],"dropped_ids":[]}'
+            if '미결 후보를 안건별' in prompt:
+                return '{"minutes":""}'
             return '[{"line":1,"result":"모름","fix":"","evidence":"00:00:08","section":"확인 필요한 것"}]'
         output = minutes.run(self.source, delegate_fn=fake, data_root=self.root / "out")
         result = (output / "정리본.md").read_text(encoding="utf-8")
         self.assertIn("확인 필요한 것", result)
         self.assertIn("[확인 필요]", result)
-        self.assertEqual(3, len(calls))
+        self.assertEqual(5, len(calls))
         self.assertTrue((output / "구간" / "001.json").exists())
 
     def test_chunk_overlap_keeps_transcript_at_boundaries(self):
@@ -61,11 +63,13 @@ class MinutesTests(unittest.TestCase):
             if 'JSON 배열만 반환하세요' in prompt:
                 count["candidate"] += 1
                 return '[]'
-            if '검증된 구간 후보' in prompt:
-                return '{"minutes":"# 정리","dropped":[]}'
+            if '정함·이의 없이 넘어감·할 일 후보' in prompt:
+                return '{"minutes":"# 정리","used_ids":[],"dropped_ids":[]}'
+            if '미결 후보를 안건별' in prompt:
+                return '{"minutes":""}'
             return '[]'
         output = minutes.run(long_source, delegate_fn=resumed, data_root=self.root / "resume")
-        self.assertEqual(1, count["candidate"])  # 첫 구간 JSON을 불러왔으므로 나머지만 새 호출
+        self.assertEqual(3, count["candidate"])  # 저장되지 않은 구간 추출 두 번과 끊긴 호출 한 번
         self.assertTrue((output / "구간" / "001.json").exists())
 
     def test_candidate_quote_is_checked_normalizing_whitespace(self):
@@ -118,8 +122,10 @@ class MinutesTests(unittest.TestCase):
             calls.append(prompt)
             if 'JSON 배열만 반환하세요' in prompt:
                 return '[]'
-            if '검증된 구간 후보' in prompt:
-                return '{"minutes":"# 정리","dropped":[]}'
+            if '정함·이의 없이 넘어감·할 일 후보' in prompt:
+                return '{"minutes":"# 정리","used_ids":[],"dropped_ids":[]}'
+            if '미결 후보를 안건별' in prompt:
+                return '{"minutes":""}'
             return '[]'
         output = minutes.run(audio, transcribe_fn=transcribe, delegate_fn=ai, data_root=self.root / "out")
         self.assertIn("녹음 끝 42초에는 받아쓴 말이 없음", (output / "정리본.md").read_text(encoding="utf-8"))
@@ -131,6 +137,87 @@ class MinutesTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout="결과에 [util-ai-delegate] 같은 문구가 있음\n끝 답\n[util-ai-delegate] codex account=default 2s\n", stderr="")
         answer = minutes._delegate("질문", "codex", repo=self.root, runner=runner)
         self.assertEqual("결과에 [util-ai-delegate] 같은 문구가 있음\n끝 답", answer)
+
+    def test_two_extractions_dedupe_same_quote_but_keep_different_kinds(self):
+        a = [{"kind":"미결", "quote":"같은 문장"}]
+        b = [{"kind":"미결", "quote":"같은  문장"}, {"kind":"정함", "quote":"같은 문장"}]
+        combined = minutes._combine_candidates(a, b)
+        self.assertEqual(["미결", "정함"], [x["kind"] for x in combined])
+
+    def test_json_reader_takes_first_complete_value_before_trailing_text(self):
+        self.assertEqual({"minutes":"ok"}, minutes._json('답입니다: {"minutes":"ok"}\n추가 설명 {JSON 아님}'))
+
+    def test_delegate_json_retries_wrong_json_shape_once(self):
+        calls = []
+        def fake(prompt, engine):
+            calls.append(prompt)
+            return '[]' if len(calls) == 1 else '{"minutes":"ok"}'
+        result = minutes._delegate_json("요청", "codex", fake, dict, "시험")
+        self.assertEqual({"minutes":"ok"}, result)
+        self.assertEqual(2, len(calls))
+        self.assertIn("JSON 객체만 반환하세요", calls[1])
+
+    def test_cap_records_every_removed_line(self):
+        draft = "## 확인 필요한 것\n" + "".join(f"- [{i:02}:00:00] 확인 {i}\n" for i in range(7))
+        removed = []
+        capped = minutes._cap_sections(draft, removed)
+        self.assertEqual(5, capped.count("- ["))
+        self.assertEqual(2, len(removed))
+
+    def test_candidate_reference_supplies_timestamp_and_canonical_heading(self):
+        numbered = [{"id":1,"time":"00:12:34","verified":True}]
+        fixed = minutes._materialize_candidate_times(
+            "## 정함\n- 일정이 정해졌다. [후보:1]\n", numbered)
+        fixed = minutes._normalize_draft(fixed)
+        self.assertIn("## 정한 것", fixed)
+        self.assertIn("[00:12:34] 일정이 정해졌다.", fixed)
+
+    def test_fuzzy_transcript_is_not_inferred_and_unanimous_needs_clear_context(self):
+        candidate_prompt = minutes._candidate_prompt("[00:30:33] 말이 끊긴 전사", 1, 1)
+        self.assertIn("뜻을 짐작하지 마세요", candidate_prompt)
+        transcript = "[00:08:00] 제안입니다.\n[00:08:10] 좋습니다.\n[00:08:20] 다음 안건입니다."
+        prompt, numbered = minutes._actionable_merge_prompt(
+            [{"kind":"이의 없이 넘어감", "time":"00:08:00", "quote":"제안입니다."}], transcript)
+        self.assertEqual("[00:08:00] 제안입니다.\n[00:08:10] 좋습니다.\n[00:08:20] 다음 안건입니다.", numbered[0]["context"])
+        self.assertIn("여러 참석자의 찬성과 진행자의 받는 말·다음 진행이 모두 전사에서 또렷하게 확인될 때만", prompt)
+        unresolved = minutes._unresolved_prompt(transcript, [{"kind":"미결", "time":"00:08:00", "quote":"제안입니다."}])
+        self.assertIn("결론을 짐작해 쓰지 마세요", unresolved)
+        self.assertIn('"unclear"', unresolved)
+
+    def test_unclear_likely_decision_gets_confirmation_line_without_guessing(self):
+        lines = minutes._unclear_confirmation_lines([
+            {"time":"00:30:33", "topic":"개학식·시업식 수업 시수", "likely_decision_or_followup":True},
+            {"time":"00:31:00", "topic":"다른 흐린 자리", "likely_decision_or_followup":False},
+        ])
+        self.assertEqual(1, len(lines))
+        self.assertIn("[00:30:33] 개학식·시업식 수업 시수: 무슨 이야기였고 결론이 잘 안 들림", lines[0])
+
+    def test_incorrectly_fixed_decision_moves_to_confirmation(self):
+        draft = "# 회의 정리\n\n## 정한 것\n- [00:00:08] 안건이 결정됐다.\n"
+        final, _ = minutes._apply_review(
+            draft,
+            '[{"line":1,"result":"틀림","fix":"실제로는 결론이 나지 않았다.","section":"정한 것"}]')
+        self.assertIn("## 확인 필요한 것", final)
+        self.assertIn("실제로는 결론이 나지 않았다. [확인 필요]", final)
+        self.assertNotIn("## 정한 것", final)
+
+    def test_missing_candidate_is_reasked_then_written_to_report(self):
+        calls = []
+        def fake(prompt, engine):
+            calls.append(prompt)
+            if 'JSON 배열만 반환하세요' in prompt:
+                return '[{"kind":"정함","content":"날짜를 정한다","quote":"말한 사람 1: 협의 일정을 다음 주에 정하겠습니다."}]'
+            if '정함·이의 없이 넘어감·할 일 후보' in prompt:
+                return '{"minutes":"# 회의 정리","used_ids":[],"dropped_ids":[]}'
+            if '앞선 결과에서 누락된 번호' in prompt:
+                return '{"minutes":"","used_ids":[],"dropped_ids":[]}'
+            if '미결 후보를 안건별' in prompt:
+                return '{"minutes":""}'
+            return '[]'
+        out = minutes.run(self.source, delegate_fn=fake, data_root=self.root / 'missing')
+        report = (out / '점검.md').read_text(encoding='utf-8')
+        self.assertTrue(any('누락된 번호' in p for p in calls))
+        self.assertIn('번호가 결과와 제외 이유 어느 쪽에도 없음', report)
 
     def test_failed_transcription_stops_before_ai(self):
         audio = self.root / "bad.wav"

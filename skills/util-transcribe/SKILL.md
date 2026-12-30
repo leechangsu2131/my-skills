@@ -34,7 +34,7 @@ python transcribe_file.py <녹음> --out <파일>
 
 파이썬에서는 `transcribe(audio, out=None)`을 부른다. 반환값에는 `path`, `duration_seconds`, `last_seconds`, `characters`, `method`, `status`가 있다. 끝 시각이 녹음 길이보다 30초 넘게 짧으면 무음일 수 있어 `확인 필요`를 반환한다. 명령은 이 경우 종료 코드 2, 처리 실패는 0이 아닌 코드와 한 줄 까닭을 낸다.
 
-같은 내용의 파일은 SHA-256으로 찾아 저장해 둔 노트 ID와 계정을 재사용한다. 업로드 직후 기록하므로 전사 중 끊겨도 같은 녹음을 다시 올리지 않고 이어 받는다.
+같은 내용의 파일은 SHA-256으로 찾아 저장해 둔 노트 ID와 계정을 재사용한다. 자동 정리(inbox)와 이 스킬이 같은 기록을 써서 어느 쪽에서 먼저 올려도 다른 쪽이 이어 받는다. inbox는 `upload_only()`로 올리고 `transcript_with_client()`로 결과를 가져오므로 다음 실행으로 전사가 이어진다.
 
 ## 문서
 
@@ -44,8 +44,9 @@ python transcribe_file.py <녹음> --out <파일>
 ## 고칠 때
 
 - 전사 재시도는 파일명 대신 SHA-256→노트 ID·계정 번호 기록을 사용한다. 글자만 있는 옛 기록은 지원 계정 프로필에서 노트를 찾아 기록을 보강한다. 업로드 다음 동작보다 먼저 기록을 디스크에 쓴다.
-- `.webm`은 데이터 폴더 안에서 m4a로 변환하고 원본 대비 길이 차가 2초 이내인지 확인한 다음 올린다. 거절 문구 감지는 `clova.py`의 업로드 대기 로직에서 해야 한다(→ ISSUE-001 2단계).
+- `.webm`은 데이터 폴더 안에서 m4a로 변환하고 원본 대비 길이 차가 2초 이내인지 확인한 다음 올린다. 업로드 대기 중 화면의 오류 알림이나 거절 문구를 그대로 돌려준다. inbox의 원래 transcript 형식은 바꾸지 않는다.
 - 클로바 파일 길이 한도는 180분, 잔여 변환 시간은 `Clova.remaining()`에서 읽는다(→ `personal-knowledge-inbox/ISSUES.md` ISSUE-013).
 - `UnicodeDecodeError: 'cp949' codec can't decode byte ...` 또는 ffmpeg 결과의 stderr가 `None`이 됨 → `subprocess.run(text=True)`가 Windows 기본 cp949로 읽음 → 캡처 출력에 `encoding="utf-8", errors="replace"`를 지정한다(→ ISSUE-001).
 
 - `클로바 노트 전용 크롬에 네이버 로그인이 필요해요: python collect.py clova-login` → `Clova`를 로그인 인자 없이 직접 열면 기존 인증을 못 씀 → `personal-knowledge-inbox.collect.open_clova()`를 통해 연다(→ ISSUE-001).
+- inbox 시험이 실제 사용자 데이터 경로에 `notes_by_hash.json`을 만들거나 고침 → `skill_env.data_dir()`를 시험 임시 디렉터리로 바꾸고, 올리기와 가져오기를 잇는 통합 시험도 같은 임시 ledger를 쓰게 한다(→ ISSUE-001).

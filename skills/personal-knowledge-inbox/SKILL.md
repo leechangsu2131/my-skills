@@ -10,6 +10,8 @@ metadata:
 
 # personal-knowledge-inbox — 지식 모으기
 
+녹음 전사 흐름을 바꾸기 전에는 공용 기준 [음성·영상 전사 노하우](../../docs/knowhow/transcription.md)의 §0·참고 구현을 먼저 확인한다.
+
 여기저기 쌓인 원재료(녹음, Keep 메모)를 한곳으로 모아 **준비는 자동, 볼트에 넣기는 승인 뒤**에 한다.
 하루 일을 말로 정리하는 것은 `personal-daily-intake`, 볼트 전체 재분류는 `personal-obsidansystem-main`이 맡는다.
 
@@ -113,7 +115,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - 선생님이 채울 빈칸은 Gemini 지시문에 맡기지 말고 저장할 때 코드로 비운다(`blank_my_thought`) (→ ISSUE-015).
 - 시험은 `C:\Python313\python.exe -m pytest tests` 로 돌린다. 다른 파이썬이면 `No module named 'websockets'` 로 5개가 실패한다 (→ ISSUE-015).
 - 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).
-- Windows 녹음기는 지운 이름(`녹음 (2)`)을 다시 쓴다 → 시각을 붙인 사본으로 올려야 클로바의 같은 이름 옛 노트를 가져오지 않는다. 올리다 실패해 남은 0분 노트만 `upload_tries` 로 가려 한 번 더 올린다 (→ ISSUE-013·012).
+- Windows 녹음기는 지운 이름(`녹음 (2)`)을 다시 쓴다 → 시각을 붙인 사본으로 올려야 클로바의 같은 이름 옛 노트를 가져오지 않는다. 업로드 실패 기록이 있고 상태가 `FAIL`/`ERROR`인 0분 노트만 한 번 다시 올린다. `PROCESSING` 등 변환 중 노트는 그대로 이어 받고, 모르는 상태는 보수적으로 다시 올리지 않는다 (→ ISSUE-013·012).
 - `Library cublas64_12.dll is not found` → 카드는 보이는데 CUDA 라이브러리가 없는 것. 위 pip 두 개를 깔고, `gpu_ready` 가 그 폴더를 PATH 앞에 넣는다(ctranslate2 는 PATH 에서 찾음) (→ ISSUE-013).
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
 - FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
@@ -122,6 +124,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - 네이버 로그인 화면(2026-12-22 확인): `#id`·`#pw`·상태 유지 `#loginStay`(name=nvlong)·보이는 '로그인' 단추 `#loginBtn_row`(같은 모양 숨은 단추 `loginBtn_column`·`passkeyBtn_*` 도 있음 — 보이는 것만). `로그인 단추를 못 찾음` → 화면이 바뀐 것 (→ ISSUE-009).
 - 클로바 계정: 계정마다 프로필(`chrome_clova`, `chrome_clova_2` …)·포트(`clova.PORTS`)가 따로다. 같은 포트를 쓰면 앞 계정 크롬에 붙는다. 남은 시간은 `/workspace/user-info/quota/recognition` 의 `remain`(초) 합 = 화면 '잔여 변환 시간' (→ ISSUE-012).
 - 스킬 폴더 밖 시험 스크립트에서는 `load_env(skill="personal-knowledge-inbox")` 로 불러야 한다 — 그냥 부르면 이 스킬 키가 안 올라와 자동 로그인이 말없이 빠진다 (→ ISSUE-012).
+- inbox의 Clova 구현은 `util-transcribe/clova.py`가 소유하고, `clova.py`는 옛 import용 전달 모듈이다. `collect` 전사 기록도 `util-transcribe`의 SHA-256 ledger를 공유하므로 시험에서는 `skill_env.data_dir()`를 임시 폴더로 돌린다 (→ util-transcribe ISSUE-001).
 - 제목이 `제목 — …`·`수업 — …` 처럼 꼬리표가 붙으면 `strip_title_tag` (Gemini 가 지침의 예시 줄을 따라 씀) (→ ISSUE-007).
 - PC 가 여럿: 드라이브 녹음은 `_처리됨.txt`(이름|크기)를 먼저 적고 맡는다. 카톡·수업 녹음은 그 PC 에만 있어 겹치지 않음. 첫 실행 PC 는 7일 전 녹음부터 — 더 옛것이 필요하면 `state.json` `baseline` 을 앞당김 (→ ISSUE-007).
 - 하루 기록 바꾸기·나눠 넣기는 `personal-daily-intake` 의 `gem_instructions`·`extract_md`·`parse`·`route` 를 그대로 쓴다(나눠 넣기 고칠 곳은 그 스킬) — 그 스킬 md 형식이 바뀌면 여기 시험(`test_daily_recording_goes_to_daily_intake_inbox`)이 먼저 깨진다.

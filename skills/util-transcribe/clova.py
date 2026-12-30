@@ -369,14 +369,16 @@ class Clova:
             if not self._click("파일 첨부"):
                 raise ClovaError("'파일 첨부' 단추를 못 찾았어요(화면이 바뀌었을 수 있음).")
             end, chose, started = time.time() + wait, False, False
-            while time.time() < end and not started:
+            while time.time() < end:
                 m = t.next_event()
                 if not m:
                     if chose:
-                        message = t.js("document.body ? document.body.innerText : ''", await_promise=False) or ""
-                        for line in (part.strip() for part in message.splitlines()):
-                            if any(word in line for word in ("\uC9C0\uC6D0\uD558\uC9C0 \uC54A\uB294", "\uC5C5\uB85C\uB4DC\uD560 \uC218", "\uD30C\uC77C \uD06C\uAE30", "\uD30C\uC77C \uAE38\uC774", "\uC624\uB958", "\uC2E4\uD328")):
-                                raise ClovaError(line[:300])
+                        message = self._upload_error_text()
+                        if message:
+                            raise ClovaError(message[:300])
+                        href = t.js("location.href", await_promise=False) or ""
+                        if started and re.search(r"note-detail/([^/?#]+)", href):
+                            break
                     if not chose and time.time() > end - wait + 15:
                         raise ClovaError("\uD30C\uC77C \uACE0\uB974\uAE30 \uCC3D\uC774 \uC5F4\uB9AC\uC9C0 \uC54A\uC558\uC5B4\uC694.")
                     continue
@@ -395,3 +397,18 @@ class Clova:
         if not started or not m:
             raise ClovaError("올리기가 끝나지 않았어요(시간 초과 또는 화면 변화).")
         return m.group(1)
+
+    def _upload_error_text(self) -> str:
+        """Read a visible Clova alert or rejection line without paraphrasing it."""
+        script = """(() => {
+          const visible = e => !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length));
+          const alert = [...document.querySelectorAll('[role=alert], [role=status], .MuiSnackbar-root, [class*=toast]')]
+            .filter(visible).map(e => (e.innerText || e.textContent || '').trim()).find(Boolean);
+          return alert || (document.body ? document.body.innerText : '');
+        })()"""
+        text = self.t.js(script, await_promise=False) or ""
+        for line in (part.strip() for part in text.splitlines()):
+            if line and any(word in line for word in
+                    ("\uC9C0\uC6D0\uD558\uC9C0", "\uC5C5\uB85C\uB4DC\uD560 \uC218", "\uD30C\uC77C \uD06C\uAE30", "\uD30C\uC77C \uAE38\uC774", "\uD30C\uC77C \uD615\uC2DD", "\uC624\uB958", "\uC2E4\uD328", "\uC81C\uD55C")):
+                return line
+        return ""

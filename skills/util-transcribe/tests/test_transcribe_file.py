@@ -66,6 +66,52 @@ def run(path, tmp_path, client, **kwargs):
     return tf.transcribe(path, state_path=tmp_path / "notes.json", client=client, poll_seconds=0, **kwargs)
 
 
+def test_clova_upload_error_keeps_visible_message():
+    clova_path = SCRIPT.parent / "clova.py"
+    clova_spec = importlib.util.spec_from_file_location("shared_clova_for_test", clova_path)
+    clova = importlib.util.module_from_spec(clova_spec)
+    clova_spec.loader.exec_module(clova)
+
+    class Tab:
+        def js(self, script, await_promise=False):
+            return "이 파일 형식은 지원하지 않습니다."
+
+    client = clova.Clova.__new__(clova.Clova)
+    client.t = Tab()
+    assert client._upload_error_text() == "이 파일 형식은 지원하지 않습니다."
+
+
+def test_clova_upload_returns_rejection_without_waiting_for_timeout():
+    clova_path = SCRIPT.parent / "clova.py"
+    clova_spec = importlib.util.spec_from_file_location("shared_clova_upload_test", clova_path)
+    clova = importlib.util.module_from_spec(clova_spec)
+    clova_spec.loader.exec_module(clova)
+
+    class Tab:
+        def __init__(self):
+            self.queue = [
+                {"method": "Page.fileChooserOpened", "params": {"backendNodeId": 9}},
+                None,
+            ]
+            self.events = self
+
+        def goto(self, *args, **kwargs): pass
+        def pump(self, *_args): pass
+        def call(self, *_args, **_kwargs): pass
+        def clear(self): pass
+        def next_event(self): return self.queue.pop(0)
+        def js(self, script, await_promise=False):
+            if "document.querySelectorAll" in script:
+                return "이 파일 형식은 지원하지 않습니다."
+            return ""
+
+    client = clova.Clova.__new__(clova.Clova)
+    client.t = Tab()
+    client._click = lambda _label: True
+    with pytest.raises(clova.ClovaError, match="이 파일 형식은 지원하지 않습니다"):
+        client.upload(Path("unsupported.wav"), wait=30)
+
+
 def test_first_upload_and_same_content_does_not_upload_again(tmp_path):
     audio = wav(tmp_path / "한글 빈칸 녹음.wav")
     client = FakeClova()

@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import collect  # noqa: E402
+import skill_env  # noqa: E402
 
 CLOVA = """음성 261204_141043
 2026.12.04 Fri PM 2:10 ・ 95분
@@ -47,6 +48,7 @@ def env(tmp_path, monkeypatch):
     for d in (kakao, down, vault):
         d.mkdir()
     monkeypatch.setattr(collect, "data_dir", lambda: data)
+    monkeypatch.setattr(skill_env, "data_dir", lambda name=None: tmp_path / "data" / (name or "personal-knowledge-inbox"))
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR", str(kakao))
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS", str(down))
     monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__DROP", raising=False)

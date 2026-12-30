@@ -624,7 +624,14 @@ def whisper_text(audio: Path) -> Path:
 # ──────────────────────────── 명령 ────────────────────────────
 
 def open_clova(log=print, account: int = 1):
-    import clova as clova_mod  # 크롬·websockets 는 필요할 때만
+    import sys
+    from pathlib import Path
+    shared_dir = str(SKILLS / "util-transcribe")
+    sys.path.insert(0, shared_dir)
+    try:
+        import clova as clova_mod  # 크롬·websockets 는 필요할 때만
+    finally:
+        sys.path.remove(shared_dir)
     profile = data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
     c = clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1])
     try:
@@ -710,18 +717,16 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
         except Exception:  # noqa: BLE001 — 남은 시간을 못 읽으면 예전처럼 그냥 올려 본다
             left, refill = None, ""
         uploaded = False
-        from pathlib import Path as _Path
         import importlib.util as _importlib_util
         tf_path = SKILLS / "util-transcribe" / "transcribe_file.py"
         tf_spec = _importlib_util.spec_from_file_location("my_skills_util_transcribe_file", tf_path)
         tf = _importlib_util.module_from_spec(tf_spec); tf_spec.loader.exec_module(tf)
-        tf.skill_env.data_dir = lambda _name=None: data_dir().parent / "util-transcribe"
         for it in waiting:
             same = by_name.get(norm_stem(it["source"]))
-            if it.get("path") and _Path(it["path"]).is_file():
-                saved_id, saved_account = tf.lookup(_Path(it["path"]))
+            if it.get("path") and Path(it["path"]).is_file():
+                saved_id, saved_account = tf.lookup(Path(it["path"]))
                 if saved_id:
-                    if saved_account != n:
+                    if saved_account is not None and saved_account != n:
                         continue
                     same = next((x for x in notes if x.get("noteId") == saved_id), {"noteId": saved_id, "audioDuration": 1})
             need = it.get("minutes")

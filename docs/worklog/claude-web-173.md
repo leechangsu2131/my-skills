@@ -84,3 +84,4 @@
 - 2026-12-30 10:59 S8 (personal-storybook-reader) 진행 — ③-2 앱: CoverShot·CornerView·CropDialog·dialog_crop 만듦(로컬, 아직 안 올림) / 다음: RegisterActivity·MainActivity·ParentActivity 연결 → 올려서 자동 빌드 검사
 - 2026-12-30 11:01 S8 (personal-storybook-reader) 진행 — ③-2 앱 연결(표지 찍기·다른 책이에요·어른 화면 다시 자르기가 CropDialog) 올림, 버전 0.6.0 / 다음: 자동 빌드 검사 확인 → 문서·PR
 - 2026-12-30 11:04 S8 (personal-storybook-reader) 진행 — 문서(SKILL·KNOWHOW·app.md·이슈 018~020·TEACHER_TODO·묶음 쪽지)와 `phone.py shots`(시험 24개) / 다음: 자동 빌드(storybook-android) 확인 → PR 설명·초안 해제
+- 2026-12-30 16:59 S8 (personal-storybook-reader) PR 올림 — #340 ⚙ 밀기·검색칸 위로·표지 귀퉁이 맞추기(0.6.0), storybook-android(core 시험·앱 빌드·lint) 통과, phone 시험 24개. 폰 확인은 교사 PC 설치 뒤. CI check 의 수업 비서 날짜 시험 실패는 main 에도 있음(그 스킬 ISSUES 에 적음) / 그만둠 아님 — 검토 지적이 오면 이어서

@@ -195,6 +195,8 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 
 ## 총괄의 직접 코드 수정 알림
 
+같은 `PostToolUse` 훅은 총괄이 직접 브라우저·e2e 시험을 실행하면 처음 한 번, 이후 다섯 번마다 한 번 알립니다. 실행하는 JavaScript 파일에서 Playwright 사용을 확인하므로 시험 파일을 만들거나 이름을 검색하는 것만으로는 알리지 않습니다. 시험은 `delegate.py run --engine agy` 또는 `delegate.py run --engine codex`로 작업자에게 맡기세요. `foreman.py finish`, `gh pr merge`, `glab mr merge`, `git merge` 같은 직접 합치기는 매번 알립니다. `finish --help`와 `--no-merge`는 제외합니다.
+
 `~/.claude/settings.json`의 `PostToolUse` 훅이 코드 직접 수정량을 세어 총괄에게 알립니다. 선생님 화면이나 도구 실행은 막지 않습니다.
 Edit·Write·NotebookEdit은 도구 입력의 파일과 내용으로 계산합니다. Bash·PowerShell은 명령 글에서 코드 파일 이름만 찾고, `cwd` 저장소와 명령에 적힌 `Documents/GitHub/<폴더>` 저장소의 git 변경 목록에서 이름이 같은 파일을 고릅니다. 명령 해석으로 경로를 만들지 않습니다. `PostToolUse`의 `duration_ms`로 시작 시각을 어림하고, 값이 없으면 최근 10초 안에 바뀐 파일만 봅니다. 파일별 git 줄 차이를 세션 상태에 저장해 다음 번에는 늘어난 만큼만 더합니다. 처음 발견한 파일은 명령 글 줄 수까지만 셉니다.
 짧은 명령은 명령 글 줄 수까지만 세며, 한 명령 안에서 고치고 커밋까지 하면 0줄로 셉니다.

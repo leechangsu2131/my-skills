@@ -4,6 +4,15 @@
 
 ## 🔵 진행 중
 
+### ISSUE-126: 총괄의 직접 브라우저 시험·합치기를 알림 (2026-12-30, 교사 결정)
+- **종류**: 안전 장치
+- **상태**: ✅ 해결됨 — 기존 `PostToolUse` 훅에서 실제 실행된 Playwright JavaScript 시험과 합치기 명령을 감지하고 세션별 빈도를 관리한다. 시험은 첫 회와 이후 5회마다, 합치기는 매번 알린다.
+- **증상**: 기존 알림은 저장소 코드 줄 수만 세어 총괄이 직접 브라우저·e2e 시험이나 PR 합치기를 해도 알림이 없었다.
+- **해결**: 실행 스크립트의 내용을 읽어 Playwright 사용을 확인하고, foreman·GitHub·GitLab 합치기 명령을 매번 알린다. 도움말·`--no-merge`, 시험 파일 작성·검색, pytest·unittest, 위임 명령은 제외한다. 설정 파일은 바꾸지 않았다.
+- **시험**: `python -m unittest -v test_direct_work_hook.py test_direct_screen_hook.py` (스킬 폴더에서) 30개 통과. `python tools/build_catalog.py --check` 통과(기존 저장소 경고만 있음). 시험·합치기·예외 명령 회귀와 실제 stdin JSON 프로세스를 확인했다.
+- → 노하우: `SKILL.md` §총괄의 직접 코드 수정 알림.
+- **관련 파일**: `direct_work_hook.py`, `test_direct_work_hook.py`, `SKILL.md`.
+
 ### ISSUE-125: 총괄의 나이스·하이톡 직접 화면 조작을 실행 전에 차단 (2026-12-29, 교사 결정)
 - **종류**: 안전 장치
 - **상태**: ✅ 해결됨 — `PreToolUse`에서 Bash·PowerShell 명령을 실행 단위로 나누고, 래퍼·변수 경로·따옴표 경로와 같은 폴더의 한 단계 import를 따라 실제 접속 코드인지 검사한다.

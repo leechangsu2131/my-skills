@@ -74,6 +74,8 @@ python claimcheck.py report   "결과폴더" "https://…/report.pdf" --grep "mo
 
 **KB증권 새 보고서**("KB 새 보고서 받아 와"): `C:\Python313\python.exe -X utf8 kb_reports.py get --days 7 --limit 40` → `… bundle --days 7`. 로그인·목록·새것만 받기를 스스로 하고, 갈래마다 글 묶음 md 를 `내 문서\my-skills-data\personal-claim-check\KB리서치` 에 만든다. 하루 9건쯤 올라온다. 목록만은 `list --days 7`, 고르기는 `--kind 산업/기업`·`--match 낱말`. 리서치 사이트의 주소 셋만 열고 주문 사이트는 열지 않는다. 보고서는 저작물이라 혼자 읽는 데만 쓰고 저장소·볼트에는 요지와 출처만 남긴다.
 
+**새 공개 보고서 받아 와**: `C:\Python313\python.exe -X utf8 open_reports.py get --days 30 --limit 60` → `… bundle --days 30`. 목록만은 `list --days 30`. PDF와 글 묶음, `목록.csv` 는 `내 문서\my-skills-data\personal-claim-check\공개보고서` 에 둔다. `report-hunting.md` 표의 자동 수집 가능 여부를 먼저 따른다. 막힌 곳은 건너뛰고 계속한다. 한국은행은 RSS·원문 링크만 모으고 PDF는 직접 링크에서 연다. 국제금융센터·한경·네이버·미래에셋·금융연구원은 손으로 본다. 내려받은 자료는 혼자 읽고, 저장소나 볼트에는 두지 않는다.
+
 ## 입력 / 출력
 - 입력: 영상 주소·분석가 이름, 또는 종목과 확인할 주장
 - 출력: 자막 전문(`<ID>.txt`), 화면 묶음(`slides/`), 가격·경제 자료(csv), 센 결과(화면), 확인 표

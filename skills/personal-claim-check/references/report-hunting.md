@@ -20,12 +20,14 @@
 - KB 리서치 뷰어의 `urlLink`는 원본 PDF 주소를 base64로 담을 수 있다. 디코딩한 주소와 각 리다이렉트 호스트를 확인한 뒤에만 받는다. (→ ISSUE-005)
 
 ## 찾아 둔 곳
-| 자료 | 어디 |
-|---|---|
-| AI 관련 논문·편지·보고서 원문 | `gwern.net/doc/ai/…` (연구자의 공개 자료실) |
-| 미국 투자설명서·연간보고서 | SEC EDGAR → [data-sources.md](data-sources.md) |
-| 한국 증권사 보고서(로그인 없음) | 한경 컨센서스 `consensus.hankyung.com`, 네이버 `finance.naver.com/research`, 미래에셋 `securities.miraeasset.com/bbs/board/message/list.do?categoryId=1521` |
-| KB증권 보고서(로그인) | `kb_reports.py` (→ [SKILL.md](../SKILL.md)) |
-| 한국은행 | 금융안정 `bok.or.kr/portal/bbs/P0000593/news.do?menuNo=200769`, 경제전망 `…/P0002359/news.do?menuNo=200443`(둘 다 RSS), 이슈노트 `…/main/contents.do?menuNo=200433`, 통화신용정책 `menuNo=200067` |
-| 한국 연구소 | 국제금융센터 `kcif.or.kr/report/reportList`(거의 매일), KDI `kdi.re.kr/research/reportList`, 자본시장연구원 `kcmi.re.kr/report/report_list`, 금융연구원 `kif.re.kr/kif4/publication/pub_list?mid=14` |
-| 투자자의 편지·글 | 버크셔 `berkshirehathaway.com/letters/letters.html`, 하워드 막스 `oaktreecapital.com/insights/memos`(1990년부터 모음 PDF), GMO `gmo.com/americas/research-library`, 모부신 `michaelmauboussin.com`, 다모다란 `pages.stern.nyu.edu/~adamodar`, 홍진채 글 `buffettclub.co.kr/article` |
+| 자료 | 어디 | 확인한 접근·자동 수집 |
+|---|---|---|
+| AI 관련 논문·편지·보고서 원문 | `gwern.net/doc/ai/…` (연구자의 공개 자료실) | 원문 주소를 건별 확인; 자동 수집 조건 확인 못 함 |
+| 미국 투자설명서·연간보고서 | SEC EDGAR → [data-sources.md](data-sources.md) | SEC 공개 자료; 이 도구에서는 수집하지 않음 |
+| 한국 증권사 보고서(로그인 없음) | 한경 컨센서스 `consensus.hankyung.com`, 네이버 `finance.naver.com/research`, 미래에셋 `securities.miraeasset.com/bbs/board/message/list.do?categoryId=1521` | 한경·네이버 robots.txt가 `/` 차단; 미래에셋 목록은 JavaScript 동작. 손으로 보기 |
+| KB증권 보고서(로그인) | `kb_reports.py` (→ [SKILL.md](../SKILL.md)) | 로그인 뒤 개인 열람; 다운로드 제한을 확인하고 받음 |
+| 한국은행 | 금융안정 `bok.or.kr/portal/bbs/P0000593/news.do?menuNo=200769`, 경제전망 `…/P0002359/news.do?menuNo=200443`, 통화신용정책 `…/B0000156/news.do?menuNo=200754`, 이슈노트 `…/main/contents.do?menuNo=200433` | `/portal/` robots 허용, 금융안정·경제전망·통화신용정책·조사연구 RSS 목록 수집. 저작권 방침상 PDF는 자동 받지 않고 원문 주소로 직접 열기 |
+| 한국 연구소 | 국제금융센터 `kcif.or.kr/report/reportList`, KDI `kdi.re.kr/research/reportList`, 자본시장연구원 `kcmi.re.kr/report/report_list`, 금융연구원 `kif.re.kr/kif4/publication/pub_list?mid=14` | KDI·자본시장연구원 목록과 공개 PDF 수집. 국제금융센터는 robots `Crawl-delay: 3600`; 금융연구원은 무료 개인회원 로그인 필요 — 손으로 보기 |
+| 투자자의 편지·글 | 버크셔 `berkshirehathaway.com/letters/letters.html`, 하워드 막스 `oaktreecapital.com/insights/memos`, GMO `gmo.com/americas/research-library`, 모부신 `michaelmauboussin.com`, 다모다란 `pages.stern.nyu.edu/~adamodar`, 홍진채 `buffettclub.co.kr/article` | 공개 페이지; 자동 수집 조건은 개별 확인 필요 |
+
+자동 수집 결과는 `open_reports.py` 를 쓴다. 사용법과 저장 위치는 [SKILL.md](../SKILL.md) '새 공개 보고서 받아 와'.

@@ -8,6 +8,7 @@
 이름을 기다리는 표지: phone.py covers               폰에서 가져와 번호 붙인 한 장(sheet.jpg)과 '번호 → id'(pending.json)를 만든다.
                       phone.py name <id> <제목>    녹음 목록에 있는 제목을 적어 준다. 등록은 앱이 한다.
 원본 여러 권 사진:   phone.py sheets              폰에서 원본을 집 PC 로 가져온다(폰에는 그대로 둔다).
+표지 자르기 살피기:  phone.py shots               찍은 원본·귀퉁이를 가져온다. 아이·방이 찍힐 수 있어 선생님께 여쭌 뒤에.
                       phone.py put [--send] [사진] AI 가 적은 사진.json 표지를 잘라 put.jpg 로 보고, --send 때만 폰에 넣는다.
 """
 import difflib
@@ -297,6 +298,30 @@ def sheets():
             print(f"  {name.name}")
 
 
+SHOT = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{3}\.(jpg|txt)\Z")
+
+
+def shots():
+    """표지를 찍은 원본과 귀퉁이(files/shots, 앱이 40장까지 둠)를 가져온다. 저절로 자르기를 고칠 때만."""
+    where = phone()
+    folder = data_dir("personal-storybook-reader", "shots")
+    new = 0
+    for name in names(where, "files/shots"):
+        if not SHOT.fullmatch(name) or (folder / name).exists():
+            continue
+        remote = f"files/shots/{name}"
+        size = read(where, "wc", "-c", remote).split()
+        raw = read(where, "cat", remote)
+        if not size or str(len(raw)).encode() != size[0]:
+            print(f"건너뜀: {name} — 크기가 다름")
+            continue
+        temp = folder / (name + ".tmp")
+        temp.write_bytes(raw)
+        temp.replace(folder / name)
+        new += 1
+    print(f"새로 가져옴 {new}개 → {folder}")
+
+
 def atomic_phone_file(where, path, data):
     """내용을 임시 파일에 보내 확인하고 원래 이름으로 바꾼다."""
     temp = path + ".tmp"
@@ -465,6 +490,8 @@ def main(argv):
         covers()
     elif command == "sheets":
         sheets()
+    elif command == "shots":
+        shots()
     elif command == "put":
         put(argv[1:])
     elif command == "name" and len(argv) > 2:

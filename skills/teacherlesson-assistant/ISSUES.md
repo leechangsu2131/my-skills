@@ -369,6 +369,10 @@
 
 ## 📌 백로그
 
+### ISSUE-새: main 의 CI 에서 `test_available_subjects_includes_no_lesson_subjects` 가 날짜 때문에 실패 (2026-12-30, claude-web-173 가 그림책 PR 에서 봄)
+- **상태**: 📌 백로그 — CI `check` 의 `tests (teacherlesson-assistant)` 가 `'soc-3' == 'soc-1'` 로 실패(main `b835cad2` 도). 시험 자료의 진도 칸이 12-28~31 인데 `available_subjects` 는 오늘부터의 첫 차시를 보아 날짜가 지나며 생김. 고치는 법: 그 시험에서 `today=date(2026, 12, 28)` 을 넘기기(사본에서 넣어 통과 확인 — 시험을 약하게 하는 것 아님). 이 실패가 있으면 `pr_queue.py --merge` 가 모든 PR 을 거절함
+- → 노하우: 없음
+
 ### ISSUE-228: main 의 CI 에서 `test_child_ends_when_parent_dies` 실패 (2026-12-27)
 - **상태**: 📌 백로그 — `tests/test_self_update.py` 가 GitHub CI 에서 `assert 7 is None` 으로 실패(main `2a045934`·PR #313 에서 확인). 원인은 확인 필요. 이 실패가 있으면 `pr_queue.py --merge` 가 거절할 수 있음
 - → 노하우: 없음

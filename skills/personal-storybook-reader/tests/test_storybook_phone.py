@@ -167,6 +167,19 @@ def test_sheets_skips_short_transfer(fake, capsys):
     assert not (folder / name).exists()
 
 
+def test_shots_pulls_originals_and_corners_once(fake, capsys):
+    fake.files["files/shots/20261230-120000-000.jpg"] = jpeg("red")
+    fake.files["files/shots/20261230-120000-000.txt"] = b"title=a\nhow=x\nauto=-\nused=-\n"
+    fake.files["files/shots/other.bin"] = b"x"
+    phone.main(["shots"])
+    folder = Path(phone.data_dir("personal-storybook-reader", "shots"))
+    assert sorted(p.name for p in folder.iterdir()) == ["20261230-120000-000.jpg", "20261230-120000-000.txt"]
+    assert (folder / "20261230-120000-000.jpg").read_bytes() == fake.files["files/shots/20261230-120000-000.jpg"]
+    assert "새로 가져옴 2개" in capsys.readouterr().out
+    phone.main(["shots"])
+    assert "새로 가져옴 0개" in capsys.readouterr().out
+
+
 def test_sheets_rotates_r90_clockwise_and_removes_exif(fake):
     from PIL import ImageDraw
 

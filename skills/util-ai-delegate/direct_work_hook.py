@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import time
+import shlex
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -71,65 +72,10 @@ def _target_repos(command: str, cwd: object) -> list[Path]:
     return list(dict.fromkeys(roots))
 
 
-def _merge_action(command: str) -> bool:
-    """Recognize merge execution, while leaving previews/help commands alone."""
-    lowered = command.casefold()
-    if re.search(r"\b(?:gh\s+pr\s+merge|glab\s+mr\s+merge|git\s+merge)\b", lowered):
-        return True
-    if re.search(r"\bforeman\.py\s+finish\b", lowered):
-        return not re.search(r"(?:^|\s)(?:--help|-h|--no-merge)(?:\s|$)", lowered)
-    return bool(re.search(r"\bmerge_requests?/[^\s]+/merge\b", lowered))
-
-
-def _executed_scripts(command: str, cwd: object) -> list[Path]:
-    """Return existing JS files passed as executable scripts, not files mentioned in prose."""
-    try:
-        base = Path(cwd).resolve() if isinstance(cwd, str) and cwd else Path.cwd()
-    except (OSError, ValueError):
-        base = Path.cwd()
-    scripts = []
-    # Node options may precede the entry point (including -r/--require).
-    for match in re.finditer(r"(?<![\w.-])(?:node|node\.exe)\s+(?P<args>[^\r\n;&|]*)", command, re.IGNORECASE):
-        args = match.group("args")
-        candidates = re.findall(r"(?:\"([^\"]+\.c?js)\"|'([^']+\.c?js)'|([^\s\"'<>]+\.c?js))", args, re.IGNORECASE)
-        for groups in candidates:
-            raw = next(value for value in groups if value)
-            # Preload modules are support files; look for the first JS positional argument.
-            if re.search(r"(?:^|\s)(?:-r|--require)(?:=|\s+)" + re.escape(raw) + r"(?:\s|$)", args):
-                continue
-            path = Path(raw)
-            if not path.is_absolute():
-                path = base / path
-            try:
-                if path.is_file() and path.suffix.casefold() in {".js", ".cjs"}:
-                    scripts.append(path.resolve())
-            except OSError:
-                pass
-    return list(dict.fromkeys(scripts))
-
-
-def _browser_test_action(command: str, cwd: object) -> bool:
-    """Detect executed browser/e2e scripts; file creation and textual mentions do not count."""
-    scripts = _executed_scripts(command, cwd)
-    if not scripts:
-        return False
-    for path in scripts:
-        try:
-            source = path.read_text(encoding="utf-8", errors="replace")[:200_000].casefold()
-        except OSError:
-            continue
-        if ("playwright" in source or "chromium.launch" in source or
-                "connect_over_cdp" in source or re.search(r"\bpage\.(?:goto|locator)\b", source)):
-            return True
-    return False
-
-
-def _direct_action(command: str, cwd: object) -> str | None:
-    # Ignore text bodies and message-writing commands; they describe commands without running them.
-    lines = command.splitlines()
-    kept = []
-    heredoc_end = None
-    for line in lines:
+def _split_commands(command: str) -> list[str]:
+    """Split shell text into command positions, preserving quoted arguments."""
+    lines, heredoc_end = [], None
+    for line in command.splitlines():
         if heredoc_end is not None:
             if line.strip() == heredoc_end:
                 heredoc_end = None
@@ -137,50 +83,170 @@ def _direct_action(command: str, cwd: object) -> str | None:
         marker = re.search(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", line)
         if marker:
             heredoc_end = marker.group(2)
-        stripped = line.lstrip()
-        if re.match(r"(?:echo|printf|write-output|write-host)\b", stripped, re.IGNORECASE):
+        lines.append(line)
+    text = "\n".join(lines)
+    parts, start, quote, escaped = [], 0, None, False
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in {"'", '"', '`'}:
+            quote = char
+        elif char in ";|&\n":
+            parts.append(text[start:i])
+            if text[i:i+2] in {"&&", "||"}:
+                i += 1
+            start = i + 1
+        i += 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _tokens(segment: str) -> list[str]:
+    try:
+        tokens = shlex.split(segment, posix=False)
+    except ValueError:
+        tokens = [token.strip("\"'") for token in re.findall(r'"[^"]*"|\'[^\']*\'|[^\s]+', segment)]
+    if tokens:
+        tokens[0] = tokens[0].lstrip("(")
+        tokens[-1] = tokens[-1].rstrip(")")
+    tokens = [token.strip("\"'") for token in tokens]
+    return [token for token in tokens if token]
+
+
+def _command_head(segment: str) -> list[str]:
+    tokens = _tokens(segment)
+    while tokens:
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
+            tokens.pop(0)
+        elif tokens[0].casefold() in {"timeout", "nohup", "command", "env", "exec"}:
+            tokens.pop(0)
+            while tokens and (tokens[0].startswith("-") or re.fullmatch(r"[0-9]+[smhd]?", tokens[0])):
+                tokens.pop(0)
+        else:
+            break
+    return tokens
+
+
+def _merge_action(command: str) -> bool:
+    """Recognize merge invocations, leaving git merge and prose alone."""
+    for segment in _split_commands(command):
+        tokens = _command_head(segment)
+        lowered = [token.casefold() for token in tokens]
+        if lowered[:3] in (["gh", "pr", "merge"], ["glab", "mr", "merge"]):
+            return True
+        foreman = next((i for i, token in enumerate(lowered) if token.endswith("foreman.py")), None)
+        if foreman is not None and len(lowered) > foreman + 1 and lowered[foreman + 1] == "finish":
+            if not any(arg in {"--help", "-h", "--no-merge"} for arg in lowered[foreman + 2:]):
+                return True
+        if len(lowered) >= 2 and lowered[0] in {"curl", "curl.exe"}:
+            if any(re.search(r"/merge_requests?/[^\s]+/merge(?:$|[?#])", arg) for arg in lowered[1:]):
+                return True
+    return False
+
+
+def _browser_test_action(command: str, cwd: object) -> bool:
+    """Detect browser tests from execution shape, including missing script files."""
+    try:
+        base = Path(cwd).resolve() if isinstance(cwd, str) and cwd else Path.cwd()
+    except (OSError, ValueError):
+        base = Path.cwd()
+    variables: dict[str, str] = {}
+    if re.search(r"\bnode(?:\.exe)?\b", command, re.IGNORECASE) and re.search(r"(?:NODE_PATH|node_path)", command, re.IGNORECASE) and re.search(r"e2e[/\\]node_modules|playwright", command, re.IGNORECASE):
+        return True
+    loop_values: dict[str, list[str]] = {}
+    for loop in re.finditer(r"\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;\n]+);\s*do\b", command, re.IGNORECASE):
+        loop_values[loop.group(1)] = _tokens(loop.group(2))
+    for name, values in loop_values.items():
+        if re.search(r"\bnode(?:\.exe)?\b", command, re.IGNORECASE) and re.search(r"(?:/|\\)\$" + re.escape(name) + r"\b", command):
+            if any(re.search(r"(?:test|spec|run_batch|matrix)", Path(value.casefold()).name) for value in values):
+                return True
+    for segment in _split_commands(command):
+        segment = re.sub(r"\bdo\s+", "", segment, count=1)
+        # Command substitutions execute their contents; ordinary quoted prose does not.
+        substitutions = re.findall(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)", segment)
+        if any(_browser_test_action(inner, base) for inner in substitutions):
+            return True
+        tokens = _command_head(segment)
+        if not tokens:
             continue
-        if re.match(r"git\s+commit\b", stripped, re.IGNORECASE):
+        assignment = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", segment.strip())
+        if segment.strip().casefold().startswith("export "):
+            exported = re.match(r"export\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)", segment.strip(), re.IGNORECASE)
+            if exported:
+                variables[exported.group(1)] = exported.group(2).strip("\"'")
             continue
-        kept.append(line)
-    executable_lines = []
-    for line in kept:
-        segments = []
-        start = 0
-        quote = None
-        escaped = False
-        index = 0
-        while index < len(line):
-            char = line[index]
-            if escaped:
-                escaped = False
-            elif char == "\\" and quote != "'":
-                escaped = True
-            elif quote:
-                if char == quote:
-                    quote = None
-            elif char in {"'", '"', '`'}:
-                quote = char
-            elif char == ";" or line[index:index + 2] in {"&&", "||"}:
-                segments.append(line[start:index])
-                if char != ";":
-                    index += 1
-                start = index + 1
-            index += 1
-        segments.append(line[start:])
-        for segment in segments:
-            stripped = segment.strip()
-            if re.match(r"(?:echo|printf|write-output|write-host)\b", stripped, re.IGNORECASE):
-                continue
-            if re.match(r"git\s+commit\b", stripped, re.IGNORECASE):
-                continue
-            executable_lines.append(segment)
-    executable = "\n".join(executable_lines)
-    if _merge_action(executable):
+        if assignment:
+            value = assignment.group(2).strip("\"'")
+            for name, stored in variables.items():
+                value = value.replace("$" + name, stored).replace("${" + name + "}", stored)
+            variables[assignment.group(1)] = value.replace("$USERPROFILE", str(Path.home()))
+            continue
+        if tokens[0].casefold() in {"cd", "set-location"} and len(tokens) > 1:
+            dest = tokens[1]
+            for name, stored in variables.items():
+                dest = dest.replace("$" + name, stored).replace("${" + name + "}", stored)
+            try:
+                base = (base / dest).resolve() if not Path(dest).is_absolute() else Path(dest).resolve()
+            except (OSError, ValueError):
+                pass
+            continue
+        executable = tokens[0].casefold()
+        if executable in {"grep", "rg", "cat", "sed", "ls", "git", "echo", "printf", "write-output", "write-host"}:
+            continue
+        expanded = []
+        for token in tokens:
+            for name, stored in variables.items():
+                token = token.replace("$" + name, stored).replace("${" + name + "}", stored)
+            expanded.append(token)
+        if executable in {"npx", "npx.cmd"} and len(expanded) > 2 and expanded[1:3] == ["playwright", "test"]:
+            return True
+        if executable not in {"node", "node.exe"}:
+            continue
+        script = next((arg for i, arg in enumerate(expanded[1:], 1)
+                       if not arg.startswith("-") and not (i > 1 and expanded[i-1] in {"-r", "--require"})
+                       and re.search(r"\.(?:c?js|mjs)$", arg, re.IGNORECASE)), None)
+        if script is None:
+            match = re.search(r"\bnode(?:\.exe)?\s+(?:(?:-r|--require)\s+(?:\"[^\"]+\"|'[^']+'|\S+)\s+)*(?:\"([^\"]+\.c?js)\"|'([^']+\.c?js)'|([^\s<>]+\.c?js))", segment, re.IGNORECASE)
+            if match:
+                script = next(group for group in match.groups() if group)
+        if script is None:
+            continue
+        loop_name = next((name for name in loop_values if "$" + name in script), None)
+        if loop_name:
+            for value in loop_values[loop_name]:
+                candidate = script.replace("$" + loop_name, value)
+                if re.search(r"(?:^|[/_.-])(?:test|spec|run_batch|matrix)(?:[/_.-]|$)", Path(candidate.casefold()).name):
+                    return True
+        normalized = script.replace("\\", "/").casefold()
+        filename = Path(normalized).name
+        if "e2e/" in normalized or re.search(r"(?:test|spec|run_batch|matrix)", filename) or re.search(r"/s\d+[/\\]", normalized):
+            return True
+        if re.search(r"(?:e2e[/\\]node_modules|playwright)", segment, re.IGNORECASE) and re.search(r"NODE_PATH|node_path", segment, re.IGNORECASE):
+            return True
+        path = Path(script)
+        if not path.is_absolute():
+            path = base / path
+        try:
+            if path.is_file():
+                source = path.read_text(encoding="utf-8", errors="replace")[:200_000].casefold()
+                if "playwright" in source or "chromium.launch" in source or "connect_over_cdp" in source or re.search(r"\bpage\.(?:goto|locator)\b", source):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def _direct_action(command: str, cwd: object) -> str | None:
+    if _merge_action(command):
         return "merge"
-    if _browser_test_action(executable, cwd):
-        return "test"
-    return None
+    return "test" if _browser_test_action(command, cwd) else None
 
 
 def _action_alert(session_id: str, action: str, state_dir: Path) -> str:

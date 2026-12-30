@@ -540,3 +540,114 @@ def test_disabled_button_is_blocked_not_unknown(monkeypatch):
     assert blocked(so.send, screen, so.CONFIRM) == "button_off"
     d.button.is_enabled = lambda: True
     assert so.send(screen, so.CONFIRM)["status"] == "sent"     # 다음에 maybe_sent 로 막히지 않음
+
+
+# ── 재검토: 이름 없는 방 제목·머리글·크롬 연결 ──
+
+def test_room_title_ignores_name_in_own_preview():
+    row = El("17\n학생A 학부모(별명)\n학생A 엄마입니다")
+    assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
+
+
+def test_own_room_preview_with_name_can_be_sent(monkeypatch):
+    d, screen = div_screen(monkeypatch)
+    row = d.kids[".profile-info-wrap"][0]
+    row.kids = {}
+    row.text = "17\n학생A 학부모(별명)\n학생A 엄마입니다"
+    so.fill(screen, "학생A", BODY)
+    assert so.send(screen, so.CONFIRM)["status"] == "sent"
+
+
+def test_other_household_preview_with_name_does_not_block_or_select():
+    target = El("21\n학생A 학부모(별명A)\n학생A 엄마입니다")
+    other = El("22\n학생B 학부모(별명B)\n학생A 엄마입니다")
+    rooms = so.Screen(Driver(kids={"ul li": [other, target]})).rooms()
+    titles = [title for title, _ in rooms]
+    assert titles == ["학생B 학부모(별명B)", "학생A 학부모(별명A)"]
+    assert titles[so.pick_room(titles, "학생A")] == "학생A 학부모(별명A)"
+
+
+def test_room_without_number_uses_first_line_as_title():
+    row = El("학생A 학부모(별명)\n미리보기")
+    assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
+
+
+def test_header_uses_one_visible_title_shaped_candidate_without_argument():
+    header = El("학생A 학부모 (별명)")
+    d = Driver(kids={"p.min-w-0.shrink.truncate.font-bold.text-leading-b1.text-text-default": [header]})
+    assert so.Screen(d).header() == "학생A 학부모 (별명)"
+
+
+def test_header_ignores_title_shaped_element_inside_ul():
+    header = El("학생A 학부모 (별명)", in_header=True)
+    header.find_elements = lambda by, selector: [header] if "ancestor-or-self::ul" in selector else []
+    d = Driver(kids={"p.min-w-0.shrink.truncate.font-bold.text-leading-b1.text-text-default": [header]})
+    assert so.Screen(d).header() == ""
+
+
+def test_header_two_title_candidates_block():
+    d = Driver(kids={"p.min-w-0.shrink.truncate.font-bold.text-leading-b1.text-text-default": [
+        El("학생A 학부모 (별명A)"), El("학생B 학부모 (별명B)")]})
+    assert blocked(so.Screen(d).header) == "header_candidates"
+
+
+class AttachDriver:
+    def __init__(self, hitalk_count=1):
+        self.window_handles = [f"CDwindow-t{i}" for i in range(hitalk_count)]
+        self.current_window_handle = "other"
+        self.switch_to = type("Switch", (), {"window": lambda self, handle: None})()
+        self.hitalk_count = hitalk_count
+
+    def execute_cdp_cmd(self, command, args):
+        return {"targetInfos": [
+            {"type": "page", "targetId": f"t{i}", "url": "https://app.hitalk.example/"}
+            for i in range(self.hitalk_count)
+        ]}
+
+
+class Connected:
+    def close(self):
+        pass
+
+
+def open_ports(monkeypatch, attach):
+    seen = []
+    monkeypatch.setattr(so.hs, "SELENIUM_IMPORT_ERROR", None)
+    monkeypatch.setattr(so, "remote_port", lambda: 9223)
+    monkeypatch.setattr(so.socket, "create_connection", lambda address, timeout: Connected())
+    def attached(port):
+        seen.append(port)
+        return attach(port)
+    monkeypatch.setattr(so.hs, "attach", attached)
+    return seen
+
+
+def test_attach_system_exit_on_9222_continues_to_9223(monkeypatch):
+    seen = open_ports(monkeypatch, lambda port: (_ for _ in ()).throw(SystemExit(1)) if port == 9222 else AttachDriver())
+    assert so.open_screen().d is not None
+    assert seen == [9222, 9223]
+
+
+def test_two_hitalk_tabs_on_9222_stop_without_trying_9223(monkeypatch):
+    seen = open_ports(monkeypatch, lambda port: AttachDriver(2))
+    assert blocked(so.open_screen) == "no_tab"
+    assert seen == [9222]
+
+
+def test_no_hitalk_tab_on_9222_continues_to_9223(monkeypatch):
+    seen = open_ports(monkeypatch, lambda port: AttachDriver(0) if port == 9222 else AttachDriver())
+    assert so.open_screen().d is not None
+    assert seen == [9222, 9223]
+
+
+def test_no_tabs_on_either_port_reports_both(monkeypatch):
+    seen = open_ports(monkeypatch, lambda port: AttachDriver(0))
+    error = blocked(so.open_screen)
+    assert error == "no_tab" and seen == [9222, 9223]
+
+
+def test_attach_stdout_does_not_mix_with_json(monkeypatch, capsys, quiet):
+    open_ports(monkeypatch, lambda port: (print("attach progress"), AttachDriver())[1])
+    code = so.main(["cancel"], screen_factory=so.open_screen)
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert code == 0 and len(lines) == 1 and json.loads(lines[0])["status"] == "cancelled"

@@ -1,5 +1,15 @@
 /* Main-world function injected by the extension service worker. */
 
+function isEligibleAbsenceWorkRow(row) {
+    return Boolean(row && (row.status === "접수대기"
+        || (row.status === "접수취소" && row.kind === "체험학습신청서" && ["미상신", "상신취소"].includes(row.approval_status))
+        || (row.status === "접수" && ["미상신", "상신취소"].includes(row.approval_status))));
+}
+
+function hasSubmittedApprovalCode(row) {
+    return Boolean(row && ["1", "4"].includes(row.approval_status_code));
+}
+
 async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches }) {
     const platform = window.cpr?.core?.Platform?.INSTANCE;
     if (!platform) return { ok: false, error: "NEIS 업무 화면이 열려 있지 않습니다." };
@@ -296,6 +306,7 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
             const endDate = date(valueAt(dataset, row, screen.endColumn)) || startDate;
             const status = text(valueAt(dataset, row, "eduActPrcsStsNm"), 30);
             const approvalStatus = text(valueAt(dataset, row, "atrzStsNm"), 30);
+            const approvalStatusCode = text(valueAt(dataset, row, "atrzStsCd"), 2);
             const namedClass = text(valueAt(dataset, row, "clsNm"), 24);
             const grade = text(valueAt(dataset, row, "grd"), 8);
             const classNo = text(valueAt(dataset, row, "clsNo"), 8);
@@ -314,6 +325,7 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
                 teacher_reason: absence ? exactText(valueAt(dataset, row, "shlOpiCn")) : "",
                 status,
                 approval_status: approvalStatus,
+                approval_status_code: approvalStatusCode,
             });
         }
         return { dataset, rows };
@@ -384,7 +396,7 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
         if (selectedRows.some((row) => row.kind !== batch.kind)) {
             throw new Error("NEIS 신청 유형이 저장 결재선에 연결된 유형과 달라 처리를 중단했습니다.");
         }
-        if (selectedRows.some((row) => !(row.status === "접수대기" || (row.status === "접수" && row.approval_status === "미상신")))) {
+        if (selectedRows.some((row) => !isEligibleAbsenceWorkRow(row))) {
             throw new Error(`${screen.label}: 선택한 신청의 처리 상태가 바뀌었습니다. 최신 목록을 다시 확인해 주세요.`);
         }
         if (absence && selectedRows.some((row) => !["01", "02", "03", "04"].includes(expectedCategoryCodeById.get(row.application_id)))) {
@@ -452,13 +464,13 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
             throw new Error(`선택한 ${screen.label} 상세 화면을 열지 못했습니다.`);
         }
 
-        for (const selected of selectedRows.filter((row) => row.status === "접수대기")) {
+        for (const selected of selectedRows.filter((row) => row.status === "접수대기" || row.status === "접수취소")) {
             if (appsFor(appId).length !== 1 || appsFor(detailAppId).length) {
                 throw new Error(`처리 도중 ${screen.label} 목록/상세 창이 바뀌거나 중복되어 나머지 처리를 멈췄습니다.`);
             }
             const current = getRows(instance);
             const row = current.rows.find((item) => item.application_id === selected.application_id);
-            if (!row || row.status !== "접수대기") throw new Error("접수 전 대상 상태가 바뀌어 나머지 처리를 중단했습니다.");
+            if (!row || row.status !== selected.status) throw new Error("접수 전 대상 상태가 바뀌어 나머지 처리를 중단했습니다.");
             assertNeisIdle("접수 전");
             stage = `${screen.label} 접수(${selected.start_date})`;
             const detail = await openDetailForSelected(selected, row);
@@ -467,7 +479,7 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
                 || detailRow.student !== selected.student
                 || detailRow.start_date !== selected.start_date
                 || detailRow.end_date !== selected.end_date
-                || detailRow.status !== "접수대기"
+                || detailRow.status !== selected.status
                 || detailRow.reason !== selected.reason) {
                 throw new Error("상세창의 학생·날짜·내용이 선택 목록과 달라 접수를 중단했습니다.");
             }
@@ -576,7 +588,7 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
                     && row.absence_category_code === expectedCategoryCodeById.get(row.application_id)
                     && row.teacher_reason === expectedTeacherReasonById.get(row.application_id)
                     && row.status === "접수"
-                    && row.approval_status === "미상신");
+                    && ["미상신", "상신취소"].includes(row.approval_status));
             if (eligibleForSubmission.length !== batch.applicationIds.length) {
                 throw new Error(`신청 유형 '${batch.kind}'의 선택 건이 모두 접수·미상신 상태가 아니어서 승인요청을 보내지 않았습니다.`);
             }
@@ -878,7 +890,7 @@ async function processSelectedAbsenceWorkOnNeis({ monthStart, monthEnd, batches 
             const verifiedRows = getRows(instance).rows;
             const submittedForBatch = eligibleForSubmission
                 .map((row) => verifiedRows.find((candidate) => candidate.application_id === row.application_id))
-                .filter((row) => row && row.kind === batch.kind && row.status === "접수" && row.approval_status && row.approval_status !== "미상신")
+                .filter((row) => row && row.kind === batch.kind && row.status === "접수" && hasSubmittedApprovalCode(row))
                 .map((row) => row.application_id);
             report.submittedIds.push(...submittedForBatch.map((id) => `${batch.kind}:${id}`));
             if (submittedForBatch.length !== eligibleForSubmission.length) {

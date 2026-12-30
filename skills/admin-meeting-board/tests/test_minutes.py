@@ -80,9 +80,9 @@ class MinutesTests(unittest.TestCase):
         self.assertIsNone(minutes._quote_time(chunk, "없는 문장"))
 
     def test_candidate_timestamp_is_replaced_with_quote_line_timestamp(self):
-        chunk = "[01:53:59] 행사 때는 전담 수업을 하지 않는 쪽으로 정리하겠습니다."
-        actual_time = minutes._quote_time(chunk, "행사 때는 전담 수업을 하지 않는 쪽으로 정리하겠습니다.")
-        self.assertEqual("01:53:59", actual_time)
+        chunk = "[01:10:20] 비 오는 날은 도서관을 열어 두는 쪽으로 정리하겠습니다."
+        actual_time = minutes._quote_time(chunk, "비 오는 날은 도서관을 열어 두는 쪽으로 정리하겠습니다.")
+        self.assertEqual("01:10:20", actual_time)
         self.assertNotEqual("00:01:53", actual_time)
 
     def test_range_timestamps_are_reviewed_and_sections_are_rebuilt_once(self):
@@ -173,7 +173,7 @@ class MinutesTests(unittest.TestCase):
         self.assertIn("[00:12:34] 일정이 정해졌다.", fixed)
 
     def test_fuzzy_transcript_is_not_inferred_and_unanimous_needs_clear_context(self):
-        candidate_prompt = minutes._candidate_prompt("[00:30:33] 말이 끊긴 전사", 1, 1)
+        candidate_prompt = minutes._candidate_prompt("[00:20:10] 말이 끊긴 전사", 1, 1)
         self.assertIn("뜻을 짐작하지 마세요", candidate_prompt)
         transcript = "[00:08:00] 제안입니다.\n[00:08:10] 좋습니다.\n[00:08:20] 다음 안건입니다."
         prompt, numbered = minutes._actionable_merge_prompt(
@@ -186,11 +186,11 @@ class MinutesTests(unittest.TestCase):
 
     def test_unclear_likely_decision_gets_confirmation_line_without_guessing(self):
         lines = minutes._unclear_confirmation_lines([
-            {"time":"00:30:33", "topic":"개학식·시업식 수업 시수", "likely_decision_or_followup":True},
+            {"time":"00:20:10", "topic":"도서관 여는 시간", "likely_decision_or_followup":True},
             {"time":"00:31:00", "topic":"다른 흐린 자리", "likely_decision_or_followup":False},
         ])
         self.assertEqual(1, len(lines))
-        self.assertIn("[00:30:33] 개학식·시업식 수업 시수: 무슨 이야기였고 결론이 잘 안 들림", lines[0])
+        self.assertIn("[00:20:10] 도서관 여는 시간: 무슨 이야기였고 결론이 잘 안 들림", lines[0])
 
     def test_incorrectly_fixed_decision_moves_to_confirmation(self):
         draft = "# 회의 정리\n\n## 정한 것\n- [00:00:08] 안건이 결정됐다.\n"

@@ -531,12 +531,71 @@ def test_open_screen_accepts_raw_or_prefixed_target_handle(monkeypatch, prefix):
     assert driver.switch_to.selected == prefix + "target123"
 
 
-def test_search_requires_one_exact_visible_hitalk_search_input():
-    right = El(tag="input", value="대화방 검색")
-    wrong = El(tag="input", value="다른 검색")
+class SearchInput(El):
+    """React 검색칸 모양: clear() 로는 값이 안 지워지고 Ctrl+A → Delete 로만 지워진다."""
+
+    def __init__(self, placeholder, value="", stuck=False):
+        super().__init__(tag="input", value=value)
+        self.placeholder, self.selected, self.stuck, self.cleared = placeholder, False, stuck, 0
+
+    def get_attribute(self, name):
+        if name == "placeholder":
+            return self.placeholder
+        if name == "value":
+            return self.value
+        return ""
+
+    def clear(self):
+        self.cleared += 1
+
+    def send_keys(self, key):
+        self.keys.append(key)
+        if key == "\ue009a":
+            self.selected = True
+        elif key == "\ue017":
+            if self.selected and not self.stuck:
+                self.value = ""
+            self.selected = False
+        else:
+            if self.selected and not self.stuck:
+                self.value = key
+            else:
+                self.value = (self.value or "") + key
+            self.selected = False
+
+
+def test_search_requires_one_exact_visible_hitalk_search_input(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    right = SearchInput("대화방 검색")
+    wrong = SearchInput("다른 검색")
     d = Driver(kids={"input[type='text']": [wrong, right]})
     assert so.Screen(d).search("학생A") is True
-    assert right.keys == ["학생A"] and wrong.keys == []
+    assert right.keys == ["\ue009a", "\ue017", "학생A"] and right.value == "학생A"
+    assert right.cleared == 0 and wrong.keys == []
+
+
+def test_search_replaces_previous_react_value_without_clear(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    box = SearchInput("이름, #태그 검색", value="이전학생")
+    d = Driver(kids={"input[type='text']": [box]})
+    assert so.Screen(d).search("다음학생") is True
+    assert box.cleared == 0 and box.value == "다음학생"
+    assert box.keys == ["\ue009a", "\ue017", "다음학생"]
+
+
+def test_search_stops_if_value_does_not_match_name(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    box = SearchInput("대화방 검색", value="이전학생", stuck=True)
+    d = Driver(kids={"input[type='text']": [box]})
+    assert so.Screen(d).search("다음학생") is False
+    assert box.value == "이전학생다음학생"
+
+
+def test_fill_blocks_as_no_search_when_search_value_mismatches(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    box = SearchInput("대화방 검색", value="이전학생", stuck=True)
+    d = Driver(kids={"input[type='text']": [box]})
+    assert blocked(so.fill, so.Screen(d), "다음학생", BODY) == "no_search"
 
 
 def test_search_stops_if_exact_search_input_is_ambiguous():

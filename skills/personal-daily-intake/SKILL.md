@@ -86,6 +86,7 @@ python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼�
 - 볼트 파일은 직접 커밋하지 않는다. 이창수의 Obsidian Git 자동 백업이 올린다(볼트 작업자 가이드).
 
 ## 고칠 때
+- `send_vault_job` 에서 `pythonw`로 부르는 작업자 프로세스에도 `CREATE_NO_WINDOW` 를 준다. 예약된 지식 모으기가 작업자 전달을 거칠 수 있다 (→ ISSUE-014).
 - 볼트 파일의 앞머리는 옵시디언에서 고쳐졌을 수 있다(여러 줄 목록, `false`). 속성을 덧쓸 때 그 모양도 읽고 있던 값은 남긴다 (→ ISSUE-013).
 - daily 는 두 길로 쓴다: `write_daily`(직접)와 `HANDOFF`(옵시디언 작업자). 앞머리 속성을 바꾸면 둘 다 고친다 (→ ISSUE-012).
 - 작업자에게 보내는 글은 `HANDOFF`·`handoff_text`. 새 대화 '까닭'(`--why`)에 '선생님 결정·판단'이 있으면 foreman 이 막는다("선생님 결정은 그 질문이 나온 대화로", util-worker-foreman ISSUE-034) → 까닭은 '총괄이 맡김 — …' (→ ISSUE-009).

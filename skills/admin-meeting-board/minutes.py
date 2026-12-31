@@ -221,12 +221,6 @@ def _seconds(stamp: str) -> int:
     raise ValueError(f"invalid timestamp: {stamp}")
 
 
-def _time_key(value: str) -> int:
-    """카드의 단일 시각 또는 범위에서 시작 시각을 읽는다."""
-    match = re.search(r"\d{1,2}:\d{2}(?::\d{2})?", value)
-    return _seconds(match.group(0)) if match else 0
-
-
 def _canonical_transcript(text: str) -> str:
     """전사 시각·화자 표기만 한 모양으로 바꾸고 발언 글자는 보존한다."""
     output = []
@@ -678,108 +672,6 @@ def _context(transcript: str, line: str) -> str:
                      if time and abs(_seconds(time) - target) <= 90)
 
 
-def _contexts_for_candidates(transcript: str, candidates: list[dict]) -> str:
-    """안건 카드의 후보 시각 범위를 합쳐 원문 문맥을 한 번만 만든다."""
-    targets = []
-    for candidate in candidates:
-        stamp = str(candidate.get("time") or "")
-        quote = str(candidate.get("quote") or candidate.get("content") or "")
-        if not re.fullmatch(r"\d{1,2}:\d{2}:\d{2}", stamp):
-            stamp = _quote_time(transcript, quote) or ""
-        if stamp:
-            targets.append(_seconds(stamp))
-    if not targets:
-        return "[전사 문맥을 찾지 못함]"
-    return "\n".join(f"[{stamp}] {body}" for stamp, body in _spoken_lines(transcript)
-                     if stamp and any(abs(_seconds(stamp) - target) <= 90 for target in targets)) or "[전사 문맥을 찾지 못함]"
-
-
-def _sync_minutes_decision_sections(folder: Path, cards: list[dict]) -> None:
-    """정리본의 확정·모인 두 절을 최종 카드 내용과 맞춘다."""
-    path = folder / "정리본.md"
-    if not path.is_file():
-        return
-    lines = path.read_text(encoding="utf-8-sig").splitlines()
-    replacements = {
-        "정한 것": [c for c in cards if c.get("status") == "decided"],
-        "모인 것": [c for c in cards if c.get("status") == "aligned"],
-    }
-    output = []
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        output.append(line)
-        if line.startswith("## ") and line[3:].strip() in replacements:
-            title = line[3:].strip()
-            index += 1
-            while index < len(lines) and not lines[index].startswith("## "):
-                index += 1
-            rows = replacements[title]
-            if rows:
-                for card in rows:
-                    stamp = str(card.get("time") or "시각 확인 필요")
-                    output.append(f"- [{stamp}] {card['topic']}: {card['content']}")
-            else:
-                output.append("- 없음")
-            continue
-        index += 1
-    path.write_text("\n".join(output).rstrip() + "\n", encoding="utf-8")
-
-
-def _verified_evidence(transcript: str, evidence: list[dict]) -> list[dict]:
-    verified = []
-    for item in evidence:
-        if not isinstance(item, dict):
-            continue
-        quote = str(item.get("quote") or "")
-        stamp = _quote_time(transcript, quote)
-        if not stamp:
-            continue
-        speaker = str(item.get("speaker") or "")
-        actual = next((body for time, body in _spoken_lines(transcript) if time == stamp and _norm(quote) in _norm(body)), "")
-        match = re.search(r"\b말한 사람\s*\d+\b|\b참석자\s*\d+\b", actual)
-        if speaker and match and speaker == match.group(0):
-            verified.append(item)
-    return verified
-
-
-def _first_checks(cards: list[dict]) -> list[dict]:
-    """미결 상태 중 확인 질문으로 적힌 카드만 확인 절에 둔다."""
-    return [c for c in cards if c.get("status") != "decided"
-            and str(c.get("check_message") or "").strip().endswith(("?", "？"))]
-
-
-def _silent_quotes_match(card: dict, by_id: dict[int, dict]) -> bool:
-    required = []
-    for candidate_id in card.get("ids", []):
-        candidate = by_id.get(candidate_id, {})
-        required.extend(str(candidate.get(field) or "") for field in
-                        ("proposal_quote", "question_quote", "transition_quote") if candidate.get(field))
-    evidence = {_norm(str(item.get("quote") or "")) for item in card.get("evidence", []) if isinstance(item, dict)}
-    return bool(required) and all(_norm(quote) in evidence for quote in required)
-
-
-def _task_rows(cards: list[dict], by_id: dict[int, dict], transcript: str) -> tuple[list[dict], list[str]]:
-    topic_by_id = {candidate_id: card["topic"] for card in cards for candidate_id in card.get("ids", [])}
-    rows, audit, seen = [], [], set()
-    for candidate_id, candidate in by_id.items():
-        if candidate.get("kind") != "할 일":
-            continue
-        quote = str(candidate.get("quote") or "")
-        stamp = _quote_time(transcript, quote)
-        if not stamp:
-            audit.append(f"후보 {candidate_id}번 할 일 인용을 전사에서 확인하지 못해 결과 글에서 제외")
-            continue
-        key = (_candidate_key(candidate), _norm(str(candidate.get("content") or "")))
-        if key in seen:
-            continue
-        seen.add(key)
-        rows.append({"id":candidate_id,"topic":topic_by_id.get(candidate_id,"안건 확인 필요"),
-                     "content":str(candidate.get("content") or quote),"who":str(candidate.get("who") or "담당 미정"),
-                     "when":str(candidate.get("when") or "기한 미정"),"time":stamp,"quote":quote})
-    return rows, audit
-
-
 def _apply_review(markdown: str, answer: str, dropped: list[dict] | None = None,
                   transcript: str = "") -> tuple[str, str]:
     rows = _timed_rows(markdown)
@@ -1083,12 +975,12 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
         final_path.write_text(final, encoding="utf-8")
         report_path.write_text(report, encoding="utf-8")
     if shared_root:
-        ensure_decisions(dest, delegate_fn or _delegate, draft_engine, silent_candidates=candidates)
+        ensure_decisions(dest, delegate_fn or _delegate, draft_engine)
         if name is None:
             dest = _title_folder(dest, final, delegate_fn or _delegate, draft_engine, source_digest)
         published = _publish_shared(dest, shared_root, source_digest)
         return published
-    ensure_decisions(dest, delegate_fn or _delegate, draft_engine, silent_candidates=candidates)
+    ensure_decisions(dest, delegate_fn or _delegate, draft_engine)
     if name is None:
         dest = _title_folder(dest, final, delegate_fn or _delegate, draft_engine, source_digest)
     return dest
@@ -1124,203 +1016,127 @@ def _title_folder(folder: Path, minutes_text: str, delegate_fn, engine: str, dig
     return target
 
 
-def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex", silent_candidates: list[dict] | None = None) -> Path:
-    """구간 후보를 번호로 묶고 안건 카드로 판정해 결과를 그린다."""
+def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex") -> Path:
+    """전사를 두 번 따로 정리하고, 두 글을 전사와 맞춰 합친다."""
     result, transcript_path = folder / "결정할 것.md", folder / "전사.txt"
-    if result.is_file() or not transcript_path.is_file(): return result
+    if result.is_file() or not transcript_path.is_file():
+        return result
     delegate_fn = delegate_fn or _delegate
     transcript = transcript_path.read_text(encoding="utf-8-sig")
-    date = re.match(r"(20\d{2}-\d{2}-\d{2})-(.*)", folder.name)
-    meeting_day_path = folder / "회의일.txt"
-    meeting_day = meeting_day_path.read_text(encoding="utf-8-sig").strip() if meeting_day_path.is_file() else ""
-    if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", meeting_day):
-        meeting_day = date.group(1) if date else "날짜 확인 필요"
-    heading = f"# 결정할 것 ({meeting_day} {(date.group(2).strip(' -') if date else folder.name) or '회의'})"
-    candidates = list(silent_candidates or [])
-    if silent_candidates is None:
-        paths = sorted((folder / "구간").glob("[0-9][0-9][0-9].json")) if (folder / "구간").is_dir() else []
-        for path in paths:
-            try: value = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError): continue
-            if isinstance(value, list): candidates.extend(x for x in value if isinstance(x, dict))
-    candidates.sort(key=lambda x: _seconds(str(x.get("time") or "00:00:00")))
-    for i, row in enumerate(candidates, 1): row["id"] = i
-    response_dir = folder / "카드응답"
+    date_match = re.match(r"(20\d{2}-\d{2}-\d{2})-(.*)", folder.name)
+    day_path = folder / "회의일.txt"
+    day = day_path.read_text(encoding="utf-8-sig").strip() if day_path.is_file() else ""
+    if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", day):
+        day = date_match.group(1) if date_match else "날짜 확인 필요"
+    name = date_match.group(2).strip(" -") if date_match else folder.name
+    name = re.sub(r"^PR350-(?:\d+차[a-z]-)?", "", name, flags=re.I).strip(" -") or "회의"
+    if name in {"전체", "셋이서"}:
+        name += " 회의"
+    heading = f"# 결정할 것 ({day} {name})"
+    response_dir = folder / "결정응답"
     response_dir.mkdir(parents=True, exist_ok=True)
+    titles = ("이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것", "의견이 갈린 것", "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것")
+    rules = """아래는 학교 회의 전사 전체다. 파일이나 명령을 쓰지 말고 처음부터 끝까지 읽어, 회의에 못 온 동료가 쓸 '결정할 것' 글을 한국어 Markdown으로 쓴다. 이상한 전사 낱말은 그럴듯하게 바꾸지 말고 그대로 두거나 '(전사 표기)'라고 덧붙인다.
 
-    def ask(prompt, saved_name: str, retry: bool = True):
-        saved = response_dir / saved_name
-        if saved.is_file():
-            try:
-                return json.loads(saved.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                pass
-        try:
-            raw = delegate_fn(prompt, engine)
-        except Exception:
-            if retry:
-                return ask(prompt, saved_name, retry=False)
-            raise
-        try:
-            value = json.loads(raw)
-            value = value if isinstance(value, dict) else {}
-        except (TypeError, json.JSONDecodeError):
-            m = re.search(r"\{.*\}", str(raw), re.S)
-            try:
-                value = json.loads(m.group()) if m else {}
-            except (TypeError, json.JSONDecodeError):
-                value = {}
-        if not value and retry:
-            return ask(prompt, saved_name, retry=False)
-        saved.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return value if isinstance(value, dict) else {}
-    if not candidates:
-        result.write_text(heading + "\n\n" + "\n\n".join("## " + title + "\n- 없음" for title in ("이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것", "의견이 갈린 것", "이야기만 나온 것")) + "\n", encoding="utf-8"); return result
-    gp = "후보를 같은 안건끼리 묶으세요. 전부 정확히 한 번씩. 안건 아닌 진행 말·소개·전사 깨짐은 까닭과 함께 not_topics. JSON {\"groups\":[{\"topic\":\"안건\",\"ids\":[1]}],\"not_topics\":[{\"id\":2,\"reason\":\"까닭\"}]}\n" + json.dumps([{k:row.get(k, "") for k in ("id","kind","content","time","quote","proposal_quote","question_quote","transition_quote")} for row in candidates], ensure_ascii=False)
-    gp = "파일을 열거나 명령을 쓰지 말고 아래 글만 보고 JSON 으로 답한다.\n" + gp
-    grouped = ask(gp, "묶기.json"); groups = grouped.get("groups", []) if isinstance(grouped, dict) else []; excluded = grouped.get("not_topics", []) if isinstance(grouped, dict) else []
-    def count_ids(gs, ns):
-        counts = {}
-        for row in gs:
-            for i in row.get("ids", []) if isinstance(row, dict) else []: counts[i] = counts.get(i, 0) + 1
-        for row in ns:
-            if isinstance(row, dict): counts[row.get("id")] = counts.get(row.get("id"), 0) + 1
-        return counts
-    expected = set(range(1, len(candidates) + 1)); counts = count_ids(groups, excluded); missing = [i for i in expected if counts.get(i, 0) == 0]
-    audit = []
-    if missing:
-        retry_prompt = "파일을 열거나 명령을 쓰지 말고 아래 글만 보고 JSON 으로 답한다.\n빠진 번호만 다시 묶으세요. JSON {\"groups\":[{\"topic\":\"안건\",\"ids\":[1]}],\"not_topics\":[{\"id\":2,\"reason\":\"까닭\"}]}\n" + json.dumps([candidates[i-1] for i in missing], ensure_ascii=False)
-        retry = ask(retry_prompt, "묶기-빠진번호.json")
-        groups += retry.get("groups", []); excluded += retry.get("not_topics", [])
-    # 묶기 답이 겹친 번호는 먼저 나온 안건에만 남긴다.
-    assigned_group_ids = set()
-    clean_groups = []
-    for group in groups:
-        if not isinstance(group, dict):
+다음 여섯 절을 이 순서로 쓴다:
+## 이미 정한 것 — 진행자가 그렇게 하기로 명시적으로 정리한 것만. 둘 이상이 찬성했을 뿐이면 여기에 두지 않는다.
+## 말없이 넘어간 것 (사람마다 다르게 알 수 있음) — 구체적인 안을 내고 의견을 물었는데 찬반이나 결정 없이 다음으로 넘어간 경우만. 부탁·알림 요청은 제외. 안건마다 있었던 일, 정해졌다고 볼 점, 아직이라고 볼 점, 확인할 말을 쓴다.
+## 뜻이 모인 것 — 둘 이상이 같은 뜻으로 찬성하고 반대가 없을 때. 표 열은 안건 | 모인 뜻 | 아직 비어 있는 것 | 시각.
+## 의견이 갈린 것 — 가·나·다는 서로 함께 할 수 없는 구체적 안이어야 한다. '정한다', '확인한 뒤 정한다'는 안이 아니다. 한 사람 안만 있으면 갈림이 아니다. 장소·숫자 기준이 부딪치면 갈림이다. 자리에 없는 사람의 생각을 전한 것은 갈림이 아니라 비어 있는 것이다.
+## 이야기만 나오고 안이 없는 것 — 정할 거리는 있으나 구체적인 안이 없는 경우.
+## 먼저 확인하면 결정이 쉬워지는 것 — 이미 정해졌는지, 가능한지, 며칠인지 같은 사실 확인만 쓴다. 할 일 목록이 아니다.
+
+한 안건은 한 절에만 둔다. 시각은 전사에 있는 것만 쓴다. 사람 평가·개인 사정·험담·진행 말은 뺀다. 내부 메모나 채점 설명 없이 완성 글만 답한다. 4,000자 안쪽."""
+    prompt = f"{rules}\n\n제목: {heading}\n\n<전사>\n{transcript}\n</전사>\n"
+
+    def saved_call(filename: str, request: str) -> str:
+        path = response_dir / filename
+        if path.is_file() and path.read_text(encoding="utf-8").strip():
+            return path.read_text(encoding="utf-8").strip()
+        answer = str(delegate_fn(request, engine) or "").strip()
+        path.write_text(answer, encoding="utf-8")
+        if not answer:
+            path.unlink(missing_ok=True)
+            answer = str(delegate_fn(request, engine) or "").strip()
+            path.write_text(answer, encoding="utf-8")
+        return answer
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        fa = pool.submit(saved_call, "독립-A.md", prompt)
+        fb = pool.submit(saved_call, "독립-B.md", prompt)
+        a, b = fa.result(), fb.result()
+    merge_prompt = (f"{rules}\n\n두 사람이 서로 모르게 쓴 글 A와 B가 있다. 전사 전체를 다시 읽고 대조해 하나로 완성한다. "
+                    "한쪽에만 있거나 두 글 모두 빠뜨린 안건도 전사에서 찾는다. 같은 안건은 한 절에만 둔다.\n\n"
+                    f"<글 A>\n{a}\n</글 A>\n<글 B>\n{b}\n</글 B>\n<전사>\n{transcript}\n</전사>\n제목: {heading}\n")
+    merged = saved_call("합친-초안.md", merge_prompt)
+
+    def problems(text: str) -> list[str]:
+        bad = []
+        found = re.findall(r"^## (.+?)\s*$", text, re.M)
+        if any(title not in found for title in titles):
+            bad.append("여섯 절")
+        stamps = re.findall(r"(?<!\d)(\d{1,2}:\d{2}:\d{2})(?!\d)", text)
+        known = {_seconds(t) for t, _ in _spoken_lines(transcript) if t}
+        if any(not known or _seconds(s) < min(known) or _seconds(s) > max(known) for s in stamps):
+            bad.append("전사 범위 밖 시각")
+        for title in titles[:4]:
+            marker = f"## {title}"
+            body = text.split(marker, 1)[1].split("\n## ", 1)[0] if marker in text else ""
+            if body.strip() and "없음" not in body and not re.search(r"(?<!\d)\d{1,2}:\d{2}:\d{2}(?!\d)", body):
+                bad.append(f"{title} 시각")
+        if len(text) > 4000:
+            bad.append("4,000자 초과")
+        if re.search(r"(내부 메모|채점|검토자 메모|초안 A|초안 B)", text, re.I):
+            bad.append("내부 메모")
+        return list(dict.fromkeys(bad))
+
+    bad = problems(merged)
+    if bad:
+        repair = merge_prompt + f"\n검사에서 어긋난 항목: {', '.join(bad)}. 해당 항목을 고쳐 완성 글 전체를 반환한다.\n현재 글:\n{merged}\n"
+        fixed = str(delegate_fn(repair, engine) or "").strip()
+        if fixed:
+            (response_dir / "합친-수정.md").write_text(fixed, encoding="utf-8")
+            merged = fixed
+        bad = problems(merged)
+    if not merged:
+        merged = heading + "\n\n" + "\n\n".join(f"## {title}\n- 없음" for title in titles)
+        bad = ["응답 비어 있음"]
+    merged = re.sub(r"^# .*$", heading, merged, count=1, flags=re.M) if merged.startswith("# ") else heading + "\n\n" + merged
+    if bad:
+        audit = folder / "점검.md"
+        old = audit.read_text(encoding="utf-8") if audit.is_file() else "# 점검\n"
+        audit.write_text(old.rstrip() + "\n\n## 결정할 것 자동 점검\n" + "\n".join("- " + x for x in bad) + "\n", encoding="utf-8")
+    result.write_text(merged.rstrip() + "\n", encoding="utf-8")
+    _sync_plain_decision_sections(folder, merged)
+    return result
+
+
+def _decision_section(markdown: str, title: str) -> str | None:
+    match = re.search(rf"^## {re.escape(title)}\s*$([\s\S]*?)(?=^## |\Z)", markdown, re.M)
+    return match.group(1).strip() if match else None
+
+
+def _sync_plain_decision_sections(folder: Path, decisions: str) -> None:
+    path = folder / "정리본.md"
+    if not path.is_file():
+        return
+    lines = path.read_text(encoding="utf-8-sig").splitlines()
+    replacements = {"정한 것": _decision_section(decisions, "이미 정한 것"),
+                    "말없이 넘어간 것": _decision_section(decisions, "말없이 넘어간 것 (사람마다 다르게 알 수 있음)")}
+    output, index = [], 0
+    while index < len(lines):
+        line = lines[index]
+        output.append(line)
+        key = next((k for k in replacements if line.startswith("## ") and line[3:].strip().startswith(k)), None)
+        if key:
+            index += 1
+            while index < len(lines) and not lines[index].startswith("## "):
+                index += 1
+            body = replacements[key]
+            output.extend(body.splitlines() if body else ["- 없음"])
             continue
-        ids = [i for i in group.get("ids", []) if i in expected and i not in assigned_group_ids]
-        if ids:
-            clean_groups.append({**group, "ids": ids})
-            assigned_group_ids.update(ids)
-    groups = clean_groups
-    excluded_ids = set()
-    clean_excluded = []
-    for row in excluded:
-        if isinstance(row, dict) and row.get("id") in expected and row["id"] not in assigned_group_ids and row["id"] not in excluded_ids:
-            clean_excluded.append(row); excluded_ids.add(row["id"])
-    excluded = clean_excluded
-    counts = count_ids(groups, excluded); by_id = {x["id"]:x for x in candidates}
-    for i in expected:
-        if counts.get(i) != 1: excluded.append({"id":i,"reason":"두 번 확인해도 번호가 빠짐"}); audit.append(f"후보 {i}번 누락: 안건 아님으로 기록")
-    for row in excluded:
-        if isinstance(row, dict): audit.append(f"후보 {row.get('id')} 안건 아님: {row.get('reason','까닭 없음')}")
-    cards=[]
-    batches=[]
-    for start in range(0, len(groups), 5):
-        batch=[]
-        for g in groups[start:start+5]:
-            src=[]
-            group_candidates=[by_id[i] for i in g.get("ids",[]) if i in by_id]
-            for c in group_candidates:
-                src.append({"id":c["id"],"candidate":{k:c.get(k, "") for k in ("kind","content","time","quote","proposal_quote","question_quote","transition_quote")}})
-            batch.append({"topic":g.get("topic",""),"ids":g.get("ids",[]),"sources":src,"transcript":_contexts_for_candidates(transcript, group_candidates)})
-        batches.append(batch)
-    def card_batch(index, batch):
-        prompt=("파일을 열거나 명령을 쓰지 말고 아래 글만 보고 JSON 으로 답한다.\n안건마다 카드 하나. 뒤의 진행자 정리가 앞말보다 우선. 상태 decided/aligned/silent/divided/discussion. 정함=진행자가 명시적으로 정리·확정하거나 구체적인 운영을 단정형으로 마무리한 말, 질문형·조건부 제안·상충 근거는 discussion. 모임=서로 다른 참석자 둘 이상이 같은 뜻을 밝히고 진행자가 받는 말이나 다음 진행으로 확인, silent=제안 후 반대 없이 전환했지만 결정·찬성 없음, 갈림=함께 할 수 없는 안 둘 이상(한 사람 소개는 아님), 나머지 이야기만. 모인 것으로 쓰려면 facilitator_ack_quote에 진행자가 받아 정리한 정확한 인용을 반드시 적으세요. 그런 인용이 없으면 discussion입니다. 인용은 전사와 정확히 맞아야 하고 말한 사람도 전사에서 확인하세요. 말없이 넘어간 것은 제안·질문(있으면)·전환 인용을 각각 대조하세요. check_message는 비어 있는 것 가운데 회의 글만으로 답을 확정할 수 있는 구체적인 질문만 쓰고, 없으면 빈 문자열입니다. JSON {\"cards\":[{\"ids\":[1],\"topic\":\"명사구\",\"status\":\"discussion\",\"content\":\"한 줄\",\"open\":\"\",\"time\":\"\",\"evidence\":[{\"quote\":\"인용\",\"speaker\":\"말한 사람 1\"}],\"facilitator_ack_quote\":\"진행자의 확인 인용 또는 빈 문자열\",\"options\":[{\"text\":\"안\",\"quote\":\"인용\",\"speaker\":\"말한 사람 1\"}],\"check_message\":\"확인 질문 또는 빈 문자열\",\"established_basis\":\"이 안건의 말로\",\"not_established_basis\":\"이 안건의 말로\"}]}\n" + json.dumps(batch,ensure_ascii=False))
-        name=f"카드-{index+1:03}.json"
-        return ask(prompt,name).get("cards",[])
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        futures=[pool.submit(card_batch,index,batch) for index,batch in enumerate(batches)]
-        for future in futures:
-            cards.extend(x for x in future.result() if isinstance(x,dict))
-    assigned={i for c in cards for i in c.get("ids",[]) if isinstance(i,int)}; missing=[i for i in expected if counts.get(i)==1 and i not in assigned]
-    if missing:
-        retry_rows=[by_id[i] for i in missing]
-        retry_prompt="파일을 열거나 명령을 쓰지 말고 아래 글만 보고 JSON 으로 답한다.\n다음 후보 번호만 카드를 작성하세요. 각 카드의 전사 문맥은 후보 시각 또는 인용으로 찾으세요. JSON {\"cards\":[{\"ids\":[1],\"topic\":\"안건\",\"status\":\"discussion\",\"content\":\"한 줄\"}]}\n"+json.dumps([{"candidate":r,"transcript":_contexts_for_candidates(transcript,[r])} for r in retry_rows],ensure_ascii=False)
-        retry=ask(retry_prompt,"카드-빠진번호.json"); cards += retry.get("cards",[])
-    used=set(); cleaned=[]
-    for c in cards:
-        ids=[i for i in c.get("ids",[]) if i in expected and i not in used]
-        if not ids: continue
-        used.update(ids); c["ids"]=ids; c["topic"]=str(c.get("topic") or "안건 이름 확인 필요"); c["content"]=str(c.get("content") or "")
-        if c.get("status") not in {"decided","aligned","silent","divided","discussion"}: c["status"]="discussion"
-        c["evidence"]=_verified_evidence(transcript,c.get("evidence",[]))
-        c["options"]=_verified_evidence(transcript,c.get("options",[]))
-        if c["status"] == "aligned" and len({x.get("speaker") for x in c["evidence"]}) < 2:
-            c["status"] = "discussion"
-        ack_quote=str(c.get("facilitator_ack_quote") or "")
-        if c["status"] == "aligned" and not _quote_time(transcript,ack_quote):
-            c["status"] = "discussion"
-        if c["status"] == "silent" and (len(c["evidence"]) < 2 or not _silent_quotes_match(c, by_id)):
-            c["status"] = "discussion"
-        cleaned.append(c)
-    grouped_ids={i for group in groups for i in group.get("ids",[]) if i in expected}
-    for i in grouped_ids-used: audit.append(f"후보 {i}번 카드 판정 실패: 결과 글에서는 빼고 확인 필요로 남김")
-    # 묶음 경계에서 이름만 달라진 안건을 한 번 비교해 같은 카드로 합친다.
-    if cleaned:
-        names=[{"index":i,"topic":c["topic"]} for i,c in enumerate(cleaned)]
-        reconcile_prompt="파일을 열거나 명령을 쓰지 말고 아래 글만 보고 JSON 으로 답한다.\n안건 이름만 비교해 같은 구체적 쟁점이나 결정인 카드끼리 합치세요. 비슷한 큰 주제라도 이름에 나온 서로 다른 세부 쟁점·날짜·운영 방식이면 합치지 않습니다. 확신이 없으면 각각 둡니다. 각 index는 정확히 한 번. JSON {\"groups\":[[0,1],[2]]}\n"+json.dumps(names,ensure_ascii=False)
-        reconciled=ask(reconcile_prompt,"안건이름-비교.json").get("groups",[])
-        used_indexes=set(); reconciled_cards=[]
-        for indexes in reconciled:
-            indexes=[i for i in indexes if isinstance(i,int) and 0<=i<len(cleaned) and i not in used_indexes]
-            if not indexes: continue
-            used_indexes.update(indexes)
-            members=[cleaned[i] for i in indexes]
-            if len(members)==1:
-                reconciled_cards.append(members[0]); continue
-            latest=max(members,key=lambda c:_time_key(str(c.get("time") or "")))
-            merged={**latest,"ids":list(dict.fromkeys(i for item in members for i in item["ids"]))}
-            reconciled_cards.append(merged)
-        reconciled_cards.extend(c for i,c in enumerate(cleaned) if i not in used_indexes)
-        cleaned=reconciled_cards
-    unique={}
-    for c in cleaned:
-        k=_norm(c["topic"])
-        if k not in unique:
-            unique[k]=c
-        else:
-            previous=unique[k]
-            latest=max((previous,c),key=lambda item:_time_key(str(item.get("time") or "")))
-            latest["ids"]=list(dict.fromkeys(previous["ids"]+c["ids"]))
-            unique[k]=latest
-    _sync_minutes_decision_sections(folder, list(unique.values()))
-    tasks, task_audit = _task_rows(list(unique.values()), by_id, transcript)
-    audit.extend(task_audit)
-    labels={"decided":"이미 정한 것","silent":"말없이 넘어간 것 (사람마다 다르게 알 수 있음)","aligned":"뜻이 모인 것","divided":"의견이 갈린 것","discussion":"이야기만 나온 것"}; out=[heading,""]
-    for status,title in labels.items():
-        rows=[c for c in unique.values() if c["status"]==status]; out.append("## "+title)
-        if status=="aligned":
-            out += ["| 안건 | 모인 뜻 | 아직 비어 있는 것 | 시각 |","|---|---|---|---|"]
-            if rows:
-                out += [f"| {c['topic']} | {c['content']} | {c.get('open') or '없음'} | {c.get('time','')} |" for c in rows]
-            else:
-                out.append("| 없음 | | | |")
-        elif status=="divided":
-            for c in rows:
-                out.append(f"- {c['topic']}: {c['content']}"); out += [f"  - {'가나다라마바사아자차카타파하'[i]} {x['text']}" for i,x in enumerate(c["options"])]
-        elif status=="silent":
-            for c in rows: out += [f"### {c['topic']} ({c.get('time','')})",f"- 있었던 일: {' / '.join(x['quote'] for x in c['evidence'])}",f"- 정해졌다고 볼 만한 점: {c.get('established_basis','')}",f"- 아직이라고 볼 만한 점: {c.get('not_established_basis','')}",f"- 확인할 말: {c.get('check_message','')}"]
-        else: out += [f"- [{c.get('time','')}] {c['topic']}: {c['content']}" for c in rows]
-        if not rows and status!="aligned": out.append("- 없음")
-        out.append("")
-    out.append("## 할 일")
-    if tasks:
-        out.extend(f"- [{task['time']}] {task['content']} (안건: {task['topic']}; 담당: {task['who']}; 때: {task['when']}) — 근거: {task['quote']}" for task in tasks)
-    else:
-        out.append("- 없음")
-    out.append("")
-    checks=_first_checks(list(unique.values()))
-    out += ["## 먼저 확인하면 결정이 쉬워지는 것", ""]
-    out.extend(f"- {c['topic']}: {c.get('check_message') or c.get('open')}" for c in checks)
-    if not checks: out.append("- 없음")
-    out.append("")
-    audit += [f"전체 후보 {len(expected)}개, 카드 {len(unique)}개, 안건 아님 {len(excluded)}개.",
-              f"번호 분류 {sum(1 for i in expected if counts.get(i)==1)}/{len(expected)}개, 카드 판정 {len(used)}/{len(grouped_ids)}개."]
-    ap=folder/"점검.md"; old=ap.read_text(encoding="utf-8") if ap.is_file() else "# 점검\n"
-    prior=old.split("\n## 안건 카드 점검",1)[0].rstrip()
-    ap.write_text(prior+"\n\n## 안건 카드 점검\n"+"\n".join("- "+x for x in audit)+"\n",encoding="utf-8")
-    result.write_text("\n".join(out).rstrip()+"\n",encoding="utf-8"); return result
+        index += 1
+    path.write_text("\n".join(output).rstrip() + "\n", encoding="utf-8")
 
 
 def main(argv=None) -> int:

@@ -5,6 +5,7 @@ import importlib.util
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "minutes.py"
 SPEC = importlib.util.spec_from_file_location("admin_meeting_minutes", SCRIPT)
@@ -38,7 +39,7 @@ class MinutesTests(unittest.TestCase):
         result = (output / "정리본.md").read_text(encoding="utf-8")
         self.assertIn("확인 필요한 것", result)
         self.assertIn("[확인 필요]", result)
-        self.assertEqual(5, len(calls))
+        self.assertEqual(10, len(calls))
         self.assertTrue((output / "구간" / "001.json").exists())
 
     def test_chunk_overlap_keeps_transcript_at_boundaries(self):
@@ -46,6 +47,50 @@ class MinutesTests(unittest.TestCase):
         parts = minutes._chunks(text)
         self.assertEqual(2, len(parts))
         self.assertTrue("00:12:00" in parts[0] and "00:12:00" in parts[1])
+
+    def test_three_timestamp_shapes_canonicalize_to_same_chunks_without_changing_words(self):
+        variants = [
+            "[00:15] 참석자 1: 같은 발언입니다.\n[12:00] 참석자 2: 마지막 발언입니다.",
+            "[00:00:15] 참석자 1: 같은 발언입니다.\n[00:12:00] 참석자 2: 마지막 발언입니다.",
+            "[00:00:15] 말한 사람 1: 같은 발언입니다.\n[00:12:00] 말한 사람 2: 마지막 발언입니다.",
+        ]
+        normalized = [minutes._canonical_transcript(value) for value in variants]
+        self.assertEqual(1, len({len(minutes._chunks(value)) for value in normalized}))
+        self.assertEqual("[00:00:15] 말한 사람 1: 같은 발언입니다.\n[00:12:00] 말한 사람 2: 마지막 발언입니다.", normalized[0])
+        self.assertEqual(normalized[0], normalized[2])
+
+    def test_short_minute_timestamp_becomes_canonical_hour_minute_second(self):
+        self.assertEqual("[00:00:15] 말한 사람 1: 그대로 둔 말\n",
+                         minutes._canonical_transcript("[00:15] 참석자 1: 그대로 둔 말\n"))
+        self.assertEqual("[01:02:03] 말한 사람 2: 한 시간을 넘긴 말",
+                         minutes._canonical_transcript("[1:02:03] 참석자 2: 한 시간을 넘긴 말"))
+
+    def test_run_saves_canonical_transcript_without_changing_body_or_edge_lines(self):
+        source = self.root / "legacy.txt"
+        source_text = "\n[00:15] 참석자 1: 앞 공백 보존 \n[00:20] 참석자 2: 끝 공백 보존  \n\n"
+        source.write_text(source_text, encoding="utf-8")
+        def fake(prompt, _engine):
+            if 'JSON 배열만 반환하세요' in prompt:
+                return '[]'
+            if '정함·이의 없이 넘어감·할 일 후보' in prompt:
+                return '{"minutes":"# 회의 정리","used_ids":[],"dropped_ids":[]}'
+            if '미결 후보를 안건별' in prompt:
+                return '{"minutes":""}'
+            return '[]'
+        with patch.object(minutes, "_shared_minutes_root", return_value=None):
+            folder = minutes.run(source, name="시험", delegate_fn=fake, data_root=self.root / "run")
+        saved = (folder / "전사.txt").read_text(encoding="utf-8")
+        self.assertEqual("\n[00:00:15] 말한 사람 1: 앞 공백 보존 \n[00:00:20] 말한 사람 2: 끝 공백 보존  \n\n",
+                         saved)
+
+    def test_long_unstamped_transcript_stops_instead_of_silently_using_one_chunk(self):
+        with self.assertRaisesRegex(ValueError, "긴 전사"):
+            minutes._chunks("글" * 13000)
+
+
+
+
+
 
     def test_saved_chunk_is_reused_after_later_chunk_failure(self):
         long_source = self.root / "long.txt"
@@ -112,6 +157,15 @@ class MinutesTests(unittest.TestCase):
         audio_dest.mkdir(parents=True)
         (audio_dest / "source.sha256").write_text(audio_digest)
         self.assertEqual(audio_dest, minutes._minutes_dir(named, None, out, audio_digest))
+        renamed_dest = out / "minutes" / "2026-12-29-제목이-바뀐-회의"
+        renamed_dest.mkdir()
+        (renamed_dest / "source.sha256").write_text("c" * 64)
+        complete_dest = out / "minutes" / "2026-12-29-제목이-바뀐-완성본"
+        complete_dest.mkdir()
+        (complete_dest / "source.sha256").write_text("c" * 64)
+        for filename in ("정리본.md", "결정할 것.md", "점검.md"):
+            (complete_dest / filename).write_text("", encoding="utf-8")
+        self.assertEqual(complete_dest, minutes._minutes_dir(named, None, out, "c" * 64))
 
     def test_transcription_end_gap_continues_but_exception_stops(self):
         audio = self.root / "회의.wav"
@@ -268,6 +322,20 @@ class MinutesTests(unittest.TestCase):
         self.assertEqual(2, len([line for line in result.splitlines() if line.startswith("- ")]))
         self.assertIn("안건 5~8", result)
 
+
+    def test_automatic_folder_uses_short_title_from_minutes(self):
+        folder = self.root / "out" / "minutes" / "2026-12-30-meeting"
+        folder.mkdir(parents=True)
+        (folder / "source.sha256").write_text("a" * 64, encoding="utf-8")
+        prompts = []
+        def title(prompt, _engine):
+            prompts.append(prompt)
+            return "Agenda review"
+        result = minutes._title_folder(folder, "# Meeting\n", title, "test", "a" * 64)
+        self.assertEqual("2026-12-30-Agenda-review", result.name)
+        self.assertEqual(1, len(prompts))
+        self.assertIn("Meeting", prompts[0])
+
     def test_shared_result_is_published_then_reused_by_other_pc(self):
         shared = self.root / "drive" / "회의판"
         shared.mkdir(parents=True)
@@ -320,8 +388,13 @@ class MinutesTests(unittest.TestCase):
         (completed / "점검.md").write_text("# checked", encoding="utf-8")
         original_root = minutes._shared_minutes_root
         minutes._shared_minutes_root = lambda: shared
+        empty_decisions = "# 결정할 것 (날짜 확인 필요 회의)\n\n" + "\n\n".join(
+            f"## {title}\n- 없음" for title in (
+                "이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것",
+                "의견이 갈린 것", "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"))
         try:
-            result = minutes.run(audio, transcribe_fn=lambda *_: self.fail("same hash must skip transcription"))
+            result = minutes.run(audio, transcribe_fn=lambda *_: self.fail("same hash must skip transcription"),
+                                 delegate_fn=lambda *_: empty_decisions)
             self.assertEqual(completed, result)
         finally:
             minutes._shared_minutes_root = original_root
@@ -385,5 +458,22 @@ class MinutesTests(unittest.TestCase):
             minutes.skill_env.data_dir = original_data_dir
 
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_three_timestamp_shapes_normalize_to_same_chunks_without_text_loss(self):
+        forms = [
+            "[00:15] 참석자 1: alpha\n[16:15] 참석자 2: beta\n",
+            "[1:02:03] 참석자 1: alpha\n[1:18:03] 참석자 2: beta\n",
+            "[00:00:15] 말한 사람 1: alpha\n[00:16:15] 말한 사람 2: beta\n",
+        ]
+        normalized = [minutes._canonical_transcript(value) for value in forms]
+        self.assertEqual(normalized[0], normalized[2])
+        self.assertEqual(2, len(minutes._chunks(normalized[0])))
+        self.assertEqual(2, len(minutes._chunks(normalized[1])))
+        self.assertEqual([2, 2, 2], [len(x.splitlines()) for x in normalized])
+        self.assertIn("alpha", normalized[0])
+        self.assertIn("beta", normalized[0])
+
+    def test_long_transcript_without_usable_timestamps_stops(self):
+        with self.assertRaisesRegex(ValueError, "시각을 하나도 찾지 못했어요"):
+            minutes._chunks("말 " * 3000)
+        with self.assertRaisesRegex(ValueError, "구간 시각을 제대로 찾지 못했어요"):
+            minutes._chunks("[00:00:00] " + "말 " * 3500 + "\n[00:01:00] 끝")

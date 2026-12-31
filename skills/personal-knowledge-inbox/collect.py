@@ -810,6 +810,7 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
 
 
 def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> None:
+    meeting_minutes_on = cfg("MEETING_MINUTES", "0").lower() in {"1", "true", "yes", "on"}
     engine = cfg("AUDIO", "clova").lower()
     kakao, *extra = audio_dirs()
     for d in extra:
@@ -827,6 +828,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
             continue
         it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기",
                       size=a.stat().st_size, recorded=recorded_on(a, [kakao, *extra]))
+        if meeting_minutes_on:
+            it["minutes_eligible"] = True
         st["files"][file_key(a)] = it["no"]
         log(f"새 녹음: {a.name}")
         if engine == "whisper":
@@ -835,6 +838,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         copy = recorder_copy(src)
         it = add_item(st, kind="녹음", source=copy.name, path=str(copy), title=src.stem, status="클로바 대기",
                       size=copy.stat().st_size, recorded=datetime.fromtimestamp(src.stat().st_mtime).strftime("%Y-%m-%d"))
+        if meeting_minutes_on:
+            it["minutes_eligible"] = True
         st["files"][file_key(src)] = it["no"]
         log(f"새 녹음(Windows 녹음기): {src.name}")
         if engine == "whisper":
@@ -867,7 +872,10 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         if it and it.get("transcript"):  # 이미 받아쓴 글이 있는 녹음(클로바에서 자동으로 가져옴 등)
             continue
         src = copy_source(t)
+        is_new = it is None
         it = it or add_item(st, kind="녹음", source=t.name, title=t.stem)
+        if is_new and meeting_minutes_on:
+            it["minutes_eligible"] = True
         it.update(transcript=str(src), status="요약 대기")
         st["files"][file_key(t)] = it["no"]
         log(f"클로바 받아쓰기: {t.name}")
@@ -902,6 +910,147 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         save_state(st)
 
     auto_inbox(st, log)  # 준비된 것은 모두 00_Inbox 로 — 거르기·옮기기는 인박스에서
+
+    # 회의록 작업은 볼트·하루기록·Keep 작업이 모두 끝난 뒤 시도한다.
+    if meeting_minutes_on:
+        save_state(st)
+        for it in st["items"]:
+            if (it.get("kind") != "녹음" or it.get("hint") or not it.get("minutes_eligible")
+                    or it.get("note_kind") != "회의" or it.get("minutes_status") == "완료"
+                    or it.get("minutes_status") == "중단"):
+                continue
+            if int(it.get("minutes_attempts", 0)) >= 3:
+                it["minutes_status"] = "중단"
+                continue
+            try:
+                if not it.get("transcript") or not Path(it["transcript"]).is_file():
+                    raise FileNotFoundError("회의 전사본을 찾을 수 없어요.")
+                audio = Path(it.get("path", ""))
+                source_hash = hashlib.sha256(audio.read_bytes()).hexdigest() if audio.is_file() else None
+                minutes_mod = _load_minutes_module()
+                folder = minutes_mod.run(Path(it["transcript"]), source_hash=source_hash)
+                it["minutes_status"] = "완료"
+                it["minutes_path"] = str(folder)
+                it.pop("minutes_error", None)
+                try:
+                    _update_meeting_index(minutes_mod, folder, it)
+                except (OSError, UnicodeError) as index_error:
+                    # 목록 파일 문제는 완료된 정리 작업을 다시 돌릴 이유가 아니다.
+                    log(f"  회의 목록 갱신 실패(정리는 완료): {str(index_error)[:120]}")
+                log(f"  회의 정리 완료: {folder.name}")
+            except Exception as exc:  # noqa: BLE001 — 회의 정리 실패가 prep 결과를 되돌리지 않게
+                it["minutes_attempts"] = int(it.get("minutes_attempts", 0)) + 1
+                it["minutes_error"] = str(exc)[:500]
+                it["minutes_status"] = "중단" if it["minutes_attempts"] >= 3 else "다음 실행 재시도"
+                try:
+                    minutes_mod = _load_minutes_module()
+                    folder = Path(it.get("minutes_path") or (minutes_mod._shared_minutes_root() / "minutes" /
+                                   f"{it.get('recorded','날짜 확인 필요')}-{it.get('title','회의')}"))
+                    _update_meeting_index(minutes_mod, folder, it, failure=it["minutes_error"],
+                                          stopped=it["minutes_status"] == "중단")
+                except Exception:
+                    pass
+                log(f"  회의 정리 실패({it.get('source','')}), {it['minutes_attempts']}/3: {str(exc)[:120]}")
+            finally:
+                save_state(st)
+
+
+def _load_minutes_module():
+    import importlib.util
+    path = SKILLS / "admin-meeting-board" / "minutes.py"
+    spec = importlib.util.spec_from_file_location("inbox_meeting_minutes", path)
+    if not spec or not spec.loader:
+        raise RuntimeError("회의 정리 기능을 불러오지 못했어요.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = "", stopped: bool = False) -> None:
+    root = minutes_mod._shared_minutes_root()
+    if not root:
+        return
+    index = root / "회의 목록.md"
+    entries: dict[str, tuple[str, str]] = {}
+    if index.is_file():
+        raw = index.read_bytes()
+        for encoding in ("utf-8-sig", "cp949"):
+            try:
+                previous = raw.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            previous = ""
+        for line in previous.splitlines():
+            match = re.match(r"- \[(.*?)\] (.*?) — (.*?) — (.*)$", line)
+            if match:
+                day, title, status, summary = match.groups()
+                entries[title] = (day, line)
+    minutes_root = root / "minutes"
+    folders = [p for p in minutes_root.iterdir() if p.is_dir()] if minutes_root.is_dir() else []
+    if folder.is_dir() and folder not in folders:
+        folders.append(folder)
+    folders.sort(key=lambda p: p.resolve() == folder.resolve())
+    for found in folders:
+        hash_file = found / "source.sha256"
+        digest = hash_file.read_text(encoding="utf-8").strip() if hash_file.is_file() else ""
+        key = digest if re.fullmatch(r"[0-9a-f]{64}", digest) else found.name
+        entries.pop(found.name, None)
+        decision_file = found / "결정할 것.md"
+        counts = {"모인 것": 0, "고를 것": 0, "확인할 것": 0, "말없이 넘어간 것": 0}
+        section = ""
+        table_header_seen = False
+        if decision_file.is_file():
+            raw = decision_file.read_bytes()
+            try:
+                decision_text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                decision_text = raw.decode("cp949", "replace")
+            decision_lines = decision_text.splitlines()
+            has_silent_headings = any(row.startswith("### ") for row in decision_lines)
+            has_disagreement_headings = any(re.match(r"\*\*[^*]+\*\*", row) for row in decision_lines)
+            has_consensus_table = any(row.startswith("|") for row in decision_lines)
+            for line in decision_lines:
+                if line.startswith("## "):
+                    section = line[3:].strip()
+                    table_header_seen = False
+                elif line.startswith("|"):
+                    if re.match(r"\|[-:\s|]+\|$", line):
+                        continue
+                    if section.startswith("뜻이 모인 것"):
+                        if not table_header_seen:
+                            table_header_seen = True
+                            continue
+                        counts["모인 것"] += 1
+                elif line.startswith("- ") or re.match(r"^\d+\. ", line):
+                    content = line[2:] if line.startswith("- ") else re.sub(r"^\d+\. ", "", line)
+                    if content.strip().rstrip(".") == "없음":
+                        continue
+                    if section.startswith("뜻이 모인 것") and not has_consensus_table:
+                        counts["모인 것"] += 1
+                    elif section.startswith("의견이 갈린 것") and not has_disagreement_headings:
+                        counts["고를 것"] += 1
+                    elif section.startswith(("이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것")):
+                        counts["확인할 것"] += 1
+                    elif section.startswith("말없이 넘어간 것") and not has_silent_headings:
+                        counts["말없이 넘어간 것"] += 1
+                elif line.startswith("### ") and section.startswith("말없이 넘어간 것"):
+                    counts["말없이 넘어간 것"] += 1
+                elif re.match(r"\*\*[^*]+\*\*", line) and section.startswith("의견이 갈린 것"):
+                    counts["고를 것"] += 1
+        if found.resolve() == folder.resolve() and failure:
+            status = f"멈춤 ({failure})" if stopped else "다음 21:00 에 이어서"
+        elif (found / "정리본.md").is_file() and decision_file.is_file():
+            status = "완료"
+        else:
+            status = "다음 21:00 에 이어서"
+        day = found.name[:10] if re.match(r"20\d{2}-\d{2}-\d{2}", found.name) else str(item.get("recorded") or "날짜 확인 필요")
+        summary = (f"모인 것 {counts['모인 것']} · 고를 것 {counts['고를 것']} · "
+                   f"확인할 것 {counts['확인할 것']} · 말없이 넘어간 것 {counts['말없이 넘어간 것']}")
+        entries[key] = (day, f"- [{day}] {found.name} — {status} — {summary}")
+    rows = [value[1] for _, value in sorted(entries.items(), key=lambda pair: pair[1][0], reverse=True)]
+    index.write_text("# 회의 목록\n\n" + "\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
 
 
 def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:

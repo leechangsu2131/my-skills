@@ -221,9 +221,121 @@ def test_oversized_result_returns_all_unaccounted_lines_instead_of_stopping(tmp_
     result = minutes.run(source, name="case", data_root=out, delegate_fn=delegate)
     final = (result / "정리본.md").read_text(encoding="utf-8")
     report = (result / "점검.md").read_text(encoding="utf-8")
-    assert len(merge_calls) == 5
+    assert len(merge_calls) == 9  # 새 독립 작성·합치기·누락 절 검사 호출 포함
     assert len(final) > 3000
     assert "번호가 확인된 줄을 보존" in report
+
+
+def test_decisions_two_independent_drafts_then_merge_and_resume(tmp_path: Path):
+    folder = tmp_path / "2026-12-31-PR350-5차a-전체"
+    folder.mkdir()
+    (folder / "회의일.txt").write_text("2026-12-29\n", encoding="utf-8")
+    (folder / "전사.txt").write_text("[00:01:00] 회의를 시작했다.\n[00:02:00] 다음 회의는 월요일로 정했다.\n", encoding="utf-8")
+    calls = []
+    complete = "# 임의 제목\n\n" + "\n\n".join(f"## {title}\n- 없음" for title in (
+        "이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것", "의견이 갈린 것",
+        "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"))
+    def delegate(prompt, _engine):
+        calls.append(prompt)
+        return complete
+    minutes.ensure_decisions(folder, delegate)
+    output = (folder / "결정할 것.md").read_text(encoding="utf-8")
+    assert len(calls) == 3
+    assert output.startswith("# 결정할 것 (2026-12-29 전체 회의)")
+    assert len(list((folder / "결정응답").glob("독립-*.md"))) == 2
+    assert "PR350" not in output
+    assert "## 먼저 확인하면 결정이 쉬워지는 것" in output
+    assert all(title in minutes.DECISION_RULES for title in (
+        "이미 정한 것", "말없이 넘어간 것", "뜻이 모인 것", "의견이 갈린 것",
+        "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"))
+    assert "### 안건 이름 (시각)" in minutes.DECISION_RULES
+    assert all(f"- {label}:" in minutes.DECISION_RULES for label in (
+        "있었던 일", "정해졌다고 볼 만한 점", "아직이라고 볼 만한 점", "확인할 말"))
+    assert "<글 A>" in calls[2] and "<글 B>" in calls[2]
+    assert "<전사>" in calls[2] and "다음 회의는 월요일로 정했다." in calls[2]
+
+
+def test_decision_draft_saved_before_interruption_and_reused(tmp_path: Path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "전사.txt").write_text("[00:00:01] 시작.\n", encoding="utf-8")
+    complete = "# 결정할 것 (날짜 회의)\n\n" + "\n\n".join(f"## {title}\n- 없음" for title in (
+        "이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것", "의견이 갈린 것",
+        "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"))
+    first_calls = []
+    def interrupted(prompt, _engine):
+        first_calls.append(prompt)
+        if len(first_calls) == 1:
+            return complete
+        raise RuntimeError("simulated interruption")
+    try:
+        minutes.ensure_decisions(folder, interrupted)
+    except RuntimeError:
+        pass
+    assert len(list((folder / "결정응답").glob("독립-*.md"))) == 1
+    resumed = []
+    minutes.ensure_decisions(folder, lambda prompt, _engine: resumed.append(prompt) or complete)
+    assert len(resumed) == 2  # 저장된 독립 초안 하나는 다시 부르지 않는다
+
+
+def test_missing_decision_section_gets_one_repair_call(tmp_path: Path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "전사.txt").write_text("[00:00:01] 시작.\n", encoding="utf-8")
+    titles = ("이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것", "의견이 갈린 것",
+              "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것")
+    good = "# 임시\n\n" + "\n\n".join(f"## {title}\n- 없음" for title in titles)
+    short = "# 임시\n\n" + "\n\n".join(f"## {title}\n- 없음" for title in titles[:-1])
+    calls = []
+    def delegate(prompt, _engine):
+        calls.append(prompt)
+        return short if "<글 A>" in prompt and "현재 글:" not in prompt else good
+    minutes.ensure_decisions(folder, delegate)
+    assert len(calls) == 4
+    assert "## 먼저 확인하면 결정이 쉬워지는 것" in (folder / "결정할 것.md").read_text(encoding="utf-8")
+
+
+def test_delegate_from_pythonw_uses_python_and_hides_child_window(tmp_path: Path, monkeypatch):
+    calls = []
+    class Result:
+        returncode, stdout, stderr = 0, "answer", ""
+    def runner(command, **kwargs):
+        calls.append((command, kwargs))
+        return Result()
+    monkeypatch.setattr(minutes.sys, "executable", r"C:\Python313\pythonw.exe")
+    monkeypatch.setattr(minutes.skill_env, "data_dir", lambda _skill=None: tmp_path)
+    monkeypatch.setattr(minutes.os, "name", "nt")
+    assert minutes._delegate("prompt", "codex", runner=runner) == "answer"
+    assert calls[0][0][0].endswith("python.exe")
+    assert calls[0][1]["creationflags"] == getattr(minutes.subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def test_decisions_repairs_time_missing_from_transcript_and_syncs_two_sections(tmp_path: Path):
+    folder = tmp_path / "meeting"
+    folder.mkdir()
+    (folder / "전사.txt").write_text("[00:01:00] 진행자가 월요일로 정했다.\n[00:10:00] 마친다.\n", encoding="utf-8")
+    (folder / "정리본.md").write_text(
+        "## 정한 것\n- 오래된 정리\n## 말없이 넘어간 것\n- 오래된 침묵\n## 남은 것\n- 유지\n", encoding="utf-8")
+    titles = ("이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것", "의견이 갈린 것",
+              "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것")
+    invalid = "# 결정할 것 (날짜 회의)\n\n## 이미 정한 것\n- [00:09:00] 잘못된 시각\n\n" + "\n\n".join(f"## {t}\n- 없음" for t in titles[1:])
+    valid = invalid.replace("00:09:00", "00:01:00")
+    calls = []
+    def delegate(prompt, _engine):
+        calls.append(prompt)
+        if "현재 글" in prompt:
+            return valid
+        if "<글 A>" in prompt:
+            return invalid
+        return valid
+    minutes.ensure_decisions(folder, delegate)
+    result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+    assert len(calls) == 4
+    assert "[00:01:00]" in result
+    assert "[00:09:00]" not in result
+    synced = (folder / "정리본.md").read_text(encoding="utf-8")
+    assert "[00:01:00]" in synced and "오래된 침묵" not in synced
+    assert "## 남은 것\n- 유지" in synced
 
 
 def test_line_without_reference_never_borrows_another_candidates_time():

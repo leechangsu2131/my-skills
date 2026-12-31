@@ -157,4 +157,4 @@ python send_one.py cancel
 - 방 제목은 `이름 학부모(별명)`, 머리글은 `이름 학부모 (별명)`. 글 칸은 contenteditable DIV (→ ISSUE-001)
 - DIV 칸: 값만 바꾸면 '보내기'가 안 켜진다 → `execCommand` 로 한 줄씩 + `insertLineBreak`. 칸의 글은 `document.body.innerText` 에 섞이므로 '보냄' 확인에서 뺀다 (→ ISSUE-001)
 - 가짜 화면은 실제 모양(별명·DIV 칸·꺼지는 단추)으로. 늘 `blocked` 면 조건을 느슨하게 하기 전에 실제 글자를 먼저 본다 (→ ISSUE-001)
-- `send_one.py` 는 9222를 먼저, `config.json` `remote_port`를 다음으로 찾고 이미 열린 하이톡 탭만 고른다. 새 목록은 하위 `li` 없는 잎만 행으로 보고 번호 줄을 건너뛴 첫 줄을 제목으로 쓴다. 머리글은 인자 없이 읽고, 목록 바깥에서 보이는 방 제목 모양 후보가 하나일 때만 받는다. 시험은 저장소 맨 위 `tests/` 에도 있다. 고치기 전에 `grep -rl <파일이름> tests skills` 로 찾아 먼저 돌린다. `python -m pytest -q tests/test_send_one.py` . 실제 화면 뒤에서 가려진 채 보내기 동작은 확인 필요 (2026-12-30, → ISSUE-001)
+- `send_one.py` 는 9222를 먼저, `config.json` `remote_port`를 다음으로 찾고 이미 열린 하이톡 탭만 고른다. 잎 `li` 행에서 `span.font-bold.text-text-default` 제목 요소가 하나일 때만 그 요소를 읽는다. 요소가 없거나 여럿이면 제목을 짐작하지 않고, 그 행 어디에든 찾는 이름이 있으면 `unsure` 로 멈춘다. 목록의 마지막 대화 미리보기는 제목으로 쓰지 않는다. 시험은 저장소 맨 위 `tests/` 에도 있다. 고치기 전에 `grep -rl <파일이름> tests skills` 로 찾아 먼저 돌린다. `python -m pytest -q tests/test_send_one.py` . 실제 화면 뒤에서 가려진 채 보내기 동작은 확인 필요 (→ ISSUE-001)

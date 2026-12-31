@@ -87,6 +87,9 @@ def classify(title: str, name: str) -> str:
 
     목록 모양은 「이름 학부모(별명)」(2026-12-29 학교 PC). '학부모'에 붙은 괄호만 별명으로 보고 떼고 본다
     (띄어 쓴 괄호는 모르는 모양). 별명이 다른 학부모 둘은 둘 다 parent 라 pick_room 이 고르지 않는다."""
+    if isinstance(title, UnknownTitle):
+        # 제목 요소를 정하지 못한 행에서는 미리보기까지 포함해 이름이 보이면 멈춥니다.
+        return "unsure" if squash(name) in squash(title.row_text) else "other"
     t = " ".join((title or "").split())
     t = re.sub(rf"({PARENT}|학생)\((?:[^()]|\([^()]*\))*\)$", r"\1", t)      # 짝이 맞는 괄호 하나만
     n = re.escape(name)
@@ -117,6 +120,14 @@ def pick_room(titles: list[str], name: str) -> int:
 
 # ──────────────────────────── 화면 ────────────────────────────
 
+class UnknownTitle(str):
+    """목록 행에서 제목 요소를 유일하게 찾지 못했을 때의 안전한 표식."""
+
+    def __new__(cls, row_text: str):
+        obj = super().__new__(cls, "")
+        obj.row_text = row_text
+        return obj
+
 class Screen:
     """하이톡 화면. 선택자는 hitalk_sender.py 와 dom_selectors.json 에 있는 것만 쓴다."""
 
@@ -146,14 +157,25 @@ class Screen:
         for row in self._rows():
             title = " ".join(self._text(row, ".name").split())
             if not title:
-                lines = [" ".join(line.split()) for line in row.text.splitlines() if line.strip()]
-                lines = [line for line in lines if not re.fullmatch(r"\d+", line)]
-                title = lines[0] if lines else ""
+                titles = [el for el in row.find_elements(CSS, "span.font-bold.text-text-default")
+                          if el.is_displayed() and el.text.strip()]
+                title = " ".join(titles[0].text.split()) if len(titles) == 1 else UnknownTitle(row.text)
             out.append((title, row))
         return out
 
     def search(self, name: str) -> bool:
-        return hs.search_student(self.d, name)
+        # 이 스킬은 화면에 보이는 정확한 HiTalk 검색칸 하나만 사용합니다.
+        inputs = [el for el in self.d.find_elements(CSS, "input[type='text']")
+                  if el.is_displayed() and el.get_attribute("placeholder") in
+                  ("대화방 검색", "이름, #태그 검색")]
+        if len(inputs) != 1:
+            return False
+        box = inputs[0]
+        box.click()
+        box.clear()
+        box.send_keys(name)
+        time.sleep(1.5)
+        return True
 
     def open(self, row) -> None:
         self.d.execute_script("arguments[0].scrollIntoView({block:'center'});", row)
@@ -472,8 +494,10 @@ def open_screen() -> Screen:
             if not tabs:
                 attempts.append(f"{port}: 하이톡 탭 없음")
                 continue
-            handle = "CDwindow-" + tabs[0]["targetId"]
-            if handle not in driver.window_handles:
+            target_id = tabs[0]["targetId"]
+            handles = driver.window_handles
+            handle = next((h for h in handles if h in (target_id, "CDwindow-" + target_id)), None)
+            if handle is None:
                 attempts.append(f"{port}: 하이톡 탭 핸들을 찾지 못함")
                 continue
             if driver.current_window_handle != handle:

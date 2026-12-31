@@ -42,6 +42,7 @@ input,select{width:100%;border:1px solid var(--border);border-radius:8px;backgro
     <div class="top">
       <div>
         <h1>{{ student_id }} 채점 상세</h1>
+        <p class="meta">교사가 확인해 저장한 점수는 마킹본 생성 때 그대로 사용합니다.</p>
         <div class="meta">총점 {{ submission.total_score or 0 }} / {{ submission.total_points or 0 }} · 검토 필요 {{ submission.needs_review_count or 0 }}문항</div>
         <div style="margin-top:8px">
           <a class="btn btn-ghost" href="/api/answers/view" target="_blank" style="font-size:11px">📄 원본 정답지 보기</a>

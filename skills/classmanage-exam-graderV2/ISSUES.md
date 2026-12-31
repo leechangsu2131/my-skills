@@ -25,6 +25,16 @@ _없음_
 
 ## 🟢 해결됨
 
+### ISSUE-4: 채점 표시에서 교사 확인 점수 재계산 (2027-01-01)
+- **상태**: 🟢 해결 (2027-01-01)
+- **증상**: 채점 표시에서 교사 확인 점수 재계산.
+- **원인**: 마킹 경로의 재채점이 교사 확인 문항 상태를 건너뛰지 않았음.
+- **해결/조치**: review_status=approved 문항의 저장 점수·정오를 보존하고 총점에 합산한다. 자동 채점은 정수·소수점 배점을 유지한다. 가짜 제출물 회귀 시험 통과.
+- **관련 파일**: `src/submission_store.py, src/grader.py, tests/test_teacher_review_persistence.py, README.md, webapp/templates/grading_student.html, SKILL.md`
+- **종류**: 점수 정확성
+- **노하우**: → 노하우: SKILL.md '고칠 때'
+
+
 ### ISSUE-001: 시험지로 보이는 PDF 2개가 공개 저장소에 올라가 있음 (2026-11-25)
 - **상태**: 🟢 해결 (2026-11-26, 교사 지시 "빼자" — 브랜치 fix/untrack-tracked-outputs)
 - **증상**: `python tools/build_catalog.py --check` 의 새 경고(T24)가 `data/raw_pdfs/` 아래 PDF 1개와 `data_test/artifacts/gemini_review_packets/` 아래 PDF 1개가 git 에 추적된다고 알림.

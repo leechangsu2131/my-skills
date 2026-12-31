@@ -1,8 +1,10 @@
+import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from submission_store import score_submission
+from submission_store import score_project_submissions, score_submission
 
 
 def test_teacher_confirmed_points_and_total_survive_rescore():
@@ -80,3 +82,20 @@ def test_unreviewed_half_point_item_is_scored_normally():
     score_submission(submission, [{"page": 1, "number": 1, "answer": "A", "points": 2.5}])
     assert submission["items"][0]["points_possible"] == 2.5
     assert submission["items"][0]["points_earned"] == 2.5
+
+
+def test_bulk_marking_path_preserves_saved_review_points(tmp_path):
+    submissions_dir = tmp_path / "submissions"
+    submissions_dir.mkdir()
+    manifest = submissions_dir / "sample.json"
+    manifest.write_text(json.dumps({"items": [{
+        "page": 1, "question_number": 1, "points_possible": 5,
+        "points_earned": 4, "is_correct": True, "review_status": "approved",
+    }]}), encoding="utf-8")
+    paths = SimpleNamespace(submissions_dir=submissions_dir)
+
+    assert score_project_submissions(paths, [{"page": 1, "number": 1, "answer": "기준", "points": 5}]) == 1
+    saved = json.loads(manifest.read_text(encoding="utf-8"))
+    assert saved["items"][0]["points_earned"] == 4
+    assert saved["items"][0]["is_correct"] is True
+    assert saved["total_score"] == 4

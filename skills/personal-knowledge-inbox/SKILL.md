@@ -119,6 +119,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - Windows 녹음기는 지운 이름(`녹음 (2)`)을 다시 쓴다 → 시각을 붙인 사본으로 올려야 클로바의 같은 이름 옛 노트를 가져오지 않는다. 업로드 실패 기록이 있고 상태가 `FAIL`/`ERROR`인 0분 노트만 한 번 다시 올린다. `PROCESSING` 등 변환 중 노트는 그대로 이어 받고, 모르는 상태는 보수적으로 다시 올리지 않는다 (→ ISSUE-013·012).
 - `Library cublas64_12.dll is not found` → 카드는 보이는데 CUDA 라이브러리가 없는 것. 위 pip 두 개를 깔고, `gpu_ready` 가 그 폴더를 PATH 앞에 넣는다(ctranslate2 는 PATH 에서 찾음) (→ ISSUE-013).
 - 갈래 판정은 요약 지침(NOTE_PROMPT)의 `kind` 하나로 한다. 녹음 파일 이름을 지침에 넣으니(Gemini CLI 는 파일을 `doc.txt` 로 바꿔 읽음) 이름에 갈래 말을 넣으면 확실 (→ ISSUE-007).
+- 회의 정리는 `PERSONAL_KNOWLEDGE_INBOX__MEETING_MINUTES=1`일 때만 prep 맨 끝에서 새 회의 녹음에 실행한다(기본 꺼짐). 별도 `minutes_status`로 재시도하고 세 번 실패하면 멈춘다. 공유 `회의 목록.md`는 결과 폴더를 해시별 한 줄로 보여 준다(→ ISSUE-017).
 - FolderSync `dk.tacit.foldersync.exceptions.SyncFailedException`(구글 드라이브 권한) → 원격 폴더를 FolderSync 안에서 새로 만든다(앱은 자기가 만든 폴더만 쓸 수 있는 것으로 보임, 짐작) (→ ISSUE-007).
 - `자동 로그인을 쉬는 중` → 횟수 묶기가 걸린 것. 기록은 중앙 `.env` 옆 `naver_login\<아이디>.json`(지우면 바로 다시 함). 자동 로그인을 없애지도, 횟수를 안 세고 누르지도 않는다. 해외 로그인 차단 같은 보안 설정은 누르지 않는다 (→ ISSUE-016).
 - 클로바 전용 크롬은 안 보이게 연다(`util-ai-delegate/quiet_window.py`, 점 하나로 가림). 사람이 로그인해야 하는 `clova-login` 때만 앞으로. `TimeoutError: timed out in 20.0s` 로 붙기가 죽으면 탭이 잠든 것 → `_wake` 가 깨운다(늘 깨우면 창이 앞으로 튀어나온다) (→ ISSUE-016).

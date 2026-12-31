@@ -53,6 +53,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS", str(down))
     monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__DROP", raising=False)
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR", "")
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "0")   # 넣기는 아래 시험에서 따로
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF", "0")   # 시험이 진짜 작업자에게 보내지 않게
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR", str(tmp_path / "recorder"))   # 진짜 녹음 폴더를 안 봄
@@ -215,6 +216,7 @@ def test_clova_launch_catches_only_its_process_before_popen(monkeypatch, tmp_pat
             assert self.match(21) is True
     class Quiet:
         qv = object()
+        win32gui = type("Gui", (), {"EnumWindows": staticmethod(lambda *_a: None)})   # 팝업 숨기기가 창을 훑는다
         def catch(self, match, _seconds): return Catch(match)
     class Tab:
         def call(self, *_a, **_k): pass
@@ -251,6 +253,7 @@ def test_clova_wakes_tab_before_attach_without_taking_front(monkeypatch, tmp_pat
         def SetWindowPos(self, *_a): pass
     class Quiet:
         qv = object()
+        win32gui = type("Gui", (), {"EnumWindows": staticmethod(lambda *_a: None)})   # 팝업 숨기기가 창을 훑는다
         win32gui = Gui()
         win32con = type("Con", (), {"SWP_NOACTIVATE": 0x10, "SWP_NOZORDER": 0x4})()
         def _chrome_hwnds(self): return [10]

@@ -1008,7 +1008,7 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
                 decision_text = raw.decode("cp949", "replace")
             decision_lines = decision_text.splitlines()
             has_silent_headings = any(row.startswith("### ") for row in decision_lines)
-            has_disagreement_headings = any(row.startswith("**안건") for row in decision_lines)
+            has_disagreement_headings = any(re.match(r"\*\*[^*]+\*\*", row) for row in decision_lines)
             has_consensus_table = any(row.startswith("|") for row in decision_lines)
             for line in decision_lines:
                 if line.startswith("## "):
@@ -1036,7 +1036,7 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
                         counts["말없이 넘어간 것"] += 1
                 elif line.startswith("### ") and section.startswith("말없이 넘어간 것"):
                     counts["말없이 넘어간 것"] += 1
-                elif line.startswith("**안건") and section.startswith("의견이 갈린 것"):
+                elif re.match(r"\*\*[^*]+\*\*", line) and section.startswith("의견이 갈린 것"):
                     counts["고를 것"] += 1
         if found.resolve() == folder.resolve() and failure:
             status = f"멈춤 ({failure})" if stopped else "다음 21:00 에 이어서"

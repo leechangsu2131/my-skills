@@ -344,9 +344,21 @@ def gemini_ask(pdf: pathlib.Path, prompt: str, model: str = DEFAULT_MODEL, timeo
     errors = []
     for m in chain:
         try:
-            res = subprocess.run([*cmd, "-e", "none", "-m", m, "-p", prompt], cwd=work, env=env,
-                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=per_try,
-                                 encoding="utf-8", errors="replace")
+            proc = subprocess.Popen([*cmd, "-e", "none", "-m", m, "-p", prompt], cwd=work, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    encoding="utf-8", errors="replace",
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            try:
+                stdout, stderr = proc.communicate(timeout=per_try)
+            except subprocess.TimeoutExpired:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                else:
+                    proc.kill()
+                proc.communicate()
+                raise
+            res = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
         except subprocess.TimeoutExpired:
             errors.append(f"{m}: {per_try}초 넘음(붐빔)")
             continue

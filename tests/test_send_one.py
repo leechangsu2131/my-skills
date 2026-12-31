@@ -755,3 +755,114 @@ def test_attach_stdout_does_not_mix_with_json(monkeypatch, capsys, quiet):
     code = so.main(["cancel"], screen_factory=so.open_screen)
     lines = capsys.readouterr().out.strip().splitlines()
     assert code == 0 and len(lines) == 1 and json.loads(lines[0])["status"] == "cancelled"
+
+
+# ── 가려진 탭 깨우기·채운 뒤 보내기 단추 확인 ──
+
+def test_open_screen_enables_focus_emulation_and_active_lifecycle(monkeypatch):
+    calls = []
+
+    class TrackingSwitch:
+        def window(self, handle):
+            calls.append(("switch", handle))
+
+    class TrackingDriver:
+        current_window_handle = "other"
+        window_handles = ["target123"]
+        switch_to = TrackingSwitch()
+
+        def execute_cdp_cmd(self, method, params):
+            calls.append((method, params))
+            if method == "Target.getTargets":
+                return {"targetInfos": [{"type": "page", "url": "https://app.hitalk.example/", "targetId": "target123"}]}
+            return {}
+
+    monkeypatch.setattr(so.hs, "SELENIUM_IMPORT_ERROR", None)
+    monkeypatch.setattr(so.hs, "attach", lambda port: TrackingDriver())
+    monkeypatch.setattr(so.socket, "create_connection", lambda *_a, **_k: Connected())
+    monkeypatch.setattr(so, "candidate_ports", lambda: [9222])
+    so.open_screen()
+    assert calls == [
+        ("Target.getTargets", {}),
+        ("switch", "target123"),
+        ("Emulation.setFocusEmulationEnabled", {"enabled": True}),
+        ("Page.setWebLifecycleState", {"state": "active"}),
+    ]
+    assert not any(m in ("Page.bringToFront", "Target.activateTarget") for m, _ in calls)
+
+
+def test_open_screen_continues_if_wake_cdp_fails(monkeypatch):
+    calls = []
+
+    class FlakyDriver(AttachDriver):
+        def execute_cdp_cmd(self, method, params):
+            calls.append(method)
+            if method == "Emulation.setFocusEmulationEnabled":
+                raise RuntimeError("unsupported")
+            return super().execute_cdp_cmd(method, params)
+
+    open_ports(monkeypatch, lambda port: FlakyDriver())
+    assert so.open_screen().d is not None
+    assert "Emulation.setFocusEmulationEnabled" in calls
+    assert "Page.setWebLifecycleState" in calls
+
+
+def test_fill_reverts_when_send_button_stays_off(quiet):
+    screen = FakeScreen("학생A 학부모")
+    screen.send_control = lambda: (_ for _ in ()).throw(so.Blocked("button_off", "꺼짐"))
+    assert blocked(so.fill, screen, "학생A", BODY) == "button_off"
+    assert screen.drafts[0] == ""
+    assert not (quiet / "state.json").exists()
+    assert screen.presses == 0
+
+
+def test_fill_waits_briefly_for_send_button_to_enable(monkeypatch):
+    monkeypatch.setattr(so, "WAIT_HEADER", 1.0)
+    monkeypatch.setattr(so, "POLL", 0.0)
+    screen = FakeScreen("학생A 학부모")
+    tries = [0]
+
+    def delayed_control():
+        tries[0] += 1
+        if tries[0] < 3:
+            raise so.Blocked("button_off", "꺼짐")
+        return lambda: pytest.fail("채우기는 보내기를 누르면 안 됩니다")
+
+    screen.send_control = delayed_control
+    out = so.fill(screen, "학생A", BODY)
+    assert out["status"] == "filled" and tries[0] == 3 and screen.drafts[0] == BODY
+
+
+def test_fill_does_not_clear_other_room_when_button_stays_off():
+    screen = FakeScreen("학생A 학부모", "학생B 학부모")
+
+    def switch_and_block():
+        screen.current = 1
+        screen.drafts[1] = "다른 방 글"
+        raise so.Blocked("button_off", "꺼짐")
+
+    screen.send_control = switch_and_block
+    assert blocked(so.fill, screen, "학생A", BODY) == "button_off"
+    assert screen.drafts[1] == "다른 방 글"
+    assert screen.drafts[0] == BODY
+
+
+def test_fill_reverts_when_send_button_is_ambiguous(quiet):
+    screen = FakeScreen("학생A 학부모")
+    tries = [0]
+
+    def ambiguous():
+        tries[0] += 1
+        raise so.Blocked("send_button", "여러 개")
+
+    screen.send_control = ambiguous
+    assert blocked(so.fill, screen, "학생A", BODY) == "send_button"
+    assert tries[0] == 1 and screen.drafts[0] == "" and not (quiet / "state.json").exists()
+
+
+def test_div_fill_reverts_on_real_button_off(monkeypatch, quiet):
+    d, screen = div_screen(monkeypatch)
+    d.button.is_enabled = lambda: False
+    assert blocked(so.fill, screen, "학생A", BODY) == "button_off"
+    assert d.box.text == ""
+    assert not (quiet / "state.json").exists()

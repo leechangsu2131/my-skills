@@ -862,13 +862,14 @@ def restore_backup(path: Path, vault_path: Optional[Path] = None) -> str:
     else:
         ext_bak_dir = DEFAULT_BACKUP_ROOT / path.parent.name
         
+    backup_pattern = re.compile(rf"{re.escape(path.stem)}_\d{{8}}_\d{{6}}{re.escape(path.suffix)}\.bak$")
     if ext_bak_dir.exists():
-        baks.extend(ext_bak_dir.glob(f"{path.stem}_*{path.suffix}.bak"))
+        baks.extend(p for p in ext_bak_dir.glob(f"{path.stem}_*{path.suffix}.bak") if backup_pattern.fullmatch(p.name))
         
     # Check legacy
     legacy_bak_dir = path.parent / "_PKM_BACKUP"
     if legacy_bak_dir.exists():
-        baks.extend(legacy_bak_dir.glob(f"{path.stem}_*{path.suffix}.bak"))
+        baks.extend(p for p in legacy_bak_dir.glob(f"{path.stem}_*{path.suffix}.bak") if backup_pattern.fullmatch(p.name))
         
     if not baks:
         return "no_backup"

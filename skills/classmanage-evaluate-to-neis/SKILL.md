@@ -231,7 +231,7 @@ The parser emits records like:
 }
 ```
 
-Valid levels are `매우잘함`, `잘함`, `노력요함`, and `미응시`. Keep unknown values in the output and surface them during review instead of silently converting them.
+Valid output levels are `매우잘함`, `잘함`, `노력요함`, and `미응시`, matching the receiving NEIS entry scripts. The parser compares the complete label after whitespace normalization. Unknown labels stop the command before it writes JSON or CSV input files.
 
 ## Selector Config
 
@@ -259,3 +259,6 @@ Read `ing.md` (now outside the repo: `내 문서\my-skills-data\classmanage-eval
 - 일반 학급 담임 권한으로 `els_scres20_m00` 화면을 조회할 때, `dsStdnt` 데이터셋에는 특수학급 학생 명단이 로드되지만 UI 그리드 필터에 의해 이름이 누락될 수 있습니다.
 - 스크립트 강제 선택(`selectRows`)이 상세 트랜잭션을 트리거하지 않는 경우가 있으므로, **사용자가 화면상에서 해당 학생(예: 학생D)을 마우스로 한 번 클릭하여 오른쪽 상세 데이터셋을 수동으로 로딩**해 두는 것이 가장 안전하고 확실합니다.
 
+## 고칠 때
+
+- 성취 단계는 공백을 정리한 전체 문구가 기준 단계와 정확히 같을 때만 변환한다. 미등록 문구는 원문으로 남긴다. (→ ISSUE-007)

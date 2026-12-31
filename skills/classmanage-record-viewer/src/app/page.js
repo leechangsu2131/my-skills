@@ -2,11 +2,13 @@
 
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { fetchAllRecords } from '@/lib/fetch-all-records.mjs';
 import './globals.css';
 
 export default function Home() {
     const [data, setData] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [fetchError, setFetchError] = useState('');
 
     // Filters
     const [studentFilter, setStudentFilter] = useState('');
@@ -18,12 +20,8 @@ export default function Home() {
     useEffect(() => {
         async function fetchRecords() {
             setLoading(true);
-            const { data: records, error } = await supabase
-                .from('class-manage')
-                .select('*')
-                .order('날짜', { ascending: false });
-
-            if (!error && records) {
+            try {
+                const records = await fetchAllRecords(supabase);
                 const processed = records.map(record => {
                     const subject = record['과목'];
                     const title = record['기록제목'] || '';
@@ -41,8 +39,9 @@ export default function Home() {
                     return record;
                 });
                 setData(processed);
-            } else if (error) {
+            } catch (error) {
                 console.error("Supabase fetch error:", error);
+                setFetchError("기록을 모두 불러오지 못했습니다. 연결을 확인한 뒤 새로고침해 주세요.");
             }
             setLoading(false);
         }
@@ -242,6 +241,8 @@ export default function Home() {
 
             {loading ? (
                 <div className="loading">⏳ 기록을 불러오는 중입니다...</div>
+            ) : fetchError ? (
+                <div className="empty-state" role="alert">{fetchError}</div>
             ) : (
                 <div className="records-grid">
                     {filteredData.length === 0 ? (

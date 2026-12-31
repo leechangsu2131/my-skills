@@ -423,7 +423,7 @@ class El:
         return self.kids.get(selector, [])
 
     def get_attribute(self, name):
-        return self.value if name == "value" else ""
+        return self.value if name in ("value", "placeholder") else ""
 
     def click(self):
         self.clicks += 1
@@ -433,6 +433,9 @@ class El:
 
     def send_keys(self, key):
         self.keys.append(key)
+
+    def clear(self):
+        self.value = ""
 
 
 class Driver(El):
@@ -444,11 +447,102 @@ class Driver(El):
 
 def test_rooms_use_the_name_box_not_the_last_message():
     a = El("학생A 학부모\n어제 말씀드린", kids={".name": [El("학생A 학부모")]})
-    b = El("학생B\n학생B 학부모님 안녕하세요")          # 이름 칸이 없으면 첫 줄만
+    b = El("학생B\n학생B 학부모님 안녕하세요", kids={
+        "span.font-bold.text-text-default": [El("학생B")]})
     hidden = El("학생A 학부모", shown=False)
     top = El("학생A 학부모", in_header=True)
     screen = so.Screen(Driver(kids={".profile-info-wrap": [a, b, hidden, top]}))
     assert [t for t, _ in screen.rooms()] == ["학생A 학부모", "학생B"]
+
+
+def test_today_two_word_lead_uses_the_title_element():
+    title = El("학생A 학부모(별명)")
+    row = El("7\n오늘 확인\n학생A 학부모(별명)\n지난 대화", kids={
+        "span.font-bold.text-text-default": [title]})
+    assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
+
+
+def test_yesterday_number_lead_uses_the_title_element():
+    title = El("학생A 학부모(별명)")
+    row = El("7\n학생A 학부모(별명)\n지난 대화", kids={
+        "span.font-bold.text-text-default": [title]})
+    assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
+
+
+def test_mixed_row_shapes_keep_each_element_title():
+    rows = [
+        El("7\n오늘 확인\n학생A 학부모(별명)\n미리보기", kids={
+            "span.font-bold.text-text-default": [El("학생A 학부모(별명)")]}),
+        El("8\n학생B 학부모(별명)\n미리보기", kids={
+            "span.font-bold.text-text-default": [El("학생B 학부모(별명)")]})]
+    assert [t for t, _ in so.Screen(Driver(kids={"ul li": rows})).rooms()] == [
+        "학생A 학부모(별명)", "학생B 학부모(별명)"]
+
+
+def test_name_in_other_room_preview_does_not_affect_title_match():
+    title = El("학생B 학부모(별명)")
+    row = El("7\n오늘 확인\n학생B 학부모(별명)\n학생A 관련 대화", kids={
+        "span.font-bold.text-text-default": [title]})
+    rooms = so.Screen(Driver(kids={"ul li": [row]})).rooms()
+    assert blocked(so.pick_room, [t for t, _ in rooms], "학생A") == "none"
+
+
+def test_name_in_row_without_unique_title_element_blocks_as_unsure():
+    row = El("7\n오늘 확인\n학생A 학부모(별명)\n미리보기")
+    rooms = so.Screen(Driver(kids={"ul li": [row]})).rooms()
+    assert blocked(so.pick_room, [t for t, _ in rooms], "학생A") == "unsure"
+
+
+@pytest.mark.parametrize("line", ["학생A는 오늘", "학생A학부모", "우리학생A"])
+def test_untitled_row_blocks_even_when_name_is_glued_to_other_letters(line):
+    row = El("7\n" + line)
+    rooms = so.Screen(Driver(kids={"ul li": [row]})).rooms()
+    assert blocked(so.pick_room, [t for t, _ in rooms], "학생A") == "unsure"
+
+
+def test_duplicate_exact_parent_rooms_still_block():
+    assert blocked(so.pick_room, ["학생A 학부모(별명1)", "학생A 학부모(별명2)"], "학생A") == "many"
+
+
+def test_partial_name_room_still_blocks():
+    assert blocked(so.pick_room, ["학생AB 학부모(별명)"], "학생A") == "partial"
+
+
+@pytest.mark.parametrize("prefix", ["", "CDwindow-"])
+def test_open_screen_accepts_raw_or_prefixed_target_handle(monkeypatch, prefix):
+    class Switch:
+        def __init__(self): self.selected = None
+        def window(self, handle): self.selected = handle
+    class Remote:
+        current_window_handle = "other"
+        window_handles = [prefix + "target123"]
+        switch_to = Switch()
+        def execute_cdp_cmd(self, *_):
+            return {"targetInfos": [{"type": "page", "url": "https://www.hiclass.net/hitalk",
+                                     "targetId": "target123"}]}
+    driver = Remote()
+    monkeypatch.setattr(so.hs, "SELENIUM_IMPORT_ERROR", None)
+    monkeypatch.setattr(so.hs, "attach", lambda port: driver)
+    class Connection:
+        def close(self): pass
+    monkeypatch.setattr(so.socket, "create_connection", lambda *_args, **_kw: Connection())
+    monkeypatch.setattr(so, "candidate_ports", lambda: [9222])
+    assert so.open_screen().d is driver
+    assert driver.switch_to.selected == prefix + "target123"
+
+
+def test_search_requires_one_exact_visible_hitalk_search_input():
+    right = El(tag="input", value="대화방 검색")
+    wrong = El(tag="input", value="다른 검색")
+    d = Driver(kids={"input[type='text']": [wrong, right]})
+    assert so.Screen(d).search("학생A") is True
+    assert right.keys == ["학생A"] and wrong.keys == []
+
+
+def test_search_stops_if_exact_search_input_is_ambiguous():
+    a, b = El(tag="input", value="대화방 검색"), El(tag="input", value="대화방 검색")
+    assert so.Screen(Driver(kids={"input[type='text']": [a, b]})).search("학생A") is False
+    assert a.keys == b.keys == []
 
 
 def test_header_does_not_guess():
@@ -545,22 +639,25 @@ def test_disabled_button_is_blocked_not_unknown(monkeypatch):
 # ── 재검토: 이름 없는 방 제목·머리글·크롬 연결 ──
 
 def test_room_title_ignores_name_in_own_preview():
-    row = El("17\n학생A 학부모(별명)\n학생A 엄마입니다")
+    row = El("17\n학생A 학부모(별명)\n학생A 엄마입니다", kids={
+        "span.font-bold.text-text-default": [El("학생A 학부모(별명)")]})
     assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
 
 
 def test_own_room_preview_with_name_can_be_sent(monkeypatch):
     d, screen = div_screen(monkeypatch)
     row = d.kids[".profile-info-wrap"][0]
-    row.kids = {}
+    row.kids = {"span.font-bold.text-text-default": [El("학생A 학부모(별명)")]}
     row.text = "17\n학생A 학부모(별명)\n학생A 엄마입니다"
     so.fill(screen, "학생A", BODY)
     assert so.send(screen, so.CONFIRM)["status"] == "sent"
 
 
 def test_other_household_preview_with_name_does_not_block_or_select():
-    target = El("21\n학생A 학부모(별명A)\n학생A 엄마입니다")
-    other = El("22\n학생B 학부모(별명B)\n학생A 엄마입니다")
+    target = El("21\n학생A 학부모(별명A)\n학생A 엄마입니다", kids={
+        "span.font-bold.text-text-default": [El("학생A 학부모(별명A)")]})
+    other = El("22\n학생B 학부모(별명B)\n학생A 엄마입니다", kids={
+        "span.font-bold.text-text-default": [El("학생B 학부모(별명B)")]})
     rooms = so.Screen(Driver(kids={"ul li": [other, target]})).rooms()
     titles = [title for title, _ in rooms]
     assert titles == ["학생B 학부모(별명B)", "학생A 학부모(별명A)"]
@@ -568,7 +665,8 @@ def test_other_household_preview_with_name_does_not_block_or_select():
 
 
 def test_room_without_number_uses_first_line_as_title():
-    row = El("학생A 학부모(별명)\n미리보기")
+    row = El("학생A 학부모(별명)\n미리보기", kids={
+        "span.font-bold.text-text-default": [El("학생A 학부모(별명)")]})
     assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
 
 

@@ -214,6 +214,22 @@ def completed(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
 
 
+class FakeProcess:
+    def __init__(self, result):
+        self.result = result
+        self.pid = 4312
+        self.args = ["node", "gemini.js"]
+        self.returncode = getattr(result, "returncode", 1)
+        self.communicate = MagicMock(side_effect=self._communicate)
+
+    def _communicate(self, timeout=None):
+        if isinstance(self.result, subprocess.TimeoutExpired):
+            if timeout is not None:
+                raise self.result
+            return "", ""
+        return self.result.stdout, self.result.stderr
+
+
 class GeminiAskTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -230,7 +246,10 @@ class GeminiAskTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def ask(self, run, **kw):
-        with patch.object(nlm.subprocess, "run", side_effect=run) as mocked:
+        processes = [FakeProcess(r) for r in run]
+        self.last_processes = processes
+        with patch.object(nlm.subprocess, "Popen", side_effect=processes) as mocked, \
+                patch.object(nlm.subprocess, "run", return_value=completed()):
             result = nlm.gemini_ask(self.pdf, "질문 {file}", work=self.work, **kw)
         return result, mocked
 
@@ -261,7 +280,8 @@ class GeminiAskTests(unittest.TestCase):
     def test_all_models_fail_raises_with_every_reason(self):
         total = 1 + len(nlm.FALLBACK_MODELS)
         run = [completed(2, "", "Error: boom")] * total
-        with patch.object(nlm.subprocess, "run", side_effect=run):
+        with patch.object(nlm.subprocess, "Popen", side_effect=[FakeProcess(r) for r in run]), \
+                patch.object(nlm.subprocess, "run", return_value=completed()):
             with self.assertRaises(RuntimeError) as ctx:
                 nlm.gemini_ask(self.pdf, "q", work=self.work)
         message = str(ctx.exception)
@@ -271,7 +291,8 @@ class GeminiAskTests(unittest.TestCase):
     def test_chosen_model_is_tried_first_without_duplicates(self):
         chosen = nlm.FALLBACK_MODELS[1]
         run = [completed(1, "", "x")] * len(nlm.FALLBACK_MODELS)
-        with patch.object(nlm.subprocess, "run", side_effect=run + [completed(stdout="ok")]) as mocked:
+        with patch.object(nlm.subprocess, "Popen", side_effect=[FakeProcess(r) for r in run + [completed(stdout="ok")]]) as mocked, \
+                patch.object(nlm.subprocess, "run", return_value=completed()):
             with self.assertRaises(RuntimeError):
                 nlm.gemini_ask(self.pdf, "q", model=chosen, work=self.work)
         used = [c[0][0][c[0][0].index("-m") + 1] for c in mocked.call_args_list]
@@ -281,11 +302,20 @@ class GeminiAskTests(unittest.TestCase):
 
     def test_timeouts(self):
         _, mocked = self.ask([completed(stdout="a")], timeout=300)
-        self.assertEqual(mocked.call_args.kwargs["timeout"], 120)  # 기본은 최대 120초
+        self.assertEqual(self.last_processes[0].communicate.call_args.kwargs["timeout"], 120)  # 기본은 최대 120초
         _, mocked = self.ask([completed(stdout="a")], timeout=30)
-        self.assertEqual(mocked.call_args.kwargs["timeout"], 60)   # 최소 60초
+        self.assertEqual(self.last_processes[0].communicate.call_args.kwargs["timeout"], 60)   # 최소 60초
         _, mocked = self.ask([completed(stdout="a")], model_timeout=45)
-        self.assertEqual(mocked.call_args.kwargs["timeout"], 45)
+        self.assertEqual(self.last_processes[0].communicate.call_args.kwargs["timeout"], 45)
+
+    def test_node_launch_has_no_window_and_timeout_kills_process_tree(self):
+        fake = FakeProcess(subprocess.TimeoutExpired("gemini", 1))
+        with patch.object(nlm.subprocess, "Popen", return_value=fake) as popen, \
+                patch.object(nlm.subprocess, "run", return_value=completed()) as run:
+            with self.assertRaises(RuntimeError):
+                nlm.gemini_ask(self.pdf, "q", work=self.work, model_timeout=1)
+        self.assertEqual(popen.call_args.kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.assertEqual(run.call_args.args[0][:3], ["taskkill", "/T", "/F"])
 
     def test_api_key_goes_to_work_folder_only(self):
         with patch.object(nlm, "env_values", return_value={"GEMINI_API_KEY": "가짜키-테스트"}):

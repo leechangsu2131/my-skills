@@ -18,6 +18,7 @@ import random
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -86,6 +87,27 @@ def chrome_exe() -> str:
     raise ClovaError("크롬을 못 찾았어요(.env PERSONAL_KNOWLEDGE_INBOX__CHROME 에 chrome.exe 경로).")
 
 
+def chrome_launch_args(quiet) -> list[str]:
+    """예약 실행은 처음부터 화면 밖에 두고, CDP 작업 중 가림으로 멈추지 않게 연다."""
+    args = ["--window-size=1100,850", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]
+    if quiet:
+        args.append("--window-position=-32000,-32000")
+    return args
+
+
+def reveal_window(quiet, hwnd: int) -> None:
+    """로그인용 창을 주 화면의 작업 영역 안에 놓고 앞으로 보인다."""
+    import win32api
+    import win32con
+    mon = win32api.GetMonitorInfo(win32api.MonitorFromPoint((0, 0), win32con.MONITOR_DEFAULTTOPRIMARY))
+    left, top, right, bottom = mon["Work"]
+    width, height = min(1100, right - left), min(850, bottom - top)
+    quiet.win32gui.SetWindowPos(hwnd, 0, left + max(0, (right - left - width) // 2),
+                                top + max(0, (bottom - top - height) // 2), width, height,
+                                quiet.win32con.SWP_NOACTIVATE | quiet.win32con.SWP_NOZORDER)
+    quiet.reveal(hwnd)
+
+
 def _up(port: int = PORT) -> bool:
     try:
         urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2)
@@ -150,29 +172,46 @@ class Clova:
         self.t: _Tab | None = None
         self.ws = ""
         self.headers: dict = {}
+        self._window_guard_stop: threading.Event | None = None
+        self._window_guard_thread: threading.Thread | None = None
 
     # ── 열고 닫기 ──
     def open(self) -> "Clova":
         cdp_tab.CDP_HTTP = f"http://127.0.0.1:{self.port}"
         quiet = _quiet_window()
         if not _up(self.port):
+            self._clear_crashed_profile_marker()
             self.profile.mkdir(parents=True, exist_ok=True)
             caught = quiet.catch(lambda h: bool(self.launched and _window_pid(h) == self.launched.pid), 30) if quiet else None
-            self.launched = subprocess.Popen([chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.port}",
-                                              f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
-                                              "--window-size=1280,1000", HOME])
+            args = [chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.port}",
+                    f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
+                    *chrome_launch_args(quiet)]
+            self.launched = subprocess.Popen([*args, HOME])
+            if quiet:
+                self._window_guard_stop = threading.Event()
+                self._window_guard_thread = threading.Thread(
+                    target=self._watch_process_windows,
+                    args=(quiet, self.launched.pid, self._window_guard_stop), daemon=True,
+                )
+                self._window_guard_thread.start()
             end = time.time() + 30
             while not _up(self.port):
                 if time.time() > end:
                     raise ClovaError("전용 크롬이 뜨지 않았어요.")
                 time.sleep(1)
+            hwnd = self._hwnd(quiet) if quiet else 0
+            if hwnd:
+                quiet.win32gui.SetWindowPos(hwnd, 0, -32000, -32000, 1100, 850,
+                                            quiet.win32con.SWP_NOACTIVATE | quiet.win32con.SWP_NOZORDER)
             if caught:
                 caught.wait(2)
+            self._hide_process_windows(quiet)
         tabs = [t for t in cdp_tab.list_tabs() if "clovanote.naver.com" in t.get("url", "") or "nid.naver.com" in t.get("url", "")]
         tab_id = tabs[0]["id"] if tabs else cdp_tab.Tab.new(HOME).target_id
         hwnd = self._hwnd(quiet) if quiet else 0
         if hwnd:
-            quiet.draw(hwnd)
+            quiet.win32gui.SetWindowPos(hwnd, 0, -32000, -32000, 1100, 850,
+                                        quiet.win32con.SWP_NOACTIVATE | quiet.win32con.SWP_NOZORDER)
         try:
             self.t = _Tab(tab_id, attach_timeout=6)
         except TimeoutError:   # 다른 탭 뒤에서 잠든 탭
@@ -189,7 +228,64 @@ class Clova:
             raise NeedLogin("클로바 노트 전용 크롬에 네이버 로그인이 필요해요: python collect.py clova-login")
         self.ws = m.group(1)
         self._grab_headers()
+        self._hide_process_windows(quiet)
         return self
+
+    def _hide_process_windows(self, quiet, pid: int | None = None) -> None:
+        """초기화 중 Chrome 이 만드는 소유 팝업도 화면 밖에 둔다."""
+        pid = pid or (self.launched.pid if self.launched else 0)
+        if not quiet or not pid:
+            return
+
+        def move(hwnd, _):
+            try:
+                if not quiet.win32gui.IsWindowVisible(hwnd) or _window_pid(hwnd) != pid:
+                    return
+                left, top, right, bottom = quiet.win32gui.GetWindowRect(hwnd)
+                quiet.win32gui.SetWindowPos(
+                    hwnd, 0, -32000, -32000, right - left, bottom - top,
+                    quiet.win32con.SWP_NOACTIVATE | quiet.win32con.SWP_NOZORDER,
+                )
+            except Exception:  # noqa: BLE001 — 창이 사라지는 순간일 수 있음
+                pass
+
+        quiet.win32gui.EnumWindows(move, None)
+
+    def _clear_crashed_profile_marker(self) -> None:
+        """전용 프로필의 이전 강제 종료 표시가 복원 팝업을 띄우지 않게 한다."""
+        prefs = self.profile / "Default" / "Preferences"
+        if not prefs.is_file():
+            return
+        try:
+            data = json.loads(prefs.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        profile = data.get("profile")
+        if not isinstance(profile, dict) or profile.get("exit_type") != "Crashed":
+            return
+        profile["exit_type"] = "Normal"
+        temp = prefs.with_suffix(".tmp")
+        try:
+            temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            temp.replace(prefs)
+        except OSError:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _watch_process_windows(self, quiet, pid: int, stop: threading.Event) -> None:
+        """Chrome 시작 중 늦게 생기는 소유 창도 화면 밖에 둔다."""
+        end = time.monotonic() + 30
+        while not stop.is_set() and time.monotonic() < end:
+            self._hide_process_windows(quiet, pid)
+            time.sleep(0.005)
+
+    def _stop_window_guard(self) -> None:
+        if self._window_guard_stop:
+            self._window_guard_stop.set()
+        if self._window_guard_thread and self._window_guard_thread is not threading.current_thread():
+            self._window_guard_thread.join(timeout=0.5)
 
     def _hwnd(self, quiet) -> int:
         """이 전용 크롬의 창(못 찾으면 0)."""
@@ -213,10 +309,11 @@ class Clova:
 
     def reveal(self) -> None:
         """사람이 로그인할 창을 앞으로."""
+        self._stop_window_guard()
         quiet = _quiet_window()
         hwnd = self._hwnd(quiet) if quiet else 0
         if hwnd:
-            quiet.reveal(hwnd)
+            reveal_window(quiet, hwnd)
 
     # ── 자동 로그인 ──
     def _type(self, selector: str, value: str) -> None:
@@ -277,6 +374,7 @@ class Clova:
         raise NeedLogin(f"자동 로그인 실패: {why} — 사람이 python collect.py clova-login 창에서 로그인(저절로는 24시간 쉼)")
 
     def close(self) -> None:
+        self._stop_window_guard()
         if self.launched:  # 내가 띄운 크롬만 닫는다
             try:
                 self.t.call("Browser.close", session=False, timeout=5)

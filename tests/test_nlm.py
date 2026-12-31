@@ -224,18 +224,37 @@ def test_whole_section_numbers_every_page(tmp_path, guide_pdf):
 
 # ──────────────────────────── gemini_ask: 모델 차례 바꾸기 ────────────────────────────
 
-class FakeRun:
-    """subprocess.run 대역. outcomes 를 차례로 쓴다: CompletedProcess 또는 던질 예외."""
+class FakeProcess:
+    """subprocess.Popen 결과. communicate 에서 답이나 시간 초과를 돌려준다."""
+
+    def __init__(self, outcome, args):
+        self.outcome = outcome
+        self.args = args
+        self.returncode = getattr(outcome, "returncode", 1)
+        self.pid = 12345
+        self.timeouts = []
+
+    def communicate(self, timeout=None):
+        self.timeouts.append(timeout)
+        if isinstance(self.outcome, subprocess.TimeoutExpired) and timeout is not None:
+            raise self.outcome
+        return getattr(self.outcome, "stdout", ""), getattr(self.outcome, "stderr", "")
+
+    def kill(self):
+        pass
+
+
+class FakePopen:
+    """subprocess.Popen 대역. 각 프로세스의 시작·communicate 호출을 기록한다."""
 
     def __init__(self, *outcomes):
-        self.outcomes, self.calls = list(outcomes), []
+        self.outcomes, self.calls, self.processes = list(outcomes), [], []
 
     def __call__(self, cmd, **kw):
         self.calls.append((cmd, kw))
-        out = self.outcomes.pop(0)
-        if isinstance(out, BaseException):
-            raise out
-        return out
+        process = FakeProcess(self.outcomes.pop(0), cmd)
+        self.processes.append(process)
+        return process
 
     @property
     def models(self):
@@ -250,6 +269,10 @@ def timeout():
     return subprocess.TimeoutExpired(["gemini"], 120)
 
 
+def no_taskkill(*args, **kwargs):
+    return done()
+
+
 @pytest.fixture
 def ask(tmp_path, monkeypatch):
     """gemini_ask 를 가짜 CLI·키 없음으로 부르는 도우미. (함수, work 폴더) 를 돌려준다."""
@@ -260,14 +283,15 @@ def ask(tmp_path, monkeypatch):
     monkeypatch.setattr(nlm, "env_values", lambda *a, **k: {})
 
     def call(fake, prompt="질문 {file}", **kw):
-        monkeypatch.setattr(nlm.subprocess, "run", fake)
+        monkeypatch.setattr(nlm.subprocess, "Popen", fake)
+        monkeypatch.setattr(nlm.subprocess, "run", no_taskkill)
         return nlm.gemini_ask(src, prompt, work=work, **kw)
     return call, work
 
 
 def test_gemini_ask_first_model_answers(ask):
     call, work = ask
-    fake = FakeRun(done("  답입니다 \n"))
+    fake = FakePopen(done("  답입니다 \n"))
     assert call(fake) == ("답입니다", nlm.DEFAULT_MODEL)
     assert fake.models == [nlm.DEFAULT_MODEL]
     cmd, kw = fake.calls[0]
@@ -275,39 +299,40 @@ def test_gemini_ask_first_model_answers(ask):
     assert cmd[6] == "질문 doc.pdf"                      # {file} 은 고정 이름으로
     assert (work / "doc.pdf").read_bytes() == b"%PDF-1.4 fake"
     assert kw["cwd"] == work and kw["stdin"] == subprocess.DEVNULL
+    assert kw["stdout"] == subprocess.PIPE and kw["stderr"] == subprocess.PIPE
 
 
 def test_gemini_ask_503_moves_to_next_model(ask):
     call, _ = ask
-    fake = FakeRun(done(stderr="Error: 503 The model is overloaded", code=1), done("두 번째 모델 답"))
+    fake = FakePopen(done(stderr="Error: 503 The model is overloaded", code=1), done("두 번째 모델 답"))
     assert call(fake) == ("두 번째 모델 답", nlm.FALLBACK_MODELS[0])
     assert fake.models == [nlm.DEFAULT_MODEL, nlm.FALLBACK_MODELS[0]]
 
 
 def test_gemini_ask_timeouts_then_next_models_in_order(ask):
     call, _ = ask
-    fake = FakeRun(timeout(), timeout(), done("셋째 모델 답"))
+    fake = FakePopen(timeout(), timeout(), done("셋째 모델 답"))
     assert call(fake) == ("셋째 모델 답", nlm.FALLBACK_MODELS[1])
     assert fake.models == [nlm.DEFAULT_MODEL, *nlm.FALLBACK_MODELS[:2]]
 
 
 def test_gemini_ask_503_then_timeout_then_success(ask):
     call, _ = ask
-    fake = FakeRun(done(stderr="503", code=1), timeout(), done("답"))
+    fake = FakePopen(done(stderr="503", code=1), timeout(), done("답"))
     assert call(fake) == ("답", nlm.FALLBACK_MODELS[1])
     assert fake.models == [nlm.DEFAULT_MODEL, *nlm.FALLBACK_MODELS[:2]]
 
 
 def test_gemini_ask_empty_stdout_counts_as_failure(ask):
     call, _ = ask
-    fake = FakeRun(done("  \n", code=0), done("진짜 답"))
+    fake = FakePopen(done("  \n", code=0), done("진짜 답"))
     assert call(fake) == ("진짜 답", nlm.FALLBACK_MODELS[0])
     assert fake.models == [nlm.DEFAULT_MODEL, nlm.FALLBACK_MODELS[0]]
 
 
 def test_gemini_ask_all_models_fail_lists_each_reason(ask):
     call, _ = ask
-    fake = FakeRun(done(stderr="Error: 503 busy", code=1), timeout(),
+    fake = FakePopen(done(stderr="Error: 503 busy", code=1), timeout(),
                    done(stderr="x\nRESOURCE quota exceeded\ny", code=1), done(code=0))
     with pytest.raises(RuntimeError) as err:
         call(fake)
@@ -321,10 +346,10 @@ def test_gemini_ask_all_models_fail_lists_each_reason(ask):
 
 def test_gemini_ask_custom_model_goes_first_without_duplicates(ask):
     call, _ = ask
-    fake = FakeRun(*[done(code=1)] * 3, done("답"))
+    fake = FakePopen(*[done(code=1)] * 3, done("답"))
     assert call(fake, model="my-model") == ("답", nlm.FALLBACK_MODELS[-1])
     assert fake.models == ["my-model", *nlm.FALLBACK_MODELS]
-    fake = FakeRun(done(code=1), done("답"))
+    fake = FakePopen(done(code=1), done("답"))
     call(fake, model=nlm.FALLBACK_MODELS[0])
     assert fake.models == [nlm.FALLBACK_MODELS[0], nlm.FALLBACK_MODELS[1]]   # 고른 모델은 한 번만
 
@@ -332,24 +357,24 @@ def test_gemini_ask_custom_model_goes_first_without_duplicates(ask):
 @pytest.mark.parametrize("asked, per_try", [(300, 120), (90, 90), (30, 60)])
 def test_gemini_ask_per_model_timeout_is_clamped_to_60_120(ask, asked, per_try):
     call, _ = ask
-    fake = FakeRun(done("답"))
+    fake = FakePopen(done("답"))
     call(fake, timeout=asked)
-    assert fake.calls[0][1]["timeout"] == per_try
+    assert fake.processes[0].timeouts == [per_try]
 
 
 @pytest.mark.parametrize("seconds", [30, 45, 75])
 def test_gemini_ask_model_timeout_overrides_legacy_timeout(ask, seconds):
     call, _ = ask
-    fake = FakeRun(done("답"))
+    fake = FakePopen(done("답"))
     assert call(fake, timeout=300, model_timeout=seconds) == ("답", nlm.DEFAULT_MODEL)
-    assert fake.calls[0][1]["timeout"] == seconds
+    assert fake.processes[0].timeouts == [seconds]
 
 
 def test_gemini_ask_uses_key_only_for_the_child_process(ask, monkeypatch):
     call, work = ask
     monkeypatch.setattr(nlm, "env_values", lambda *a, **k: {"GEMINI_API_KEY": "비밀-시험값"})
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    fake = FakeRun(done("답"))
+    fake = FakePopen(done("답"))
     call(fake)
     assert fake.calls[0][1]["env"]["GEMINI_API_KEY"] == "비밀-시험값"
     assert "GEMINI_API_KEY" not in nlm.os.environ                      # 이 프로세스 환경은 그대로
@@ -361,14 +386,15 @@ def test_gemini_ask_without_key_removes_api_key_settings(ask):
     call, work = ask
     (work / ".gemini").mkdir(parents=True)
     (work / ".gemini" / "settings.json").write_text("{}", encoding="utf-8")
-    call(FakeRun(done("답")))
+    call(FakePopen(done("답")))
     assert not (work / ".gemini" / "settings.json").exists()
 
 
 def test_gemini_find_puts_query_in_the_find_prompt(ask, monkeypatch):
     call, work = ask
-    fake = FakeRun(done("[p.3] 원문"))
-    monkeypatch.setattr(nlm.subprocess, "run", fake)
+    fake = FakePopen(done("[p.3] 원문"))
+    monkeypatch.setattr(nlm.subprocess, "Popen", fake)
+    monkeypatch.setattr(nlm.subprocess, "run", no_taskkill)
     src = work.parent / "자료 원본.pdf"
     assert nlm.gemini_find(src, "분수의 덧셈") == ("[p.3] 원문", nlm.DEFAULT_MODEL)   # work 를 안 주면 DATA/gemini_work 를 쓴다(임시 폴더)
     prompt = fake.calls[0][0][fake.calls[0][0].index("-p") + 1]

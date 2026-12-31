@@ -662,7 +662,8 @@ def audio_minutes(p: Path) -> float | None:
     """녹음 길이(분). ffprobe 가 없거나 못 읽으면 None(길이를 모르는 채로 올려 본다)."""
     try:
         r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return float(r.stdout.strip()) / 60
     except (OSError, ValueError, subprocess.SubprocessError):
         return None

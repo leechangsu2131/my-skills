@@ -23,7 +23,7 @@ metadata:
 | 1-2. 수업 녹음 | 자동 | 수업 비서가 이 PC 에 저장한 수업 녹음(`sessions/<날짜>/*.webm`, 300KB 이상)을 그 스킬 `audio_export` 로 MP3 로 바꿔 같은 흐름에 태움(`LESSONS=0` 이면 끔) |
 | 2. 받아쓰기 | 자동(클로바 노트) | 전용 크롬(포트 9224, 창수 네이버 로그인)으로 [클로바 노트](https://clovanote.naver.com)에 올리고, 받아쓰기가 끝나면 글을 가져옴(최대 30분 기다림). 같은 이름 노트가 이미 있으면 다시 올리지 않음. 손으로 내려받은 txt/docx 도 받음 |
 | 3. Keep | 교사 | keep.google.com 에서 즐겨찾기 **'Keep 내보내기'** 한 번 누름 → `keep-날짜.json` |
-| 4. 준비 | 자동(lee21 PC 매일 21:00, 교실 PC 12:30·16:00) | `collect.py prep --quiet` — 1~2단계 + 다운로드 폴더의 Keep 파일 → Gemini CLI로 요약 초안·승격 판정. 볼트는 안 건드림. 올릴 녹음이 있을 때만 크롬 창이 잠깐 뜨고 닫힘 |
+| 4. 준비 | 자동(lee21 PC 매일 21:00, 교실 PC 12:30·16:00) | `collect.py prep --quiet` — 1~2단계 + 다운로드 폴더의 Keep 파일 → Gemini CLI로 요약 초안·승격 판정. 예약 작업은 `pythonw`로 실행하며, 클로바 크롬은 화면 밖에서 작게 열고 닫아 화면과 입력 초점을 건드리지 않음 |
 | 5. 넣기 | 자동 | `kind: 하루기록`(혼자 말한 일기·하루 일·DIY)은 `personal-daily-intake` inbox 에 하루 기록 md 로(그 스킬의 제미나이 지침 그대로, 못 바꾸면 요약 노트로 00_Inbox) → 곧바로 그 스킬 `route`: 일정은 시트, 업무·일기·습관은 Notion(2026-12-31까지, 독서 DB 는 계속), 개선은 아이디어 목록, 볼트 몫(daily·새 노트·흡수 후보)은 옵시디언 작업자에게 새 대화로(못 맡기면 볼트에 직접). `DAILY_ROUTE=0` 이면 inbox 에만 두고 손으로. 그 밖의 녹음 노트(강의·연수·회의)는 옵시디언 작업자에게 새 대화로 맡겨 알맞은 폴더에(교사 2026-12-25, 못 맡기면 `00_Inbox`, 끄기 `VAULT_HANDOFF=0`). Keep·수업 비서 녹음은 볼트 `00_Inbox` 로(교사 결정 2026-12-06: 인박스에 먼저 넣고 거르기는 그 뒤). Gemini 판정은 노트 머리말 `판정`·`판정이유` 에. 비밀값 메모만 넣지 않음 |
 | 6. 거르기·옮기기 | LLM(Claude) → 교사 승인 | 인박스 정리(`personal-obsidansystem-main`): `판정: 버림` 은 지우기 후보, 나머지는 제목·속성·옮길 폴더 표 → 승인 후 이동 |
 
@@ -112,6 +112,7 @@ python collect.py clova-login       # 전용 크롬 열기 — 로그인이 풀�
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일
 
 ## 고칠 때
+  - 예약 실행은 `pythonw`와 창 없는 자식 프로세스를 쓰고, Clova 크롬은 처음부터 `--window-position=-32000,-32000` 으로 작게 연다. 로그인 창은 `reveal()`에서 주 화면 작업 영역으로 옮긴다 (→ ISSUE-018).
 - 선생님이 채울 빈칸은 Gemini 지시문에 맡기지 말고 저장할 때 코드로 비운다(`blank_my_thought`) (→ ISSUE-015).
 - 시험은 `C:\Python313\python.exe -m pytest tests` 로 돌린다. 다른 파이썬이면 `No module named 'websockets'` 로 5개가 실패한다 (→ ISSUE-015).
 - 녹음이 안 잡히면: `log.txt` 의 `녹음 폴더가 없어요(AUDIO_DIR)` → 그 PC 의 구글 드라이브 문자(G:)·폴더 이름 확인. `녹음 폴더 처음 봄 — 이미 있던 녹음 N개는 건너뜀` 은 정상(첫 실행만) (→ ISSUE-007).

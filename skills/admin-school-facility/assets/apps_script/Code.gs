@@ -463,9 +463,9 @@ function lendable_(ss, it) {
   if (cats.length && cats.indexOf(it.cat) < 0) return { ok: false, why: '"' + it.cat + '" 분류는 대여 대상이 아니에요.' };
   return { ok: true };
 }
-function reserved_(loans, itemId, start, due, exceptId) {
+function reserved_(loans, itemId, start, due, exceptId, today) {
   var t = 0;
-  loans.forEach(function (l) { if (l.item === itemId && l.id !== exceptId && (l.status === '승인대기' || l.status === '승인') && !(l.due < start || due < l.start)) t += l.qty; });
+  loans.forEach(function (l) { if (l.item === itemId && l.id !== exceptId && (l.status === '승인대기' || l.status === '승인') && (l.status === '승인' && l.due < today || !(l.due < start || due < l.start))) t += l.qty; });
   return t;
 }
 function daysBetween_(a, b) { var p = a.split('-'), q = b.split('-'); return Math.round((Date.UTC(+q[0], +q[1] - 1, +q[2]) - Date.UTC(+p[0], +p[1] - 1, +p[2])) / 86400000); }
@@ -477,8 +477,8 @@ function getItemLoans(code, id) {
   if (!it) return { lendable: false, why: '물품을 찾을 수 없어요.', total: 0, loans: [] };
   var ld = lendable_(ss, it);
   return { lendable: ld.ok, why: ld.why || '', total: it.qty, today: today,
-    loans: loanRows_(ss, tz).filter(function (l) { return l.item === it.id && (l.status === '승인대기' || l.status === '승인') && l.due >= today; })
-      .map(function (l) { return { id: l.id, who: l.who, qty: l.qty, start: l.start, due: l.due, status: l.status }; }) };
+    loans: loanRows_(ss, tz).filter(function (l) { return l.item === it.id && (l.status === '승인대기' || l.status === '승인') && (l.due >= today || l.status === '승인'); })
+      .map(function (l) { return { id: l.id, who: l.who, qty: l.qty, start: l.start, due: l.due, status: l.status, overdue: l.status === '승인' && l.due < today }; }) };
 }
 
 // 웹앱(이름+PIN)과 카톡 챗봇(연결된 카톡 계정)이 같은 규칙을 쓰도록 본인 확인과 실제 처리를 나눈다.
@@ -505,7 +505,7 @@ function requestLoanAs_(ss, who, p) {
   if (start < today) return { ok: false, msg: '지난 날짜는 신청할 수 없어요.' };
   if (due < start) return { ok: false, msg: '반납예정일은 대여일 이후여야 해요.' };
   if (daysBetween_(start, due) > 30) return { ok: false, msg: '한 번에 30일까지만 빌릴 수 있어요.' };
-  var loans = loanRows_(ss, tz), avail = it.qty - reserved_(loans, it.id, start, due);
+  var loans = loanRows_(ss, tz), avail = it.qty - reserved_(loans, it.id, start, due, '', today);
   if (qty > avail) return { ok: false, msg: '그 기간에 빌릴 수 있는 수량은 ' + Math.max(0, avail) + '개예요. (전체 ' + it.qty + '개)' };
   var seq = 0; loans.forEach(function (l) { var m = /^R(\d+)$/.exec(l.id); if (m) seq = Math.max(seq, Number(m[1])); });
   var id = 'R' + ('000' + (seq + 1)).slice(-4), sh = loanSheet_(ss), s = start.split('-'), d = due.split('-');

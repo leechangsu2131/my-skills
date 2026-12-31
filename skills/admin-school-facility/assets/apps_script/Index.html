@@ -962,9 +962,9 @@ function spaceCancel(row) {
 function loadLoanInfo(it, i) {
   google.script.run.withSuccessHandler(function (info) {
     var el = $('ln-' + i); if (!el) return;
-    var out = 0; info.loans.forEach(function (l) { if (l.start <= info.today && l.due >= info.today) out += l.qty; });
+    var out = 0; info.loans.forEach(function (l) { if (l.overdue || (l.start <= info.today && l.due >= info.today)) out += l.qty; });
     el.innerHTML = (info.lendable ? '<b>대여</b> 지금 빌릴 수 있는 수량 ' + Math.max(0, info.total - out) + '개 <button class="on" onclick="openLoanForm(' + i + ')">📦 대여 신청</button>' : '<b>대여 불가</b> · ' + esc(info.why || '')) +
-      (info.loans.length ? '<br>' + info.loans.map(function (l) { return esc(l.who) + ' ×' + l.qty + ' (' + l.start.slice(5) + '~' + l.due.slice(5) + (l.status === '승인대기' ? ' 대기' : '') + ')'; }).join(' · ') : '');
+      (info.loans.length ? '<br>' + info.loans.map(function (l) { return esc(l.who) + ' ×' + l.qty + ' (' + l.start.slice(5) + '~' + l.due.slice(5) + (l.overdue ? ' 기한 지남' : l.status === '승인대기' ? ' 대기' : '') + ')'; }).join(' · ') : '');
   }).withFailureHandler(function () {}).getItemLoans(CODE, it.id);
 }
 function openLoanForm(i) {
@@ -979,7 +979,7 @@ function openLoanForm(i) {
       '<div id="lAvail" class="small" style="margin:6px 0"></div><div id="lOthers" class="small" style="margin-bottom:6px"></div><div><button class="on" id="lGo">대여 신청</button> <button onclick="closeDlg()">취소</button></div>');
     var calc = function () {
       var s0 = $('lStart').value, d0 = $('lDue').value, used = 0;
-      info.loans.forEach(function (l) { if (!(l.due < s0 || d0 < l.start)) used += l.qty; });
+      info.loans.forEach(function (l) { if (l.overdue || !(l.due < s0 || d0 < l.start)) used += l.qty; });
       var left = info.total - used; $('lAvail').innerHTML = '그 기간에 빌릴 수 있는 수량: <b>' + Math.max(0, left) + '개</b>'; $('lQty').max = Math.max(1, left);
     };
     $('lOthers').innerHTML = info.loans.length ? '다른 분의 대여: ' + info.loans.map(function (l) { return esc(l.who) + ' ×' + l.qty + ' (' + l.start.slice(5) + '~' + l.due.slice(5) + ')'; }).join(' · ') : '';

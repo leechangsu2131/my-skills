@@ -1021,7 +1021,7 @@ DECISION_RULES = """아래는 학교 회의 녹음을 받아쓴 글이다. 파�
 여섯 절을 이 순서와 이름 그대로 쓴다. 안건을 어디에 둘지는 그 자리에서 있었던 일로 가른다.
 
 ## 이미 정한 것
-진행자나 맡은 사람이 "그렇게 하겠습니다", "그렇게 하는 걸로 하고"처럼 정리한 것. 다른 곳에서 정해진 것을 이 회의에서 그대로 하기로 확인한 것도 넣는다. 앞에서 의견이 갈렸어도 뒤에서 정리했으면 여기다. 전날 누가 한 말을 전해 준 것은 이 회의의 결정이 아니다. 정리된 내용을 '무엇은 어떻게 한다'로 잘라 말한다. 한 줄에 하나, 끝에 (시각). 없으면 '- 없음'.
+진행자나 맡은 사람이 "그렇게 하겠습니다", "그렇게 하는 걸로 하고"처럼 정리한 것. 다른 곳에서 정해진 것을 이 회의에서 그대로 하기로 확인한 것도 넣는다. 앞에서 의견이 갈렸어도 뒤에서 정리했으면 여기다. 전날 누가 한 말을 전해 준 것은 이 회의의 결정이 아니다. "개인적으로는", "힘들 것 같다"처럼 자기 생각을 말한 것도, 그 뒤에 "아직 결론이 안 났다"며 이야기를 이어 간 것도 정리가 아니다. 정리된 내용을 '무엇은 어떻게 한다'로 잘라 말한다. 한 줄에 하나, 끝에 (시각). 없으면 '- 없음'.
 
 ## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)
 세 가지가 모두 있을 때만: 진행자가 구체적인 안을 말함 → "이렇게 해도 될까요?" 하고 의견을 물음 → 아무도 답하지 않은 채 다음 안건으로 감. 한 사람이라도 의견을 내어 이야기가 오갔으면 여기가 아니라 '모인 것'·'갈린 것'·'이야기만'이다. 드문 일이니 억지로 채우지 않는다. 결정이라고도 보류라고도 부르지 않는다. 안건마다 이 모양:
@@ -1107,8 +1107,9 @@ def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex") -> P
             bad.append("여섯 절")
         stamps = re.findall(r"(?<!\d)(\d{1,2}:\d{2}:\d{2})(?!\d)", text)
         known = {_seconds(t) for t, _ in _spoken_lines(transcript) if t}
-        if any(not known or _seconds(s) < min(known) or _seconds(s) > max(known) for s in stamps):
-            bad.append("전사 범위 밖 시각")
+        missing = [s for s in dict.fromkeys(stamps) if _seconds(s) not in known]
+        if missing:
+            bad.append("전사에 없는 시각 " + ", ".join(missing))
         for title in titles[:4]:
             marker = f"## {title}"
             body = text.split(marker, 1)[1].split("\n## ", 1)[0] if marker in text else ""

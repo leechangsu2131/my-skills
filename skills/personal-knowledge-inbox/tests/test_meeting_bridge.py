@@ -73,6 +73,40 @@ def test_meeting_index_collapses_same_hash_and_shows_failure_status(tmp_path):
     assert len(rows) == 1 and "멈춤 (세 번 실패)" in rows[0]
 
 
+def test_meeting_index_counts_agenda_shapes_and_legacy_fallback(tmp_path):
+    shared = tmp_path / "shared"
+    root = shared / "minutes"
+    current = root / "2026-12-30-새모양"
+    current.mkdir(parents=True)
+    (current / "결정할 것.md").write_text(
+        "## 말없이 넘어간 것 — 안으로 내면 되는 것\n"
+        "### 첫 안건 (00:00:01)\n- 있었던 일\n- 정해졌다고 볼 점\n- 아직이라고 볼 점\n- 확인할 말\n"
+        "### 둘째 안건 (00:00:02)\n- 있었던 일\n- 정해졌다고 볼 점\n- 아직이라고 볼 점\n- 확인할 말\n"
+        "## 의견이 갈린 것 — 골라야 함\n"
+        "**안건 하나** (00:00:03)\n- 가. 첫째\n- 나. 둘째\n"
+        "**안건 둘** (00:00:04)\n- 가. 첫째\n- 나. 둘째\n"
+        "## 뜻이 모인 것\n| 정할 것 | 뜻 | 빈칸 | 시각 |\n|---|---|---|---|\n| 하나 | 모임 | | 00:00:05 |\n| 둘 | 모임 | | 00:00:06 |\n"
+        "## 이야기만 나오고 안이 없는 것\n- 하나 (00:00:07)\n- 없음.\n"
+        "## 먼저 확인하면 결정이 쉬워지는 것\n1. 하나 확인\n2. 둘 확인\n3. 없음\n",
+        encoding="utf-8")
+    legacy = root / "2026-12-29-옛모양"
+    legacy.mkdir()
+    (legacy / "결정할 것.md").write_text(
+        "## 말없이 넘어간 것 — 안으로 내면 되는 것\n- 옛 안건\n- 없음\n"
+        "## 의견이 갈린 것 — 고를 안\n- 옛 안건\n- 없음.\n"
+        "## 뜻이 모인 것\n- 옛 모인 뜻\n- 없음\n"
+        "## 이야기만 나오고 안이 없는 것\n- 옛 이야기\n- 없음.\n"
+        "## 먼저 확인하면 결정이 쉬워지는 것\n- 옛 확인\n- 없음\n",
+        encoding="utf-8")
+    module = SimpleNamespace(_shared_minutes_root=lambda: shared)
+    collect._update_meeting_index(module, current, {"recorded":"2026-12-30"})
+    rows = (shared / "회의 목록.md").read_text(encoding="utf-8").splitlines()
+    current_row = next(row for row in rows if "새모양" in row)
+    legacy_row = next(row for row in rows if "옛모양" in row)
+    assert "모인 것 2 · 고를 것 2 · 확인할 것 3 · 말없이 넘어간 것 2" in current_row
+    assert "모인 것 1 · 고를 것 1 · 확인할 것 2 · 말없이 넘어간 것 1" in legacy_row
+
+
 def test_bridge_default_off_does_not_call_minutes(monkeypatch, tmp_path):
     _quiet_prep(monkeypatch)
     monkeypatch.setattr(collect, "cfg", lambda key, default="": default)

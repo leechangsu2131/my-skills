@@ -245,6 +245,14 @@ def test_decisions_two_independent_drafts_then_merge_and_resume(tmp_path: Path):
     assert len(list((folder / "결정응답").glob("독립-*.md"))) == 2
     assert "PR350" not in output
     assert "## 먼저 확인하면 결정이 쉬워지는 것" in output
+    assert all(title in minutes.DECISION_RULES for title in (
+        "이미 정한 것", "말없이 넘어간 것", "뜻이 모인 것", "의견이 갈린 것",
+        "이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"))
+    assert "### 안건 이름 (시각)" in minutes.DECISION_RULES
+    assert all(f"- {label}:" in minutes.DECISION_RULES for label in (
+        "있었던 일", "정해졌다고 볼 만한 점", "아직이라고 볼 만한 점", "확인할 말"))
+    assert "<글 A>" in calls[2] and "<글 B>" in calls[2]
+    assert "<전사>" in calls[2] and "다음 회의는 월요일로 정했다." in calls[2]
 
 
 def test_decision_draft_saved_before_interruption_and_reused(tmp_path: Path):

@@ -60,6 +60,11 @@ def is_received(im, y: int) -> bool:
     return strip.getextrema()[0] < 90
 
 
+def already_sent_message(reason: str, posted_files: list[Path]) -> str:
+    files_text = ", ".join(path.name for path in posted_files) or "없음"
+    return f"이미 올라갔습니다. 다시 올리지 마세요. 까닭: {reason} 이미 올라간 파일: {files_text}"
+
+
 # ──────────────────────────── 윈도우 ────────────────────────────
 
 def room_window(room: str) -> tuple[int, str]:
@@ -175,37 +180,57 @@ def cmd_post(a) -> int:
         focus(True); time.sleep(.3)
     if typed():
         raise SystemExit("대화 입력 칸에 쓰던 글이 있습니다. 비우고 다시 하세요.")
+    posted_files: list[pathlib.Path] = []
     for f in files:
         before = set(sn.tops())
-        sn.post(sn.one(h, "파일 전송", cid=1002, cls="Button"), sn.BM_CLICK)
-        dlg = sn.wait(lambda: sn.tops("열기", "#32770"))
-        if not dlg:
-            raise SystemExit(f"파일 고르기 창이 안 열렸습니다({f.name} 부터 안 올림). 새 창: {[win32gui.GetWindowText(w) for w in sn.tops() if w not in before]}")
-        d = dlg[0]
-        time.sleep(.5)
-        sn.set_text(sn.one(d, "파일 이름 칸", cid=1148, cls="Edit"), str(f)); time.sleep(.3)
-        sn.post(sn.one(d, "열기 단추", cid=1, cls="Button"), sn.BM_CLICK)
-        if not sn.wait(lambda: d not in sn.tops(), 8):
-            raise SystemExit(f"파일 고르기 창이 안 닫혔습니다: {f.name}")
-        time.sleep(2)
-        extra = [w for w in sn.tops() if w not in before]
-        if extra:
-            sn.shot(extra[0]).save(sn.folder() / "failed.png")
-            raise SystemExit(f"{f.name} 뒤에 확인 창이 떴습니다: {[win32gui.GetWindowText(w) for w in extra]} · {folder() / 'failed.png'}")
+        try:
+            sn.post(sn.one(h, "파일 전송", cid=1002, cls="Button"), sn.BM_CLICK)
+            dlg = sn.wait(lambda: sn.tops("열기", "#32770"))
+            if not dlg:
+                raise SystemExit(f"파일 고르기 창이 안 열렸습니다({f.name} 부터 안 올림). 새 창: {[win32gui.GetWindowText(w) for w in sn.tops() if w not in before]}")
+            d = dlg[0]
+            time.sleep(.5)
+            sn.set_text(sn.one(d, "파일 이름 칸", cid=1148, cls="Edit"), str(f)); time.sleep(.3)
+            sn.post(sn.one(d, "열기 단추", cid=1, cls="Button"), sn.BM_CLICK)
+            if not sn.wait(lambda: d not in sn.tops(), 8):
+                raise SystemExit(f"파일 고르기 창이 안 닫혔습니다: {f.name}")
+            time.sleep(2)
+            extra = [w for w in sn.tops() if w not in before]
+            if extra:
+                sn.shot(extra[0]).save(sn.folder() / "failed.png")
+                raise SystemExit(f"{f.name} 뒤에 확인 창이 떴습니다: {[win32gui.GetWindowText(w) for w in extra]} · {sn.folder() / 'failed.png'}")
+        except SystemExit as exc:
+            if posted_files:
+                raise SystemExit(already_sent_message(str(exc), posted_files)) from exc
+            raise
+        except Exception as exc:
+            if posted_files:
+                raise SystemExit(already_sent_message(f"{f.name} 처리 중 오류: {exc}", posted_files)) from exc
+            raise
+        posted_files.append(f)
         print("올림:", f.name)
     if body:
         focus(True); time.sleep(.2)
         sn.set_text(edit, body.replace("\r\n", "\n").replace("\n", "\r\n")); time.sleep(.4)
         sn.post(sn.one(h, "전송", cid=1004, cls="Button"), sn.BM_CLICK)
         if not sn.wait(lambda: not typed(), 6):
-            raise SystemExit("[전송] 뒤에도 글이 입력 칸에 남아 있습니다. 화면을 보세요.")
+            reason = "[전송] 뒤에도 글이 입력 칸에 남아 있습니다."
+            if posted_files:
+                raise SystemExit(already_sent_message(reason, posted_files))
+            raise SystemExit(f"{reason} 글이 올라갔는지 화면을 확인하세요.")
         focus(False)
-    time.sleep(1)
-    sn.shot(h).save(sn.folder() / "after_chat.png")
-    with open(sn.folder() / "sent_log.jsonl", "a", encoding="utf-8") as fp:
-        fp.write(json.dumps({"room": title, "files": [str(f) for f in files], "body": body,
-                             "sent_at": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
-    print(f"올림 — 화면 확인: {folder() / 'after_chat.png'}")
+    try:
+        with open(sn.folder() / "sent_log.jsonl", "a", encoding="utf-8") as fp:
+            fp.write(json.dumps({"room": title, "files": [str(f) for f in posted_files], "body": body,
+                                 "sent_at": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        raise SystemExit(already_sent_message(f"보낸 기록 저장 실패: {exc}", posted_files)) from exc
+    try:
+        time.sleep(1)
+        sn.shot(h).save(sn.folder() / "after_chat.png")
+    except Exception as exc:
+        raise SystemExit(already_sent_message(f"보낸 뒤 화면 저장 실패: {exc}", posted_files)) from exc
+    print(f"올림 — 화면 확인: {sn.folder() / 'after_chat.png'}")
     return 0
 
 

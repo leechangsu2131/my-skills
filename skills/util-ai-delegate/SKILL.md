@@ -147,7 +147,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 
 ## 보고서·서식 일 맡기기 (12-15 AI 배움터 결과보고서)
 **맡기기 전에 [docs/knowhow/school-reports.md](../../docs/knowhow/school-reports.md)** — 근거 찾는 곳·쓰는 법·한글 쪽수 확인·다른 보고서와 겹치는 것.
-**어디에**: 학교 보고서·서식(hwpx) 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
+**어디에**: 한글 파일을 만들고 고치는 일은 Edge **한멜** '한글 문서 작성' 프로젝트 먼저(선생님 2026-12-31), 화면 캡처·쪽수 재기는 이 PC 작업자. 보고서 글을 쌓아 가며 쓰는 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
 작업자(claude.ai 대화)가 서식을 채우면, 모르는 칸은 【 】로 남긴다. 지어내지 않게 한 것은 맞다. 다만 그 뒤에 이 순서를 이어야 선생님 몫이 준다.
 1. **증빙·자료 붙이기**: 안티그래비티에 맡긴다(`run --engine agy --full`). 대화 읽기(`dashboard.py chat`) → 파일 찾기 → 현황판 `reply`+files 로 보낸다. 학생 이름·성적 파일은 빼게 한다.
 2. **【 】 목록 → 찾을 곳 정하기**: 지출은 에듀파인(admin-edufine 트랙 8 CSV), 활동은 사진·업무기록, 일정은 공문에서 찾는다. 찾을 곳에 그 칸이 없으면 **봇에 칸을 더하는 일**을 작업자에게 맡긴다. 에듀파인 값은 작업자가 읽지 않게 하고, 열 이름·행 수만 보게 한다.

@@ -423,7 +423,7 @@ class El:
         return self.kids.get(selector, [])
 
     def get_attribute(self, name):
-        return self.value if name == "value" else ""
+        return self.value if name in ("value", "placeholder") else ""
 
     def click(self):
         self.clicks += 1
@@ -433,6 +433,9 @@ class El:
 
     def send_keys(self, key):
         self.keys.append(key)
+
+    def clear(self):
+        self.value = ""
 
 
 class Driver(El):
@@ -444,11 +447,161 @@ class Driver(El):
 
 def test_rooms_use_the_name_box_not_the_last_message():
     a = El("학생A 학부모\n어제 말씀드린", kids={".name": [El("학생A 학부모")]})
-    b = El("학생B\n학생B 학부모님 안녕하세요")          # 이름 칸이 없으면 첫 줄만
+    b = El("학생B\n학생B 학부모님 안녕하세요", kids={
+        "span.font-bold.text-text-default": [El("학생B")]})
     hidden = El("학생A 학부모", shown=False)
     top = El("학생A 학부모", in_header=True)
     screen = so.Screen(Driver(kids={".profile-info-wrap": [a, b, hidden, top]}))
     assert [t for t, _ in screen.rooms()] == ["학생A 학부모", "학생B"]
+
+
+def test_today_two_word_lead_uses_the_title_element():
+    title = El("학생A 학부모(별명)")
+    row = El("7\n오늘 확인\n학생A 학부모(별명)\n지난 대화", kids={
+        "span.font-bold.text-text-default": [title]})
+    assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
+
+
+def test_yesterday_number_lead_uses_the_title_element():
+    title = El("학생A 학부모(별명)")
+    row = El("7\n학생A 학부모(별명)\n지난 대화", kids={
+        "span.font-bold.text-text-default": [title]})
+    assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
+
+
+def test_mixed_row_shapes_keep_each_element_title():
+    rows = [
+        El("7\n오늘 확인\n학생A 학부모(별명)\n미리보기", kids={
+            "span.font-bold.text-text-default": [El("학생A 학부모(별명)")]}),
+        El("8\n학생B 학부모(별명)\n미리보기", kids={
+            "span.font-bold.text-text-default": [El("학생B 학부모(별명)")]})]
+    assert [t for t, _ in so.Screen(Driver(kids={"ul li": rows})).rooms()] == [
+        "학생A 학부모(별명)", "학생B 학부모(별명)"]
+
+
+def test_name_in_other_room_preview_does_not_affect_title_match():
+    title = El("학생B 학부모(별명)")
+    row = El("7\n오늘 확인\n학생B 학부모(별명)\n학생A 관련 대화", kids={
+        "span.font-bold.text-text-default": [title]})
+    rooms = so.Screen(Driver(kids={"ul li": [row]})).rooms()
+    assert blocked(so.pick_room, [t for t, _ in rooms], "학생A") == "none"
+
+
+def test_name_in_row_without_unique_title_element_blocks_as_unsure():
+    row = El("7\n오늘 확인\n학생A 학부모(별명)\n미리보기")
+    rooms = so.Screen(Driver(kids={"ul li": [row]})).rooms()
+    assert blocked(so.pick_room, [t for t, _ in rooms], "학생A") == "unsure"
+
+
+@pytest.mark.parametrize("line", ["학생A는 오늘", "학생A학부모", "우리학생A"])
+def test_untitled_row_blocks_even_when_name_is_glued_to_other_letters(line):
+    row = El("7\n" + line)
+    rooms = so.Screen(Driver(kids={"ul li": [row]})).rooms()
+    assert blocked(so.pick_room, [t for t, _ in rooms], "학생A") == "unsure"
+
+
+def test_duplicate_exact_parent_rooms_still_block():
+    assert blocked(so.pick_room, ["학생A 학부모(별명1)", "학생A 학부모(별명2)"], "학생A") == "many"
+
+
+def test_partial_name_room_still_blocks():
+    assert blocked(so.pick_room, ["학생AB 학부모(별명)"], "학생A") == "partial"
+
+
+@pytest.mark.parametrize("prefix", ["", "CDwindow-"])
+def test_open_screen_accepts_raw_or_prefixed_target_handle(monkeypatch, prefix):
+    class Switch:
+        def __init__(self): self.selected = None
+        def window(self, handle): self.selected = handle
+    class Remote:
+        current_window_handle = "other"
+        window_handles = [prefix + "target123"]
+        switch_to = Switch()
+        def execute_cdp_cmd(self, *_):
+            return {"targetInfos": [{"type": "page", "url": "https://www.hiclass.net/hitalk",
+                                     "targetId": "target123"}]}
+    driver = Remote()
+    monkeypatch.setattr(so.hs, "SELENIUM_IMPORT_ERROR", None)
+    monkeypatch.setattr(so.hs, "attach", lambda port: driver)
+    class Connection:
+        def close(self): pass
+    monkeypatch.setattr(so.socket, "create_connection", lambda *_args, **_kw: Connection())
+    monkeypatch.setattr(so, "candidate_ports", lambda: [9222])
+    assert so.open_screen().d is driver
+    assert driver.switch_to.selected == prefix + "target123"
+
+
+class SearchInput(El):
+    """React 검색칸 모양: clear() 로는 값이 안 지워지고 Ctrl+A → Delete 로만 지워진다."""
+
+    def __init__(self, placeholder, value="", stuck=False):
+        super().__init__(tag="input", value=value)
+        self.placeholder, self.selected, self.stuck, self.cleared = placeholder, False, stuck, 0
+
+    def get_attribute(self, name):
+        if name == "placeholder":
+            return self.placeholder
+        if name == "value":
+            return self.value
+        return ""
+
+    def clear(self):
+        self.cleared += 1
+
+    def send_keys(self, key):
+        self.keys.append(key)
+        if key == "\ue009a":
+            self.selected = True
+        elif key == "\ue017":
+            if self.selected and not self.stuck:
+                self.value = ""
+            self.selected = False
+        else:
+            if self.selected and not self.stuck:
+                self.value = key
+            else:
+                self.value = (self.value or "") + key
+            self.selected = False
+
+
+def test_search_requires_one_exact_visible_hitalk_search_input(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    right = SearchInput("대화방 검색")
+    wrong = SearchInput("다른 검색")
+    d = Driver(kids={"input[type='text']": [wrong, right]})
+    assert so.Screen(d).search("학생A") is True
+    assert right.keys == ["\ue009a", "\ue017", "학생A"] and right.value == "학생A"
+    assert right.cleared == 0 and wrong.keys == []
+
+
+def test_search_replaces_previous_react_value_without_clear(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    box = SearchInput("이름, #태그 검색", value="이전학생")
+    d = Driver(kids={"input[type='text']": [box]})
+    assert so.Screen(d).search("다음학생") is True
+    assert box.cleared == 0 and box.value == "다음학생"
+    assert box.keys == ["\ue009a", "\ue017", "다음학생"]
+
+
+def test_search_stops_if_value_does_not_match_name(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    box = SearchInput("대화방 검색", value="이전학생", stuck=True)
+    d = Driver(kids={"input[type='text']": [box]})
+    assert so.Screen(d).search("다음학생") is False
+    assert box.value == "이전학생다음학생"
+
+
+def test_fill_blocks_as_no_search_when_search_value_mismatches(monkeypatch):
+    monkeypatch.setattr(so.time, "sleep", lambda _: None)
+    box = SearchInput("대화방 검색", value="이전학생", stuck=True)
+    d = Driver(kids={"input[type='text']": [box]})
+    assert blocked(so.fill, so.Screen(d), "다음학생", BODY) == "no_search"
+
+
+def test_search_stops_if_exact_search_input_is_ambiguous():
+    a, b = El(tag="input", value="대화방 검색"), El(tag="input", value="대화방 검색")
+    assert so.Screen(Driver(kids={"input[type='text']": [a, b]})).search("학생A") is False
+    assert a.keys == b.keys == []
 
 
 def test_header_does_not_guess():
@@ -545,22 +698,25 @@ def test_disabled_button_is_blocked_not_unknown(monkeypatch):
 # ── 재검토: 이름 없는 방 제목·머리글·크롬 연결 ──
 
 def test_room_title_ignores_name_in_own_preview():
-    row = El("17\n학생A 학부모(별명)\n학생A 엄마입니다")
+    row = El("17\n학생A 학부모(별명)\n학생A 엄마입니다", kids={
+        "span.font-bold.text-text-default": [El("학생A 학부모(별명)")]})
     assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
 
 
 def test_own_room_preview_with_name_can_be_sent(monkeypatch):
     d, screen = div_screen(monkeypatch)
     row = d.kids[".profile-info-wrap"][0]
-    row.kids = {}
+    row.kids = {"span.font-bold.text-text-default": [El("학생A 학부모(별명)")]}
     row.text = "17\n학생A 학부모(별명)\n학생A 엄마입니다"
     so.fill(screen, "학생A", BODY)
     assert so.send(screen, so.CONFIRM)["status"] == "sent"
 
 
 def test_other_household_preview_with_name_does_not_block_or_select():
-    target = El("21\n학생A 학부모(별명A)\n학생A 엄마입니다")
-    other = El("22\n학생B 학부모(별명B)\n학생A 엄마입니다")
+    target = El("21\n학생A 학부모(별명A)\n학생A 엄마입니다", kids={
+        "span.font-bold.text-text-default": [El("학생A 학부모(별명A)")]})
+    other = El("22\n학생B 학부모(별명B)\n학생A 엄마입니다", kids={
+        "span.font-bold.text-text-default": [El("학생B 학부모(별명B)")]})
     rooms = so.Screen(Driver(kids={"ul li": [other, target]})).rooms()
     titles = [title for title, _ in rooms]
     assert titles == ["학생B 학부모(별명B)", "학생A 학부모(별명A)"]
@@ -568,7 +724,8 @@ def test_other_household_preview_with_name_does_not_block_or_select():
 
 
 def test_room_without_number_uses_first_line_as_title():
-    row = El("학생A 학부모(별명)\n미리보기")
+    row = El("학생A 학부모(별명)\n미리보기", kids={
+        "span.font-bold.text-text-default": [El("학생A 학부모(별명)")]})
     assert so.Screen(Driver(kids={"ul li": [row]})).rooms()[0][0] == "학생A 학부모(별명)"
 
 
@@ -657,3 +814,114 @@ def test_attach_stdout_does_not_mix_with_json(monkeypatch, capsys, quiet):
     code = so.main(["cancel"], screen_factory=so.open_screen)
     lines = capsys.readouterr().out.strip().splitlines()
     assert code == 0 and len(lines) == 1 and json.loads(lines[0])["status"] == "cancelled"
+
+
+# ── 가려진 탭 깨우기·채운 뒤 보내기 단추 확인 ──
+
+def test_open_screen_enables_focus_emulation_and_active_lifecycle(monkeypatch):
+    calls = []
+
+    class TrackingSwitch:
+        def window(self, handle):
+            calls.append(("switch", handle))
+
+    class TrackingDriver:
+        current_window_handle = "other"
+        window_handles = ["target123"]
+        switch_to = TrackingSwitch()
+
+        def execute_cdp_cmd(self, method, params):
+            calls.append((method, params))
+            if method == "Target.getTargets":
+                return {"targetInfos": [{"type": "page", "url": "https://app.hitalk.example/", "targetId": "target123"}]}
+            return {}
+
+    monkeypatch.setattr(so.hs, "SELENIUM_IMPORT_ERROR", None)
+    monkeypatch.setattr(so.hs, "attach", lambda port: TrackingDriver())
+    monkeypatch.setattr(so.socket, "create_connection", lambda *_a, **_k: Connected())
+    monkeypatch.setattr(so, "candidate_ports", lambda: [9222])
+    so.open_screen()
+    assert calls == [
+        ("Target.getTargets", {}),
+        ("switch", "target123"),
+        ("Emulation.setFocusEmulationEnabled", {"enabled": True}),
+        ("Page.setWebLifecycleState", {"state": "active"}),
+    ]
+    assert not any(m in ("Page.bringToFront", "Target.activateTarget") for m, _ in calls)
+
+
+def test_open_screen_continues_if_wake_cdp_fails(monkeypatch):
+    calls = []
+
+    class FlakyDriver(AttachDriver):
+        def execute_cdp_cmd(self, method, params):
+            calls.append(method)
+            if method == "Emulation.setFocusEmulationEnabled":
+                raise RuntimeError("unsupported")
+            return super().execute_cdp_cmd(method, params)
+
+    open_ports(monkeypatch, lambda port: FlakyDriver())
+    assert so.open_screen().d is not None
+    assert "Emulation.setFocusEmulationEnabled" in calls
+    assert "Page.setWebLifecycleState" in calls
+
+
+def test_fill_reverts_when_send_button_stays_off(quiet):
+    screen = FakeScreen("학생A 학부모")
+    screen.send_control = lambda: (_ for _ in ()).throw(so.Blocked("button_off", "꺼짐"))
+    assert blocked(so.fill, screen, "학생A", BODY) == "button_off"
+    assert screen.drafts[0] == ""
+    assert not (quiet / "state.json").exists()
+    assert screen.presses == 0
+
+
+def test_fill_waits_briefly_for_send_button_to_enable(monkeypatch):
+    monkeypatch.setattr(so, "WAIT_HEADER", 1.0)
+    monkeypatch.setattr(so, "POLL", 0.0)
+    screen = FakeScreen("학생A 학부모")
+    tries = [0]
+
+    def delayed_control():
+        tries[0] += 1
+        if tries[0] < 3:
+            raise so.Blocked("button_off", "꺼짐")
+        return lambda: pytest.fail("채우기는 보내기를 누르면 안 됩니다")
+
+    screen.send_control = delayed_control
+    out = so.fill(screen, "학생A", BODY)
+    assert out["status"] == "filled" and tries[0] == 3 and screen.drafts[0] == BODY
+
+
+def test_fill_does_not_clear_other_room_when_button_stays_off():
+    screen = FakeScreen("학생A 학부모", "학생B 학부모")
+
+    def switch_and_block():
+        screen.current = 1
+        screen.drafts[1] = "다른 방 글"
+        raise so.Blocked("button_off", "꺼짐")
+
+    screen.send_control = switch_and_block
+    assert blocked(so.fill, screen, "학생A", BODY) == "button_off"
+    assert screen.drafts[1] == "다른 방 글"
+    assert screen.drafts[0] == BODY
+
+
+def test_fill_reverts_when_send_button_is_ambiguous(quiet):
+    screen = FakeScreen("학생A 학부모")
+    tries = [0]
+
+    def ambiguous():
+        tries[0] += 1
+        raise so.Blocked("send_button", "여러 개")
+
+    screen.send_control = ambiguous
+    assert blocked(so.fill, screen, "학생A", BODY) == "send_button"
+    assert tries[0] == 1 and screen.drafts[0] == "" and not (quiet / "state.json").exists()
+
+
+def test_div_fill_reverts_on_real_button_off(monkeypatch, quiet):
+    d, screen = div_screen(monkeypatch)
+    d.button.is_enabled = lambda: False
+    assert blocked(so.fill, screen, "학생A", BODY) == "button_off"
+    assert d.box.text == ""
+    assert not (quiet / "state.json").exists()

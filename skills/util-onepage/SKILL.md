@@ -54,8 +54,15 @@ my-skills 폴더에서:
 ## 다른 AI 에게 시킬 때
 지시 끝에 이 한 줄과 위 형식 상자를 붙인다: `답은 아래 형식의 글로만 써 줘. HTML·그림은 만들지 말고, 자료에 없는 사실은 더하지 마.` 받은 답은 `--clip` 으로 연다. 누구에게 맡길지는 [specialists.md](../../docs/knowhow/specialists.md).
 
+## 클로드 코드 대화 그림 (`chat_shot.py`)
+보고서 증빙용으로 실제 대화 기록(`.jsonl`)에서 고른 말만 있는 그대로 PNG 한 장으로 뽑는다(다듬기·새 글 넣기 없음).
+- `python skills/util-onepage/chat_shot.py find <낱말> [--days N]` — `~/.claude/projects/**/*.jsonl` 에서 줄 단위로 빠르게 찾고, 말 번호·한국 시각·누가·앞 80자를 보여 준다.
+- `python skills/util-onepage/chat_shot.py shot <대화ID 또는 경로> --pick "12:시작~끝" --pick "17:조각1" --pick "17:조각2" --ratio 7.17 --out x.png` — 같은 번호를 연달아 적으면 한 말풍선으로 묶고, 빠진 앞·가운데·뒤에는 `…` 이 저절로 붙는다. `--ratio` 가 3.5 이상이면 두 말풍선을 나란히 놓고 글자 크기를 칸에 맞춘다.
+- 도구 결과·`<task-notification>`·`<system-reminder>`·`<ide_…>`·이어받기 요약은 사람 말로 치지 않는다. 이메일·전화번호·`C:\Users\…` 경로가 고른 글에 있거나 자를 낱말을 못 찾으면 PNG 를 만들지 않고 오류로 막는다. `--out` 을 빼면 `data_dir("util-onepage")` 아래에 저장한다.
+
 ## 고칠 때
 - 형식을 늘리지 않는다. 낱말이 많아지면 AI 가 틀린다. 정해진 그림으로 안 되는 것만 제미나이 웹·클로드 웹에 HTML 로 맡긴다. (→ ISSUE-001)
+- `chat_shot.py` 는 증빙용이므로 원문 수정·보정 기능을 넣지 않는다. 가짜 홈(`USERPROFILE`)에서 돌릴 때는 `MY_SKILLS_DOCUMENTS` 부모 폴더의 `.claude/projects` 도 함께 확인하고, 큰 폴더 검색은 바이트 줄 검색으로 먼저 거른 뒤 후보 파일만 JSON 파싱한다. (→ ISSUE-002)
 
 ## 문서
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록

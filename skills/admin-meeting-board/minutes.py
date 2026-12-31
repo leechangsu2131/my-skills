@@ -898,6 +898,14 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
             for future in futures:
                 candidates.extend(future.result())
     candidates.sort(key=lambda x: _seconds(x.get("time") or "00:00:00"))
+    unique_candidates, candidate_keys = [], set()
+    for candidate in candidates:
+        key = (str(candidate.get("kind", "")), _candidate_key(candidate))
+        if key in candidate_keys:
+            continue
+        candidate_keys.add(key)
+        unique_candidates.append(candidate)
+    candidates = unique_candidates
     flagged = [{**x, "candidate": x.get("content") or x.get("quote") or f"{x.get('time','')} 구간 후보", "reason": "인용 문장이 해당 구간에서 확인되지 않음"} for x in candidates if not x.get("verified")]
     merged_path = dest / "통합.json"
     actionable_path = dest / "합치기-결정.json"
@@ -980,12 +988,12 @@ def run(source: Path, *, name: str | None = None, draft_engine: str = "codex",
         final_path.write_text(final, encoding="utf-8")
         report_path.write_text(report, encoding="utf-8")
     if shared_root:
-        ensure_decisions(dest, delegate_fn or _delegate, draft_engine)
+        ensure_decisions(dest, delegate_fn or _delegate, draft_engine, silent_candidates=candidates)
         if name is None:
             dest = _title_folder(dest, final, delegate_fn or _delegate, draft_engine, source_digest)
         published = _publish_shared(dest, shared_root, source_digest)
         return published
-    ensure_decisions(dest, delegate_fn or _delegate, draft_engine)
+    ensure_decisions(dest, delegate_fn or _delegate, draft_engine, silent_candidates=candidates)
     if name is None:
         dest = _title_folder(dest, final, delegate_fn or _delegate, draft_engine, source_digest)
     return dest
@@ -1021,7 +1029,8 @@ def _title_folder(folder: Path, minutes_text: str, delegate_fn, engine: str, dig
     return target
 
 
-def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex") -> Path:
+def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex",
+                     silent_candidates: list[dict] | None = None) -> Path:
     """완성 정리본에서 회의 결정 선택지를 만들고 근거 범위·번호 누락을 점검한다."""
     result = folder / "결정할 것.md"
     minutes = folder / "정리본.md"
@@ -1132,16 +1141,68 @@ def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex") -> P
         return valid
 
     def verified_quote(quote):
-        target = _norm(str(quote or ""))
-        if not target:
-            return None
-        for line in transcript.splitlines():
-            match = re.match(r"^\[(\d{2}:\d{2}:\d{2})\]\s*(?:말한 사람\s*\d+\s*:\s*)?(.*)$", line)
-            if match and target in _norm(match.group(2)):
-                return match.group(1)
-        return None
+        return _quote_time(transcript, str(quote or "").strip())
 
     silent = data.get("silent", []) if isinstance(data.get("silent", []), list) else []
+    silent_source_ids = {i for i, section, _line in numbered
+                         if section.startswith("말없이 넘어간 것")}
+    if silent_candidates is None:
+        saved = []
+        for candidate_path in sorted((folder / "구간").glob("*.json")) if (folder / "구간").is_dir() else []:
+            try:
+                value = json.loads(candidate_path.read_text(encoding="utf-8"))
+                if isinstance(value, list):
+                    saved.extend(value)
+            except (OSError, ValueError):
+                continue
+        silent_candidates = saved
+    seen_candidate_keys, seen_candidate_topics, verified_candidate_silent = set(), set(), []
+    for candidate in silent_candidates:
+        if not isinstance(candidate, dict) or candidate.get("kind") not in {"말없이 넘어감", "silent"}:
+            continue
+        topic = re.sub(r"\s+", " ", str(candidate.get("content", ""))).strip()
+        proposal_quote = re.sub(r"\s+", " ", str(candidate.get("proposal_quote") or candidate.get("quote", ""))).strip()
+        question_quote = re.sub(r"\s+", " ", str(candidate.get("question_quote", ""))).strip()
+        transition_quote = re.sub(r"\s+", " ", str(candidate.get("transition_quote", ""))).strip()
+        proposal_time = verified_quote(proposal_quote)
+        transition_time = verified_quote(transition_quote)
+        question_time = verified_quote(question_quote) if question_quote else None
+        quote_key = _candidate_key(candidate) or _norm(proposal_quote)
+        topic_key = _norm(topic)
+        if (not topic or not proposal_time or not transition_time or (question_quote and not question_time)
+                or quote_key in seen_candidate_keys or topic_key in seen_candidate_topics):
+            continue
+        seen_candidate_keys.add(quote_key)
+        seen_candidate_topics.add(topic_key)
+        refs = [i for i in silent_source_ids if _norm(topic) in _norm(source_rows[i][1])
+                or _norm(source_rows[i][1]) in _norm(topic)]
+        candidate_silent = {"topic": topic, "proposal_quote": proposal_quote,
+                            "question_quote": question_quote, "transition_quote": transition_quote,
+                            "established_basis": "제안을 말하고 의견을 물은 뒤 다음 안건으로 넘어갔습니다.",
+                            "not_established_basis": "전사에서 명시적으로 정하거나 찬성한다는 말은 확인되지 않았습니다.",
+                            "check_message": f"{topic}으로 정해진 것으로 알고 진행해도 될까요?",
+                            "ids": refs, "time": proposal_time}
+        verified_candidate_silent.append(candidate_silent)
+    if verified_candidate_silent:
+        silent = verified_candidate_silent
+    classified_silent_ids = {ref for row in silent for ref in row_ids(row)}
+    silent_missing = [] if verified_candidate_silent else sorted(silent_source_ids - classified_silent_ids)
+    if silent_missing:
+        retry_prompt = ("정리본의 다음 줄은 후보 단계에서 '말없이 넘어간 것'으로 따로 보존됐습니다. "
+                        "이 안건들을 결정·보류·모인 것이라고 단정하지 마세요. 제안·질문(있으면)·다음 안건 전환 인용을 전사에서 찾아 그대로 적으세요. "
+                        "두 근거 문장과 정중한 확인 질문이 확인되는 항목만 silent에 넣고, 없는 인용은 만들지 마세요. "
+                        'JSON 객체 {"silent":[{"topic":"...","proposal_quote":"...","question_quote":"...","transition_quote":"...",'
+                        '"established_basis":"...","not_established_basis":"...","check_message":"...","ids":[1]}]} 만 반환하세요.\n'
+                        f"정리본 줄:\n{json.dumps([source_rows[i] for i in silent_missing], ensure_ascii=False)}\n"
+                        f"전사본:\n{transcript}")
+        retry_raw = delegate_fn(retry_prompt, engine)
+        try:
+            retry_data = json.loads(retry_raw)
+        except (TypeError, json.JSONDecodeError):
+            retry_match = re.search(r"\{.*\}", str(retry_raw), re.S)
+            retry_data = json.loads(retry_match.group(0)) if retry_match else {}
+        if isinstance(retry_data, dict) and isinstance(retry_data.get("silent"), list):
+            silent.extend(retry_data["silent"])
     kept_silent, silent_ids, silent_keys = [], set(), set()
     for row in silent:
         if not isinstance(row, dict):
@@ -1153,9 +1214,20 @@ def ensure_decisions(folder: Path, delegate_fn=None, engine: str = "codex") -> P
         topic = str(row.get("topic", "")).strip()
         check_message = str(row.get("check_message", "")).strip()
         refs = row_ids(row)
+        if not refs and topic:
+            matching_ids = [i for i in silent_source_ids if _norm(topic) in _norm(source_rows[i][1])]
+            if len(matching_ids) == 1:
+                refs = matching_ids
+                row["ids"] = refs
+        if not refs and len(silent_source_ids) == 1:
+            refs = list(silent_source_ids)
+            row["ids"] = refs
+        if not topic and refs:
+            topic = re.sub(r"^\s*[-*]\s+(?:\[.*?\]\s*)?", "", source_rows[refs[0]][1]).strip()
+        row["topic"] = topic
         key = (_norm(topic), tuple(refs))
         if (not topic or not proposal_time or not transition_time or (question_quote and not question_time)
-                or not check_message.endswith("?") or key in silent_keys):
+                or not check_message.endswith(("?", "？")) or key in silent_keys):
             validation_notes.append("말없이 넘어간 것의 제안·질문·전환 인용을 확인하지 못해 해당 분류를 보류했습니다.")
             continue
         silent_keys.add(key)

@@ -79,3 +79,5 @@ python class_assign.py check "<서식2>_초안.xlsx" <서식1 여러 개>
 - 학급 편성 명렬 CSV 는 같은 학생 줄이 겹쳐 나올 때가 있다 — 이름으로 한 번만 센다. 명렬과 성별 명단의 학생이 다르면 멈춘다(전입·전출 뒤 다시 받기)(→ ISSUE-008).
 - hwpx `<hp:t>` 안에 `<hp:fwSpace/>`·`<hp:nbSpace/>`·`<hp:lineBreak/>` 가 끼면 `fill_hwpx.py` 의 `para_text`(`t.text`)가 뒤 글(`.tail`)을 놓친다 → 읽을 때는 `t.itertext()`, 문장·체크 안내가 섞인 칸은 통째로 덮지 말고 해당 `<hp:t>` 만 고쳐 원문을 유지한다(→ ISSUE-012).
 - 새 양식 예시 칸에 채우면 파란 기울임·작은 기울임(`charPrIDRef`)을 그대로 물려받는다 → `hwp_check.py` 쪽 그림으로 보고 `header.xml` 의 검정 바로체(좁은 칸은 9pt)로 바꾼 뒤 다시 본다(→ ISSUE-012).
+- 테두리가 있는 서식은 쪽수만 같아도 줄이 늘면 아래 테두리가 종이 끝에 붙어 출력 때 잘린다 → PDF 로 원본과 1쪽 바깥 테두리 아래 선 위치(mm)·내부 간격을 견주고 빈 문단 줄이기→칸 높이→줄 간격 순으로 맞춘 뒤 `<hp:linesegarray>` 를 지워 다시 잰다(→ ISSUE-012).
+- hwpx 에 도장 그림을 넣을 때는 `BinData/`·`content.hpf` 에 등록하고 `<hp:pic>` 을 `treatAsChar="0" textWrap="BEHIND_TEXT"` 로 두며, 음수 `vertOffset` 이 0 으로 눌릴 수 있으니 위 빈 문단에 양수 오프셋으로 단다. 투명 알파 PNG 는 한글 PDF 변환 때 점무늬가 생길 수 있어 흰 배경 RGB PNG 가 깨끗하다(→ ISSUE-012).

@@ -172,8 +172,14 @@ class Screen:
             return False
         box = inputs[0]
         box.click()
-        box.clear()
+        time.sleep(0.1)
+        box.send_keys("\ue009a")        # Keys.CONTROL + "a" (React 검색칸 비우기)
+        time.sleep(0.1)
+        box.send_keys("\ue017")         # Keys.DELETE
+        time.sleep(0.1)
         box.send_keys(name)
+        if (box.get_attribute("value") or "") != name:
+            return False
         time.sleep(1.5)
         return True
 

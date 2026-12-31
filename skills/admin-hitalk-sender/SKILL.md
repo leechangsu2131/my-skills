@@ -22,6 +22,8 @@ The existing toolchain in this folder already supports:
 - Filling placeholders not only for score fields, but also for arbitrary sheet headers such as `[담임교사]`, `[평가명]`, `[역할명]`
 - Filtering recipients by a marker column such as `보충지도=y`
 
+> **점수처럼 학생마다 글이 다른 것은 아래 '한 분께 보내기'(`send_one.py`)를 되풀이한다.** 여러 명 보내기(`hitalk_sender.py`)는 이름 일부만 같아도 방을 누르고 보낸 것을 화면에서 확인하지 않아, 다른 집에 점수가 갈 수 있다 (→ ISSUE-001)
+
 ## Prefer This Workflow
 
 1. Confirm the recipient set first.
@@ -125,7 +127,7 @@ When the user provides message text directly:
 3. Replace only obviously reusable parts with placeholders such as `[학생]`, `[담임교사]`, `[평가명]`.
 4. Use dry-run output to show the filled preview before any send step.
 
-When the user asks for score messages, use the existing score-based setup.
+When the user asks for score messages, repeat `send_one.py` per student ('점수를 한 분씩 보내는 순서'), not the score-based multi-sender.
 
 When the user asks for 학습지도 권유, 보충프로그램 안내, 상담 안내, 또래교사 역할 안내, or similar parent communication, prefer a custom template file and lean on header placeholders rather than rewriting the automation.
 
@@ -152,6 +154,14 @@ python send_one.py cancel
 - 기록은 `data_dir("admin-hitalk-sender")/send_one` 에만.
 - 여러 분께 차례로 보낼 때: 두 건을 동시에 돌리지 않고 한 분씩 `글↔명단·점수 대조 → fill → 머리글·글 칸 재확인 → send → 대화 1회 표시·화면 사진 저장 → 5초 대기` 순서로 진행한다.
 - 도중에 멈추면 `sent_log.jsonl` 과 대화 화면을 먼저 보고 이미 간 분은 건너뛰며, `--again` 없이 이어 간다. 끝나면 검색칸을 비워 두고 `sent` 수와 사진 수를 맞춰 본다.
+
+### 점수를 한 분씩 보내는 순서 (2026-12-31 쑥쑥1, 17분 모두 보냄)
+
+1. 선생님께 한 번에 여쭙는다: 어느 시험, 문구, 뺄 학생(기준에 못 미친 학생은 점수만 보내지 않고 따로 연락하시게 뺌).
+2. 명단의 번호·이름을 다른 명단과 대조하고, 글은 채점표와 명단에서 **프로그램으로** 학생마다 한 파일씩 만든다(줄바꿈 없는 한 줄).
+3. 9222 크롬에 로그인된 하이톡 탭 하나. **한 분께 먼저** 보내고 화면 사진으로 받는 분·글·전송을 확인한다.
+4. 나머지 인원을 말씀드려 승인받은 뒤 차례로 보낸다(한 분에 30초 안팎). `unknown`·전송 실패·로그인 화면이면 전체를 멈춘다.
+5. 끝나면 `sent_log.jsonl` 의 이름·글·점수를 채점표와 다시 맞추고, 사진을 모아 본다.
 
 ## 고칠 때
 

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -309,11 +310,24 @@ class _AssignMsgEdit(QPlainTextEdit):
     """보낼 글 편집칸: Esc 닫기."""
 
     escape_pressed = Signal()
+    enter_pressed = Signal()
+    enter_sends = False   # 다른 그룹에 보내기: Enter 로 보냄, Shift+Enter 는 줄 바꿈(ISSUE-251)
+    _ime_composing = False
+
+    def inputMethodEvent(self, event) -> None:
+        self._ime_composing = bool(event.preeditString())
+        super().inputMethodEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:
             event.accept()
             self.escape_pressed.emit()
+            return
+        if (self.enter_sends and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            event.accept()
+            if not (self._ime_composing or event.isAutoRepeat()):
+                self.enter_pressed.emit()
             return
         super().keyPressEvent(event)
 
@@ -330,12 +344,16 @@ class AnswerCard(QWidget):
         on_trial: Callable[[dict], object] | None = None,
         on_handoff: Callable[[dict], object] | None = None,
         on_later: Callable[[dict], object] | None = None,
+        on_did: Callable[[dict], object] | None = None,
         on_next: Callable[[], dict | None] | None = None,
         parent: QWidget | None = None,
         empty_close_ms: int = EMPTY_CLOSE_MS,
         on_assign: Callable[[dict], object] | None = None,
         on_assign_plan: Callable[[str], dict | None] | None = None,
         on_assign_context: Callable[[], dict] | None = None,
+        on_review: Callable[[dict], object] | None = None,
+        on_group_targets: Callable[[dict], list] | None = None,
+        on_group_plan: Callable[[dict, str], object] | None = None,
     ) -> None:
         flags = (
             Qt.WindowType.Tool
@@ -353,7 +371,11 @@ class AnswerCard(QWidget):
         self._on_run = on_run
         self._on_trial = on_trial
         self._on_handoff = on_handoff
+        self._on_review = on_review
+        self._on_group_targets = on_group_targets
+        self._on_group_plan = on_group_plan
         self._on_later = on_later
+        self._on_did = on_did
         self._on_next = on_next
         self._on_assign = on_assign
         self._on_assign_plan = on_assign_plan
@@ -460,7 +482,7 @@ class AnswerCard(QWidget):
         self.trial_btn = QPushButton("")   # 작업자가 못 해 본 시험을 반중력이 대신(ISSUE-241)
         self.trial_btn.setAutoDefault(False)
         self.trial_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.trial_btn.setToolTip("작업자가 못 해 봤다고 적은 시험을 이 PC 의 반중력이 시험용 학생 계정으로 해 봅니다. 지우기·합치기는 안 합니다.")
+        self.trial_btn.setToolTip("이 할 일을 이 PC 의 반중력이 대신 해 봅니다(Ctrl+Alt+M). 홈페이지는 시험용 학생 계정만 쓰고, 지우기·합치기는 안 합니다.")
         self.trial_btn.clicked.connect(self._handle_trial_clicked)
         ans_body.addWidget(self.trial_btn, 0, Qt.AlignmentFlag.AlignLeft)
         self.handoff_btn = QPushButton("")   # 웹 작업자가 자기 자리에서 못 하는 일을 이 PC 의 코덱스가 이어받기(ISSUE-242)
@@ -469,6 +491,24 @@ class AnswerCard(QWidget):
         self.handoff_btn.setToolTip("작업자가 적어 준 글로 이 PC 의 코덱스가 따로 뗀 폴더에서 이어받습니다. 저장은 총괄이 검토한 뒤에 합니다.")
         self.handoff_btn.clicked.connect(self._handle_handoff_clicked)
         ans_body.addWidget(self.handoff_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        pass_row = QHBoxLayout()   # 다른 계정에 넘기기(ISSUE-251)
+        pass_row.setContentsMargins(0, 0, 0, 0)
+        pass_row.setSpacing(6)
+        self.review_btn = QPushButton("")
+        self.review_btn.setAutoDefault(False)
+        self.review_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.review_btn.clicked.connect(self._handle_review_clicked)
+        self.review_btn.hide()
+        pass_row.addWidget(self.review_btn)
+        self.group_btn = QPushButton("↗ 다른 그룹에")
+        self.group_btn.setAutoDefault(False)
+        self.group_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.group_btn.setToolTip("다른 그룹의 노는 계정에 이 답의 한 일·하실 일을 넘깁니다. 글을 고치고 Enter 로 보냅니다.")
+        self.group_btn.clicked.connect(self._handle_group_clicked)
+        self.group_btn.hide()
+        pass_row.addWidget(self.group_btn)
+        pass_row.addStretch(1)
+        ans_body.addLayout(pass_row)
 
         self.more_btn = QPushButton("답 전체 보기 ▾")
         self.more_btn.setAutoDefault(False)
@@ -520,7 +560,7 @@ class AnswerCard(QWidget):
         input_row.addWidget(self.send_btn, 0, Qt.AlignmentFlag.AlignBottom)
         ans_body.addLayout(input_row)
 
-        # 아래 단추: [창 열기] [나중에] [이 계정에 다음 일]
+        # 아래 단추: [창 열기] [나중에] [했음] [이 계정에 다음 일]
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
         action_row.setSpacing(6)
@@ -534,6 +574,12 @@ class AnswerCard(QWidget):
         self.later_btn.setDefault(False)
         self.later_btn.clicked.connect(self._handle_later_clicked)
         action_row.addWidget(self.later_btn)
+        self.did_btn = QPushButton("했음")
+        self.did_btn.setToolTip("이 할 일을 세로줄에서 뺍니다. 아무에게도 보내지 않고, 새 답이 오면 다시 보입니다.")
+        self.did_btn.setAutoDefault(False)
+        self.did_btn.setDefault(False)
+        self.did_btn.clicked.connect(self._handle_did_clicked)
+        action_row.addWidget(self.did_btn)
         self.next_job_btn = QPushButton("이 계정에 다음 일")
         self.next_job_btn.setObjectName("nextJobBtn")
         self.next_job_btn.setAutoDefault(False)
@@ -629,6 +675,7 @@ class AnswerCard(QWidget):
         self.assign_msg_edit.setMaximumHeight(110)
         self.assign_msg_edit.textChanged.connect(self._on_assign_msg_edited)
         self.assign_msg_edit.escape_pressed.connect(self.close)
+        self.assign_msg_edit.enter_pressed.connect(self._handle_assign_enter)
         self.assign_msg_edit.hide()
         msg_mid.addWidget(self.assign_msg_edit)
         msg_row.addLayout(msg_mid, 1)
@@ -721,6 +768,8 @@ class AnswerCard(QWidget):
         self.run_btn.setVisible(bool(commands and self._on_run is not None and item.get("hwnd")))
         self.set_trial(item.get("trial"))
         self.set_handoff(item.get("handoff"))
+        self.set_review(item.get("review"))
+        self.group_btn.setVisible(bool(item.get("group_send") and self._on_group_plan is not None))
         self.did_label.setText(f"한 일  {did}")
         check = str(item.get("check") or "").strip()
         self.did_label.setVisible(bool(did and (todo or check)))
@@ -871,6 +920,14 @@ class AnswerCard(QWidget):
         """시험 맡기기 단추만 바꾼다 — 쓰던 답은 그대로."""
         self._set_side_button("trial", self.trial_btn, trial, self._on_trial)
 
+    def press_trial(self) -> bool:
+        """단축키 Ctrl+Alt+M — 떠 있는 카드에 맡기기 단추가 있으면 누른다(ISSUE-247)."""
+        if not self.isVisible() or self._mode != "answer" or self.trial_btn.isHidden():
+            return False
+        if self.trial_btn.isEnabled():
+            self.trial_btn.click()
+        return True
+
     def set_handoff(self, handoff: dict | None) -> None:
         self._set_side_button("handoff", self.handoff_btn, handoff, self._on_handoff)
 
@@ -882,6 +939,54 @@ class AnswerCard(QWidget):
         if show:
             btn.setText(str(look.get("text") or ""))
             btn.setEnabled(bool(look.get("enabled")))
+
+    def set_review(self, review: dict | None) -> None:
+        self._set_side_button("review", self.review_btn, review, self._on_review)
+        self.review_btn.setToolTip(str((review or {}).get("tip") or ""))
+
+    def press_review(self) -> bool:
+        """단축키 Ctrl+Alt+K — 떠 있는 카드에 검토 단추가 있으면 누른다. 흐려도 불러 까닭을 알린다(ISSUE-251)."""
+        if not self.isVisible() or self._mode != "answer" or self.review_btn.isHidden():
+            return False
+        self._handle_review_clicked()
+        return True
+
+    def _handle_review_clicked(self) -> None:
+        self._side_clicked(self._on_review, self.set_review)
+
+    def group_menu(self) -> QMenu:
+        """다른 그룹 목록 — 노는 계정이 없는 그룹은 흐리게."""
+        menu = QMenu(self)
+        item = dict(self._item or {})
+        rows = self._on_group_targets(item) if self._on_group_targets is not None else []
+        for group, who in rows:
+            act = menu.addAction(f"{group} → {who}" if who else f"{group} (노는 계정 없음)")
+            act.setEnabled(bool(who))
+            act.triggered.connect(lambda _=False, g=group: self.show_handover(item, g))
+        return menu
+
+    def _handle_group_clicked(self) -> None:
+        self._close_timer.stop()
+        self.group_menu().exec(self.group_btn.mapToGlobal(self.group_btn.rect().bottomLeft()))
+
+    def show_handover(self, item: dict, group: str) -> None:
+        """일 주기 모양을 받을 계정·글이 채워진 채 연다. 저절로 보내지 않는다(ISSUE-251)."""
+        plan = self._on_group_plan(item, group) if self._on_group_plan is not None else None
+        if not plan:
+            return
+        self.show_assign()
+        self.assign_input.hide()
+        self._assign_base_plan = dict(plan)
+        self._assign_msg_edited = True
+        self._assign_custom_msg = str(plan.get("message") or "")
+        self._apply_candidate_to_plan()
+        self.assign_msg_edit.enter_sends = True
+        self.assign_msg_edit.setMaximumHeight(220)
+        self.assign_msg_edit.setMinimumHeight(140)
+        self._toggle_assign_msg_edit()
+        self.edit_msg_btn.hide()
+        self._render_assign_plan()
+        self._position_near_sidebar()
 
     def _handle_trial_clicked(self) -> None:
         self._side_clicked(self._on_trial, self.set_trial)
@@ -909,12 +1014,18 @@ class AnswerCard(QWidget):
             self.show()
 
     def _handle_later_clicked(self) -> None:
+        self._put_off(self._on_later)
+
+    def _handle_did_clicked(self) -> None:
+        self._put_off(self._on_did)
+
+    def _put_off(self, tell) -> None:
         if self._item is None:
             return
         item = dict(self._item)
         self.input_edit.clear()
-        if self._on_later is not None:
-            self._on_later(item)
+        if tell is not None:
+            tell(item)
         nxt = self._on_next() if self._on_next is not None else None
         if nxt is not None:
             self._display_item(nxt, reset_input=True)
@@ -939,6 +1050,11 @@ class AnswerCard(QWidget):
         self._assign_msg_edited = False
         self._assign_custom_msg = ""
         self._assign_editing_msg = False
+        self.assign_input.show()
+        self.edit_msg_btn.show()
+        self.assign_msg_edit.enter_sends = False
+        self.assign_msg_edit.setMinimumHeight(54)
+        self.assign_msg_edit.setMaximumHeight(110)
         self._suppress_msg_edit_signal = True
         try:
             self.assign_msg_edit.clear()

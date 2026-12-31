@@ -84,7 +84,8 @@
 - → 절차: [references/paps-submission-workflow.md](references/paps-submission-workflow.md) "마감한 뒤에 전입생이 왔을 때"
 
 ### ISSUE-006: PAPS 통계 결재 완료 후 교육청 제출 남음 (2026-11-19)
-- **상태**: 🟢 닫음 (2026-12-24) — 결재 완결 확인. 최종제출일시는 화면에서 빈칸이었고, 교사가 더 확인하지 않기로 함
+- **상태**: 🟢 해결 (2026-12-29) — [제출] 실행, 다시 조회해 최종제출일시 확인
+- **경과**: 12-24 에 최종제출일시가 빈칸인데 닫았다가 12-29 지역청에서 미제출 연락이 옴. 빈칸이 곧 미제출이었음 → `references/paps-submission-workflow.md` 의 '제출했는지는 최종제출일시로만'
 - **증상**: 승인요청 상신 후 "상신(진행)", `btnSend.enabled=false` 라 [제출] 버튼이 숨겨짐.
 - **원인**: 결재 완료 전에는 제출 불가(정상 동작). 결재가 끝나면 [제출] 이 보인다(2026-12-24 확인).
 - **관련 파일**: `references/paps-submission-workflow.md`

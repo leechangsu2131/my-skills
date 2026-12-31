@@ -151,6 +151,13 @@ def conflict_stamps(path: Path) -> list[tuple[Path, float]]:
         return []
 
 
+def recent_copies(stamps: list[tuple[Path, float]], now: datetime | None = None) -> list[Path]:
+    """주워 올 기록(CONFLICT_ABSORB_DAYS 안)이 있을 수 있는 사본만. 오래된 것까지 다 읽으면 켤 때마다 0.5초 멈췄다(39개, ISSUE-266).
+    PC 끼리 시계가 다를 수 있어 하루 더 본다."""
+    cutoff = ((now or datetime.now()) - timedelta(days=CONFLICT_ABSORB_DAYS + 1)).timestamp()
+    return [path for path, mtime in stamps if mtime >= cutoff]
+
+
 def absorb_conflict_closed(closed: dict | None, copies, now: datetime | None = None) -> tuple[dict, list[str]]:
     """충돌 사본에만 남은 최근 소진 기록·'opened' 표시를 합친다. (합친 closed_states, 바뀐 sid 목록)."""
     now = now or datetime.now()
@@ -201,10 +208,28 @@ def merge_config(base: dict | None, ours: dict, disk: dict | None) -> dict:
     merged["groups"] = merge_groups(base.get("groups"), ours.get("groups"), disk.get("groups"))
     if isinstance(ours.get("closed_states"), dict) or isinstance(disk.get("closed_states"), dict):
         merged["closed_states"] = merge_closed_states(ours.get("closed_states"), disk.get("closed_states"))
+    if isinstance(ours.get("work_closed"), dict) or isinstance(disk.get("work_closed"), dict):
+        import closed_work
+        merged["work_closed"] = closed_work.merge(ours.get("work_closed"), disk.get("work_closed"))
+    _keep_chat_tasks(merged, ours, disk)
     for key in ("id_version",):
         if key in ours:
             merged[key] = ours[key]
     return merged
+
+
+def _keep_chat_tasks(merged: dict, ours: dict, disk: dict) -> None:
+    """대화에 적은 작업 번호(chat_history tasks)는 목록이라 한쪽이 이긴다 — 두 PC 것을 합쳐 둔다(ISSUE-145)."""
+    history = merged.get("chat_history")
+    if not isinstance(history, dict):
+        return
+    for sid, account in history.items():
+        for url, rec in (list(account.items()) if isinstance(account, dict) else ()):
+            mine, theirs = (list((((side.get("chat_history") or {}).get(sid) or {}).get(url) or {}).get("tasks") or [])
+                            for side in (ours, disk))
+            both = [t for t in theirs if t not in mine] + mine
+            if both and isinstance(rec, dict) and rec.get("tasks") != both[-6:]:
+                account[url] = {**rec, "tasks": both[-6:]}
 
 
 def read_json(path: Path):

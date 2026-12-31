@@ -13,7 +13,13 @@ _없음_
 
 ## 🟢 해결됨
 
-_없음_
+### ISSUE-001: 인디스쿨 계정 값이 없을 때 Aside 로 찾아 받기 (2026-12-30)
+- **상태**: 🟢 됨 — 검색어 4개 × 정확도·최신순 × 2쪽(겹친 것 빼고 216건)에서 한글 파일 5개를 6분 만에 받음(안티그래비티). 스크래퍼 자체는 그대로(중앙 `.env` 에 `INDISCHOOL_ID/PW` 없음, 첨부 내려받기 기능 없음)
+- **종류**: 없음
+- **증상**: ① 첫 번째는 `https://indischool.com/login` 으로 넘어가 멈춤(그 프로필이 로그아웃) ② 연결 안 된 프로필: `is not connected to the daemon` ③ 저장: `Error: Path escapes Project and session roots`
+- **해결/조치**: ① 교사가 로그인한 Aside 프로필을 확인받아 그 계정으로 ② `aside host profiles --host local` 로 폴더를 보고 `Aside.exe --profile-directory="<폴더>" --no-startup-window` ③ `다운로드` 폴더에 받아진 것을 옮김
+- **→ 노하우**: SKILL.md '인디스쿨에서 찾아 받기'
+- **관련 파일**: 없음(코드 안 고침)
 
 <!--
 항목 양식 (복사해서 사용)

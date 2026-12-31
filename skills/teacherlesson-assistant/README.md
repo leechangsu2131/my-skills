@@ -9,7 +9,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 - "수업 사이트 열기"는 수업 도우미 공용 Chrome 프로필(config `chrome_profile`, 기본 `%LOCALAPPDATA%\MusicClassHelper\chrome_profile`, 원격 디버깅 포트 `debug_port` 9233)로 오른쪽 모니터 전체에 창을 연다. Chrome 이 이미 실행 중이어도 새 창을 다시 배치한다. 열 수 있는 주소는 config 의 과목 사이트·바로가기·하이클래스·AI 사이트·NotebookLM 노트북 주소뿐이다. 한 번 로그인하면 그 프로필에 로그인이 유지된다.
 - 9222 포트는 다른 자동화(에듀파인)가 쓰고 있을 수 있어 9233을 쓴다.
 - 서버는 Host 가 127.0.0.1/localhost 인 요청만 받는다(다른 사이트·DNS 리바인딩 차단). 클립보드로 복사한 비밀번호는 30초 뒤 지운다.
-- 최초 설정은 `python -m pip install -r requirements.txt`. 서비스 키는 로컬 Python 서버에서만 읽고 브라우저로 보내지 않는다.
+- 필요한 부품은 `실행_수업비서.bat` 을 켤 때 스스로 깐다(손으로는 `python -m pip install -r requirements.txt`). 서비스 키는 로컬 Python 서버에서만 읽고 브라우저로 보내지 않는다.
 - 수업 흐름 자동 준비: 화면의 `☀ 오늘 준비`와 `🌙 내일 준비` 단추, 아침 bat은 각각 오늘·내일 흐름을 준비한다. 손으로는 `python prepare_lessons.py --date today|tomorrow [--redo]`(`--redo`는 자동 흐름만 다시 만들고 사람이 고친 것은 그대로).
 
 ## 학교 PC 점검 (`점검_PC.bat`)
@@ -80,11 +80,11 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 - **💬 학생 대응 멘트** (`ment.py`, `web/ment.json`, `web/ment.js`): AI 를 부르지 않는다. 상황 단추 → 대답 3개와 바탕 원리. 저장하는 것은 상황별로 누른 횟수(`ment_counts.json`, 이름 없음)와 교사가 덧붙인 대답(`ment_custom.json`, 상황당 10개·200자)뿐이다.
 - **🎙 말로 명령** (`web/voice_cmd.js`): 🎯 수업 진행 화면에서 "다음 단계"·"이전 단계"·"타이머 5분"·"좋았음"·"고칠점"·"별표"·"녹음 시작"·"녹음 멈춰"처럼 **정해진 말만** 알아듣는다. 크롬 음성 인식을 쓰므로 **소리가 구글 서버로 간다**(켤 때 안내가 뜬다). 명령이 아닌 말은 버리고 저장하지 않는다. 학생 이름이나 개인 이야기가 많이 오갈 때는 끈다.
 - **🗑 지울 녹음 후보** (`day_cleanup.py`, `web/day_cleanup.js`): 하루 종일 녹음 중 7일 넘은 쉬는 시간·점심 구간을 지울 후보로 보여 준다. 스스로 지우지 않고, 확인 창에서 확인해야 지운다(명령줄은 `python day_cleanup.py`, 후보만 보여 주고 `--delete` 에서 '지우기'를 쳐야 지움).
-- **📣 신고·제안** (`feedback.py`, `web/feedback.js`): 위쪽 줄의 📣 단추(또는 `Ctrl+Alt+G`)로 작은 창을 열어 **🐞 문제 신고**나 **💡 제안**을 남긴다. 크롬프로필 매니저의 '문제 신고'와 같은 생각이다. 문제 신고에는 그때 보던 날짜·교시·과목·차시 이름, 최근 30분 서버 오류, 화면 오류 기록이 같이 저장된다. 보내기를 누른 때의 **PC 화면 사진**(`screen.png`)도 넣는다. 수업 메모·녹음 파일은 붙지 않는다. 이 PC 의 데이터 폴더에만 저장하고, Claude 에게 "신고 확인해줘"·"제안 확인해줘"라고 하면 읽는다(`python feedback.py list`).
+- **📣 신고·제안** (`feedback.py`, `web/feedback.js`): 위쪽 줄의 📣 단추(또는 **왼쪽 Shift+오른쪽 Shift** 를 함께 누른 뒤 `G`)로 작은 창을 열어 **🐞 문제 신고**나 **💡 제안**을 남긴다. 크롬프로필 매니저의 '문제 신고'와 같은 생각이다. 문제 신고에는 그때 보던 날짜·교시·과목·차시 이름, 최근 30분 서버 오류, 화면 오류 기록이 같이 저장된다. 보내기를 누른 때의 **PC 화면 사진**(`screen.png`)도 넣는다. 수업 메모·녹음 파일은 붙지 않는다. 이 PC 의 데이터 폴더에만 저장하고, Claude 에게 "신고 확인해줘"·"제안 확인해줘"라고 하면 읽는다(`python feedback.py list`).
 
 ## 수업 메모 동기화 (`memo_sync.py`)
 
-수업 메모를 Supabase(`lesson_memos` 표)에 올리고, 다른 PC 에서 받아 `sessions/` 파일에 합치는 부품이다. 수업 비서 서버(저장 뒤)·아침 bat 에 연결돼 있고 **기본은 꺼짐** — 중앙 `.env` 에 `TEACHERLESSON_ASSISTANT__MEMO_SYNC=1` 을 적으면 켜진다(켜기 전 교사 결정, TASKS T49). 필요한 표는 `sql/lesson_memos.sql`(Supabase 에서 실행), 키는 진도와 같은 중앙 `.env`(`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`)에서 읽고 화면·출력에는 내보내지 않는다.
+수업 메모를 Supabase(`lesson_memos` 표)에 올리고, 다른 PC 에서 받아 `sessions/` 파일에 합치는 부품이다. 수업 비서 서버(저장 뒤)·아침 bat 에 연결돼 있고 **기본은 꺼짐** — 중앙 `.env` 에 `TEACHERLESSON_ASSISTANT__MEMO_SYNC=1` 을 적으면 켜진다(선생님 12-31 켜기로 함, ISSUE-069). 필요한 표는 `sql/lesson_memos.sql`(Supabase 에서 실행), 키는 진도와 같은 중앙 `.env`(`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`)에서 읽고 화면·출력에는 내보내지 않는다.
 
 | 하고 싶은 일 | 방법 |
 |---|---|
@@ -168,7 +168,7 @@ Claude 작업 절차는 [SKILL.md](SKILL.md), 문제·할 일은 [ISSUES.md](ISS
 - 단원 개관 규칙: `build_units.py` (`LESSON_START`)
 - 과목별 차시 자료 도우미: `sites/music_douclass/`, `sites/social_class/` (각 README). 서버의 `SITE_HELPERS` 에 등록
 - NotebookLM 소스·노트: `notebook_sources.py`, `split_notes.py` (차시 표시 규칙 `lesson_tag` 은 `assistant_server.py`)
-- 클로바노트에 올리기: 화면의 저장된 녹음에서 **🎧 클로바노트용 MP3 받기** → 받은 파일을 클로바노트에서 직접 올린다. ffmpeg 가 필요하다(`winget install Gyan.FFmpeg`, 설치 뒤 수업 비서를 다시 켬. 경로를 따로 쓰려면 config.json 의 `ffmpeg_path`). 녹음이 끝난 지 30초 안이면 잠시 뒤에 다시 누른다.
+- 클로바노트에 올리기: 화면의 저장된 녹음에서 **🎧 클로바노트용 MP3 받기** → 받은 파일을 클로바노트에서 직접 올린다. 소리 도구(ffmpeg)는 수업 비서를 켤 때 스스로 깔린다(경로를 따로 쓰려면 config.json 의 `ffmpeg_path`). 녹음이 끝난 지 30초 안이면 잠시 뒤에 다시 누른다.
 - 하루 종일 녹음(교실 PC 마이크, 탭을 닫아도 계속): `python day_recorder.py start` 로 켜고 `stop`·`status`·`list`(마이크 목록). 30분 조각이 `day_audio/<날짜>/<시작시각>.mp3` 에 쌓이고 **PC 안에만** 저장된다. 마이크는 `config.json` 의 `day_recorder_mic`(이름 일부)로 고른다. `start`·`stop`·`status` 는 스피커 소리 크기 기록(`speaker_level.py`)도 같이 켜고·끄고·보여 준다(따로 안 하려면 `--no-speaker`, 못 켜도 녹음은 그대로). 프로그램을 새 판으로 받기 전에는 `stop` 으로 먼저 끈다. 나누기·받아쓰기는 이어지는 일(ISSUE-055)
 - 녹음 받아쓰기·분석: `transcribe.py` (사용법은 파일 맨 위, faster-whisper 필요). 주간 정리: `weekly_report.py`
 - 영상 재생 구간 표시: `speaker_level.py start`/`stop`/`status`/`segments --date …` — PC 스피커로 나가는 소리의 **크기만** 1초마다 `day_audio/<날짜>/speaker_level.csv` 에 적어(소리는 저장 안 함) 영상 구간을 찾는다. 루프백은 `pip install soundcard`(순수 파이썬이라 설치가 쉬워 골랐고, 없으면 안내만 하고 켜지 않음). `day_split.py` 표에는 구간마다 "PC 영상 재생" 시각이 붙고, `python transcribe.py --date … --skip-video` 는 영상과 겹치는 받아쓴 줄(앞뒤 2초 여유)을 **분석에서 빼되 지우지 않고** 글 끝 '영상 재생 구간 글'에 남긴다(음악·타이머 소리도 영상으로 잡힐 수 있어 되살릴 수 있게). 실제 영상으로 기준(`LOUD_DB`) 확인은 교사 PC

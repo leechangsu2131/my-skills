@@ -1,7 +1,7 @@
 // node --test tests/test_function.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHandler } from "../server/function.ts";
+import { createHandler, dropEcho } from "../server/function.ts";
 import { memoryStore } from "../dev_server.mjs";
 
 const ORIGIN = "https://site.example";
@@ -64,13 +64,29 @@ test("AI 가 실패하면 알리고, 다시 보내면 된다", async () => {
   assert.equal((await bad.chunk(0)).status, 502);
 });
 
-test("앞 결정을 바꾸는 결정은 ✔ 하면 앞 것이 내려간다", async () => {
+test("TV 에 있는 결정을 말로 고치면 바로 바뀌고, 되돌릴 거리를 폰에 준다", async () => {
   const s = await begin((_, n) => n === 1 ? answer({ kind: "decision", text: "6월 5일" }) : answer({ kind: "decision", text: "6월 12일", replaces: 1 }));
   const a = (await s.chunk(0)).body.items[0]; await s.host("item_set", { item: a.id, status: "shown" });
-  const b = (await s.chunk(1)).body.items[1]; assert.equal(b.replaces, a.id);
-  assert.deepEqual((await s.tv()).items.map((i) => i.text), ["6월 5일"]);
-  await s.host("item_set", { item: b.id, status: "shown" });
+  const r = (await s.chunk(1)).body; assert.deepEqual(r.fixed, [{ id: a.id, kind: "decision", text: "6월 5일", by: "6월 12일" }]);
   assert.deepEqual((await s.tv()).items.map((i) => i.text), ["6월 12일"]);
+});
+
+test("아직 안 올린 결정을 고친 것은 ✔ 를 기다리고, ✔ 하면 앞 것이 내려간다", async () => {
+  const s = await begin((_, n) => n === 1 ? answer({ kind: "decision", text: "6월 5일" }) : answer({ kind: "decision", text: "6월 12일", replaces: 1 }));
+  await s.chunk(0); const r = (await s.chunk(1)).body; assert.equal(r.fixed, undefined);
+  assert.equal((await s.tv()).items.length, 0);
+  await s.host("item_set", { item: r.items[1].id, status: "shown" });
+  assert.deepEqual((await s.host("state")).body.items.map((i) => i.text), ["6월 12일"]);
+});
+
+test("결정 안 됐다고 하면 내려가고, 아니라는 말이 없으면 그대로 둔다", async () => {
+  const go = async (text) => {
+    const s = await begin((_, n) => n === 1 ? answer({ kind: "decision", text: "6월 5일" }) : answer({ kind: "undo", text: "6월 5일", replaces: 1 }), { speech: true, text });
+    const a = (await s.chunk(0)).body.items[0]; await s.host("item_set", { item: a.id, status: "shown" });
+    const r = (await s.chunk(1)).body; return { r, tv: (await s.tv()).items.length, back: async () => { await s.host("item_set", { item: a.id, status: "shown" }); return (await s.tv()).items.length; } };
+  };
+  const x = await go("아니아니 결정 안 되었는데요"); assert.equal(x.tv, 0); assert.equal(x.r.fixed[0].text, "6월 5일"); assert.equal(await x.back(), 1);
+  assert.equal((await go("좋습니다 그렇게 하죠")).tv, 1);
 });
 
 test("앞 조각 글과 이미 있는 항목을 AI 에게 알려 준다", async () => {
@@ -99,4 +115,47 @@ test("번호 맞히기를 막되 맞는 요청은 세지 않는다", async () =>
 test("말소리가 없는 조각은 정리하지 않는다", async () => {
   const s = await begin(() => answer({ kind: "opinion", text: "지어낸 말" }), { speech: false, text: "그럼 확정하겠습니다" });
   assert.equal((await s.chunk(0)).body.items.length, 0); assert.equal(s.calls.length, 0);
+});
+
+test("누구인지 알 수 없는 담당은 비운다", async () => {
+  const s = await begin(() => answer({ kind: "todo", text: "가", who: "본인" }, { kind: "todo", text: "나", who: "선생님" }, { kind: "todo", text: "다", who: "보건 선생님" }));
+  assert.deepEqual((await s.chunk(0)).body.items.map((i) => i.who), ["", "", "보건 선생님"]);
+});
+
+test("받아쓰기 지시문을 들린 말처럼 적은 문장은 버린다", () => {
+  assert.equal(dropEcho("녹음을 듣고 답한다"), "");
+  assert.equal(dropEcho("speech 사람 말소리가 실제로 들리면 true 조용하거나 소음뿐이면 false. 회의를 시작하겠습니다. 6월 5일은 어때요?"), "회의를 시작하겠습니다. 6월 5일은 어때요?");
+});
+
+test("폰에는 방금 들은 말이, TV 에는 정리한 때만 간다", async () => {
+  const s = await begin();
+  const st = (await s.chunk(0)).body; assert.equal(st.heard[0].text, "앞에서 한 말");
+  const tv = await s.tv(); assert.ok(tv.last); assert.ok(!JSON.stringify(tv).includes("앞에서 한 말"));
+});
+
+test("주장에 근거·걱정이 딸리고, 같은 주장은 한 번만, 미룬 것은 바로 뜬다", async () => {
+  const s = await begin((_, n) => n === 1
+    ? answer({ kind: "opinion", claim: "과학관 가기", side: "claim", text: "과학관이 좋다" }, { kind: "opinion", claim: "과학관 가기", side: "worry", text: "버스로 1시간 30분" }, { kind: "opinion", claim: "", side: "claim", text: "그냥 의견" }, { kind: "decision", claim: "과학관", side: "reason", text: "장소는 과학관" })
+    : answer({ kind: "opinion", claim: "과학관 가기", side: "claim", text: "과학관" }, { kind: "later", claim: "", side: "claim", text: "운동회를 할지" }, { kind: "opinion", claim: "아무도 안 한 주장", side: "worry", text: "힘들었음" }), { speech: true, text: "운동회는 다음에 이야기하죠" });
+  const none = await begin(() => answer({ kind: "later", claim: "", side: "claim", text: "점심 메뉴" }), { speech: true, text: "점심은 뭐 먹을까요" });
+  assert.equal((await none.chunk(0)).body.items.length, 0);
+  assert.deepEqual((await s.chunk(0)).body.items.map((i) => [i.topic, i.side, i.text]), [["과학관 가기", "", "과학관 가기"], ["과학관 가기", "bad", "버스로 1시간 30분"], ["", "", "그냥 의견"], ["", "", "장소는 과학관"]]);
+  await s.chunk(1);
+  assert.deepEqual((await s.tv()).items.map((i) => i.text), ["과학관 가기", "버스로 1시간 30분", "그냥 의견", "다음에 이야기: 운동회를 할지", "힘들었음"]);
+  assert.equal((await s.tv()).items[4].topic, "");
+});
+
+test("자막은 진행자만 보내고, 번호로 볼 수 있고, 멎거나 끝나면 내려간다", async () => {
+  const s = await begin(), live = async () => (await s.post({ action: "live", code: s.m.code })).body.text;
+  assert.equal((await s.tv()).live, false);
+  assert.equal((await s.post({ action: "live_set", id: s.m.id, host: "x", text: "가짜" })).status, 404);
+  assert.equal((await s.host("live_set", { text: "지금 하는 말" })).status, 200);
+  assert.equal(await live(), "지금 하는 말"); assert.equal((await s.tv()).live, true);
+  s.store.meetings[0].live_at = new Date(Date.now() - 9000).toISOString();
+  assert.equal(await live(), ""); assert.equal((await s.tv()).live, true);
+  await s.host("live_set", { off: true }); assert.equal((await s.tv()).live, false);
+  await s.host("live_set", { text: "끝" }); await s.host("end");
+  assert.equal(await live(), ""); assert.equal((await s.tv()).live, false);
+  assert.equal((await s.post({ action: "live_key", id: s.m.id, host: "x" })).status, 404);
+  assert.equal((await s.host("live_key")).status, 501);
 });

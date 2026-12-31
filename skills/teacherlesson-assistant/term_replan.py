@@ -11,13 +11,14 @@
      "cells": [{"date": "2026-12-28", "period": 1, "do": "국어", "key": "lesson-0450", "what": "할 일", "note": "참고"}],
      "done":  [{"key": "lesson-0516", "note": "왜 끝냄으로 두는지"}],
      "later": [{"key": "lesson-0284", "note": "날짜를 비워 두는 까닭"}]}
-    - key 가 없는 칸(자율·진로·동아리 등 진도표에 없는 수업)은 표에만 나오고 진도표에는 쓰지 않는다.
+    - key 가 없는 칸(자율·진로·동아리 등 진도표에 없는 수업)은 진도표에 쓰지 않고, 화면이 이 파일에서 바로 읽어 보여 준다(with_plan_cells).
     - 진도표의 상태는 planned·done 둘뿐이라, 안 하기로 한 차시는 done(+까닭 메모)이나 later 로 둔다.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import urllib.request
 from collections import defaultdict
@@ -81,7 +82,9 @@ def load_neis(refresh: bool = True) -> dict:
             cache = read_neis_from_chrome()
             kept = {"updatedAt": cache.get("updatedAt"), "records": cache["records"]}
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
             return kept
         except Exception as exc:  # 크롬 꺼짐·확장 잠듦·websocket 없음 → 저장해 둔 것
             print(f"(크롬에서 못 읽어 저장해 둔 교시표를 씁니다: {exc})", file=sys.stderr)
@@ -211,6 +214,55 @@ def table(plan: dict, neis: dict) -> str:
         lines.append(f"| {label if label != shown else ''} | {c['period']} | {was} | {c['do']} | {body} |")
         shown = label
     return "\n".join(lines)
+
+
+# ──────────────────────────── 화면에 보태기 ────────────────────────────
+
+def onedrive_data_dir() -> Path | None:
+    """두 PC 가 같이 쓰는 OneDrive 안의 teacherlesson-assistant 데이터 폴더."""
+    for base in (os.environ.get("OneDriveCommercial"), os.environ.get("OneDrive"), Path.home() / "OneDrive - gyo6.net"):
+        folder = Path(base) / "95. 개인" / "my-skills-data" / "teacherlesson-assistant" if base else None
+        if folder and folder.parent.is_dir():
+            return folder
+    return None
+
+
+def plan_dir() -> Path | None:
+    """계획 파일 폴더(두 PC 가 같이 쓰는 OneDrive). OneDrive 가 없으면 None."""
+    base = onedrive_data_dir()
+    folder = base / "replan" if base else None
+    return folder if folder and folder.is_dir() else None
+
+
+def with_plan_cells(day: date, lessons: list[dict], folder: Path | None = None,
+                    plans: list[dict] | None = None) -> list[dict]:
+    """진도표가 비워 둔 교시에 계획의 '차시 없는 수업'(체육·자율·동아리·진로·전담)을 보탠다. 읽기만 한다.
+
+    진도표에 수업이 있는 교시는 늘 진도표가 먼저다. 그날이 든 계획이 여럿이면 가장 나중에 고친 것을 쓴다.
+    plans 를 넘기면 폴더를 다시 읽지 않는다(timetable.fill_range 에서 요청당 한 번만 읽을 때 사용).
+    계획 파일이 없거나 깨져도 수업 화면은 그대로 떠야 하므로 받은 목록을 돌려준다.
+    """
+    iso = day.isoformat()
+    try:
+        if plans is None:
+            folder = folder or plan_dir()
+            loaded = []
+            for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True) if folder else []:
+                loaded.append(json.loads(path.read_text(encoding="utf-8")))
+            plans = loaded
+        for plan in plans:
+            if not plan["start"] <= iso <= plan["end"]:
+                continue
+            taken = {l.get("period") for l in lessons}
+            extra = [{"period": int(c["period"]), "subject": c["do"], "unit": "", "lesson": "", "lesson_part": "",
+                      "title": c.get("what") or "", "record_key": "", "slot_id": None, "status": "", "has_pdf": False,
+                      "plan_note": c.get("note") or "", "plan_only": True, "from": "계획"}
+                     for c in plan.get("cells", [])
+                     if c["date"] == iso and not c.get("key") and int(c["period"]) not in taken]
+            return sorted([*lessons, *extra], key=lambda l: l.get("period") or 99)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        print(f"[replan] 계획 파일을 못 읽어 진도표만 보여 줍니다: {type(exc).__name__}: {exc}", file=sys.stderr)
+    return lessons
 
 
 # ──────────────────────────── 진도표 쓰기 ────────────────────────────

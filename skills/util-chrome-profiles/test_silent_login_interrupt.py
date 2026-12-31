@@ -163,8 +163,10 @@ def test_interrupted_before_paste_is_marked(monkeypatch):
 
 
 def test_interrupted_after_paste_is_not_marked(monkeypatch):
-    """글이 이미 들어간 뒤면 '안 넣음'이라고 하지 않는다 — 다시 보내면 헷갈린다."""
+    """글이 이미 들어간 뒤면 '안 넣음'이라고 하지 않는다 — 다시 보내면 헷갈린다. 단추로 끝내는 것은 test_send_reason_270."""
     keys = _typing(monkeypatch, [22, 22, 99])
+    monkeypatch.setattr(cp, "pasted_state", lambda *_: "there")
+    monkeypatch.setattr(cp, "send_by_button", lambda _h: "보내기 단추를 못 찾음")
     assert cp.type_and_send(22, None, "글") is False
     assert not cp._typing_interrupted.get(22) and "v" in keys and cp.win32con.VK_RETURN not in keys
 
@@ -258,7 +260,7 @@ def _replying(monkeypatch, results, keep=True, between=None):
     mgr.reply_until_sent(22, "2번으로", CHAT, keep=keep)
     while waits:
         fn, kw = waits.pop(0)
-        assert kw["idle_seconds"] == cp.QUIET_IDLE and mgr._new_chat_waiting == ([(22, "g", "2번으로")] if keep else [])
+        assert kw["idle_seconds"] == (cp.QUIET_IDLE if mgr._last_reply_error == cp.NOT_FRONT else cp.QUIET_HANDS_SEC) and mgr._new_chat_waiting == ([(22, "g", "2번으로")] if keep else [])
         if between:
             between(mgr, kw)
         fn()

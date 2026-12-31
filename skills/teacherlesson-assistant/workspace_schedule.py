@@ -27,9 +27,13 @@ def schedule_range(start_text: str, end_text: str, cfg: dict, legacy_loader) -> 
             current = start + timedelta(days=offset)
             items_by_day[current.isoformat()] = legacy_loader(cfg, current)[0]
 
+    import timetable
+    items_by_day, neis_meta = timetable.fill_range(start, end, items_by_day)
+
     return {
         "status": "success", "start": start.isoformat(), "end": end.isoformat(),
         "periods": cfg.get("periods", []),
+        "neis": neis_meta,
         "days": { (start + timedelta(days=n)).isoformat(): items_by_day.get((start + timedelta(days=n)).isoformat(), [])
                   for n in range(days) },
     }

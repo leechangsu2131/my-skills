@@ -45,8 +45,8 @@ def test_check_hotkeys_format_and_duplicates():
 
 
 def test_hotkey_labels_and_sheet_include_close_paused():
-    assert side_bar.HOTKEY_LABELS["close_paused"] == "다 쓴 창 한 번에 닫기"
-    assert "Ctrl+Alt+W  다 쓴 창 한 번에 닫기" in side_bar.hotkey_sheet_lines({"close_paused": "Ctrl+Alt+W"})
+    assert side_bar.HOTKEY_LABELS["close_paused"] == "일 안 하는 창 골라 닫기"
+    assert "Ctrl+Alt+W  일 안 하는 창 골라 닫기" in side_bar.hotkey_sheet_lines({"close_paused": "Ctrl+Alt+W"})
 
 
 def _make_manager(tmp_path, monkeypatch):
@@ -88,10 +88,38 @@ def test_close_paused_hotkey_and_task_tab_button(qapp, tmp_path, monkeypatch):
         mgr.update_pause_summary(datetime.now())
         for btn in (mgr.pause_close_button, mgr.task_pause_close_button):
             assert not btn.isHidden()
-            assert "다 쓴 창 닫기 (2)" in btn.text() and "Ctrl+Alt+W" in btn.text()
+            assert "일괄 닫기… (일 안 하는 창 2)" in btn.text() and "Ctrl+Alt+W" in btn.text()
         monkeypatch.setattr(mgr, "spare_count", lambda *_: 0)
         mgr.update_pause_summary(datetime.now())
         assert mgr.pause_close_button.isHidden() and mgr.task_pause_close_button.isHidden()
+    finally:
+        mgr.close()
+
+
+def test_close_paused_hotkey_reaches_real_dialog_with_zero_windows(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from test_chrome_profiles_ui import _make_manager
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    shown = []
+    monkeypatch.setattr(mgr, "show_manager", lambda: shown.append(True))
+    def choose(dialog):
+        assert isinstance(dialog, cp.close_dialog.CloseDialog)
+        assert dialog.list.count() == 0
+        shown.append("dialog")
+        dialog.reject()
+        return QDialog.DialogCode.Rejected
+    monkeypatch.setattr(QDialog, "exec", choose)
+    try:
+        mgr.windows = {}
+        mgr._tidy_asks = [{"key": "editor.exe", "kind": "ask", "name": "편집기", "mb": 200,
+                           "hours": 4, "why": "오래 씀"}]
+        mgr.on_hotkey(cp.HOTKEY_IDS["close_paused"])
+        deadline = time.monotonic() + 3
+        while "dialog" not in shown and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(.01)
+        assert shown == [True, "dialog"]
     finally:
         mgr.close()
 

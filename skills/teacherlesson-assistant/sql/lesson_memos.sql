@@ -1,6 +1,6 @@
 -- lesson_memos: 수업 메모(👍좋았음 🔧고칠점 📝메모 🎤음성메모 ▶단계 ⏱시스템)를 집·학교 PC 가 같이 보려고 두는 표.
 --
--- 상태: **제안입니다. 아직 실행하지 않았습니다.** Supabase 대시보드의 SQL Editor 에서 교사가 내용을 확인한 뒤 실행합니다.
+-- 상태: 2026-12-31 진도와 같은 프로젝트에 실행했습니다(선생님 "켜도 됨", T49).
 --       (여러 번 실행해도 되게 `if not exists` 로 썼습니다.)
 --
 -- 쓰는 쪽: skills/teacherlesson-assistant/memo_sync.py (push_session / pull)

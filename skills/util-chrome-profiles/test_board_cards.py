@@ -38,6 +38,65 @@ def test_board_card_extras():
     assert any(t.startswith("📝 홈페이지: 라운지") for t in texts)
 
 
+def test_task_now_is_cleared_only_when_another_chat_matches(monkeypatch):
+    saves, signals = [], []
+    monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text)))
+    url_161 = "https://claude.ai/chat/clip161"
+    url_t86 = "https://claude.ai/chat/notion86"
+    url_165 = "https://claude.ai/chat/home165"
+    b = {
+        "tasks": {
+            "T86": {"id": "T86", "name": "노션 일기 옮기기", "status": "진행", "worker": "claude-web-161", "text": "노션 일기 옮기기"},
+            "T159": {"id": "T159", "name": "받은노트 정리", "status": "진행", "worker": "claude-web-165", "text": "받은노트 정리"},
+        },
+        "owners": {"T86": ["claude-web-161"], "T159": ["claude-web-165"]},
+    }
+    fake = SimpleNamespace(
+        task_boards={"옵시디언": b},
+        cfg={
+            "group_checklists": {},
+            "chat_history": {
+                "sid:161": {
+                    url_161: {"title": "PC 클립보드 설정 켜기", "tasks": ["옵시디언:T86"]},
+                    url_t86: {"title": "노션 일기를 옵시디언으로 옮기기"},
+                },
+                "sid:165": {
+                    url_165: {"title": "홈페이지 남은 작업"},
+                    "https://claude.ai/chat/other": {"title": "다른 작업 이야기"},
+                },
+            },
+        },
+        windows={},
+        chat_items={},
+        sid=lambda key: "sid:161" if "161" in key else "sid:165",
+        save=lambda: saves.append(1),
+        tag_task_chat=lambda key, url, group, text, title="": cp.Manager.tag_task_chat(fake, key, url, group, text, title),
+    )
+    cards = [
+        {"name": "161", "worker": "claude-web-161", "key": "Profile 161", "hwnd": 11,
+         "chat_url": url_161, "chat_title": "PC 클립보드 설정 켜기", "first_title": "", "viewing": ""},
+        {"name": "165", "worker": "claude-web-165", "key": "Profile 165", "hwnd": 12,
+         "chat_url": url_165, "chat_title": "홈페이지 남은 작업", "first_title": "", "viewing": ""},
+    ]
+    # 1번째 바퀴: board_card_extras → note_card_tasks
+    cp.Manager.board_card_extras(fake, "옵시디언", cards, [])
+    cp.Manager.note_card_tasks(fake, "옵시디언", cards)
+    assert cards[0]["task_now"] == "" and cards[0]["task_now_label"] == ""
+    assert fake.cfg["chat_history"]["sid:161"][url_161]["tasks"] == []
+    assert cards[1]["task_now"] == "T159" and cards[1]["task_now_label"] == "T159 받은노트 정리"
+    assert len(signals) == 1 and signals[0][0] == 284
+
+    # 2번째 바퀴: 다시 붙이지 않고, 저장·확인 신호도 되풀이되지 않아야 한다
+    saves_after_first = len(saves)
+    cp.Manager.board_card_extras(fake, "옵시디언", cards, [])
+    cp.Manager.note_card_tasks(fake, "옵시디언", cards)
+    assert cards[0]["task_now"] == ""
+    assert fake.cfg["chat_history"]["sid:161"][url_161]["tasks"] == []
+    assert cards[1]["task_now"] == "T159"
+    assert len(saves) == saves_after_first
+    assert len(signals) == 1
+
+
 def test_board_error_and_no_board():
     fake = SimpleNamespace(task_boards={"g": {"tasks": {}, "owners": {}, "error": "TASKS.md 를 찾지 못함"}}, cfg={},
                            windows={}, chat_items={})
@@ -99,6 +158,7 @@ def _assign_fake(tmp_path, monkeypatch, title):
     fake = SimpleNamespace(
         windows={5: {"key": "Profile 9", "chat_url": "https://claude.ai/chat/new"}}, profiles={"Profile 9": "9 (a@b)"},
         chat_items={}, _dashboard_at=9.0, replies={5: {"status": "끝남"}}, notes=[],
+        tag_task_chat=lambda *_a: False,   # 대역에는 설정이 없다(ISSUE-145)
         pending_assign={5: {"item": "기능 B", "group": "g", "title": "기능 B 비", "sent": True, "until": 9e12,
                             "url": "", "seen": 0.0, "tries": 0, "busy": 0.0}},
         label=lambda h: "9", dashboard_note=lambda h, t, done=True: fake.notes.append(t),

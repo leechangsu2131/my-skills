@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="need_setup_hold">어른이 먼저 준비해 주세요.\n오른쪽 위 ⚙ 를 3초 동안 꾹 누르세요</string>
+    <string name="toddler_book">책을 보여 주세요</string>
+    <string name="toddler_play">누르면 이어 읽어요</string>
+    <string name="toddler_again">누르면 또 읽어요</string>
+    <string name="toddler_adult">어른을 불러 주세요</string>
+</resources>

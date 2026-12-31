@@ -77,6 +77,6 @@ def test_confirm_sent_presses_send_button_when_enter_did_not_send(monkeypatch):
     monkeypatch.setattr(cp, "unsent_send_button", lambda h: next(seq))
     assert cp.confirm_sent(1) is True and pressed == [1]              # 단추를 눌러 보내짐
 
-    seq = iter([Button(), Button()])
-    monkeypatch.setattr(cp, "unsent_send_button", lambda h: next(seq))
-    assert cp.confirm_sent(1) is False                                 # 그래도 남음 → 못 보냄
+    pressed.clear()
+    monkeypatch.setattr(cp, "unsent_send_button", lambda h: Button())
+    assert cp.confirm_sent(1) is False and pressed == [1]              # 6초 봐도 남음 → 못 보냄, 두 번 누르지는 않음

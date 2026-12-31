@@ -96,6 +96,33 @@ python mapper\map_general_guides_to_sheet.py --subject 국어 --grade 3-2   # �
 - `mapper\sheet_uploader\upload_generated_rows.py` — 만들어 둔 JSON 을 시트에 올림(실행하면 바로 올림).
 - 시트에 붙이기·지난 학기 정리는 `teacherlesson-schedule/semester_rollover.py`.
 
+### 3-A. 나눈 쪽 범위를 행에 채우기 — `mapper\apply_page_ranges.py`
+
+`auto_split.py`(2-A)가 만든 `page_ranges.json` 의 `pdf파일`·`시작페이지`·`끝페이지` 를, 만들어 둔 행 JSON 의 같은 과목·대단원·차시에 채운다. PDF 는 자르지 않는다. 시트에는 올리지 않고 입력 파일도 고치지 않는다.
+
+```powershell
+python mapper\apply_page_ranges.py --ranges "D:\지도서\…\page_ranges.json" --subject 수학 --unit "6단원"   # 미리보기
+python mapper\apply_page_ranges.py --ranges "D:\지도서\…\page_ranges.json" --subject 수학 --unit "6단원" --save
+```
+
+- `--rows-json` 을 안 주면 `mapper\generated_rows\latest_all_rows.json`. `--save` 결과는 같은 폴더의 `<행 파일 이름>_pages.json`(`--out` 으로 바꿈). 올릴 때는 `upload_generated_rows.py --rows-json <그 파일>`(질문 없이 바로 올림).
+- ⚠ **이미 시트에 있는 행이면 그대로 올리지 않는다.** 기본은 '추가'라 파일의 모든 과목 행이 겹치고, `--replace-subjects` 는 파일에 든 모든 과목의 지난 행(완료 표시 포함)을 지운다. 이때는 아래 3-B 를 쓴다.
+- 여러 단원을 채우려면 두 번째부터 `--rows-json` 에 앞서 저장한 파일을 주고 `--out` 으로 새 이름을 정한다. 이미 있는 파일에는 덮어쓰지 않고 멈춘다(종료 코드 2).
+- 차시가 하나라도 짝이 안 맞으면 저장하지 않고 종료 코드 2. 맞는 행만 채우려면 `--allow-partial`.
+
+### 3-B. 시트에 이미 있는 행의 쪽 범위만 바꾸기 — `mapper\update_sheet_page_ranges.py`
+
+`page_ranges.json` 값을 구글 시트의 같은 과목·대단원·차시 행에 바로 쓴다. `pdf파일`·`시작페이지`·`끝페이지` 칸만 바꾸고, 행을 붙이거나 지우지 않는다. 3-A 를 거치지 않아도 된다.
+
+```powershell
+python mapper\update_sheet_page_ranges.py --ranges "D:\지도서\…\page_ranges.json" --subject 수학 --unit "6단원"           # 미리보기(읽기만)
+python mapper\update_sheet_page_ranges.py --ranges "D:\지도서\…\page_ranges.json" --subject 수학 --unit "6단원" --apply   # 시트에 씀
+```
+
+- 미리보기의 시트 행 번호와 `'전' → '후'` 를 확인한 뒤에만 `--apply` 를 붙인다.
+- 차시가 하나라도 짝이 안 맞거나 첫 줄에 필요한 머리글이 없으면 쓰지 않고 종료 코드 2. 맞는 행만 바꾸려면 `--allow-partial`.
+- 시트만 바뀐다. 수업 비서(Supabase)의 쪽 범위는 바뀌지 않으며, 쪽만 옮기는 길은 아직 없다. `sync_semester2.py --apply` 는 완료 표시·메모까지 시트 값으로 덮으므로 이 용도로 쓰지 않는다.
+
 ## 새 출판사·새 지도서는 "노트북 먼저"
 
 나누는 규칙을 새로 만들면 AI 사용량(토큰)이 많이 든다. 규칙이 안 맞는 새 지도서는 먼저:

@@ -93,6 +93,66 @@ def test_clean_client_rejects_bad_date_and_viewport():
     assert feedback.clean_client({"date": "내일", "viewport": "크게"}) == {}
 
 
+def test_clean_client_keeps_valid_key_debug_and_caps_at_12():
+    raw_log = [{"t": "down", "side": "L", "repeat": False, "gap": i} for i in range(15)]
+    raw_log[-2] = {"t": "blur", "gap": 42}
+    raw_log[-1] = {"t": "up", "side": "?", "repeat": True, "gap": 10}
+    out = feedback.clean_client({"key_menu_opened": False, "shift_log": raw_log})
+    assert out["key_menu_opened"] is False
+    assert len(out["shift_log"]) == 12
+    assert out["shift_log"][0] == {"t": "down", "side": "L", "repeat": False, "gap": 3}
+    assert out["shift_log"][-2:] == [{"t": "blur", "gap": 42}, {"t": "up", "side": "?", "repeat": True, "gap": 10}]
+
+
+def test_clean_client_rejects_bad_shift_log_and_strips_extra_keys():
+    out = feedback.clean_client({
+        "key_menu_opened": "true",
+        "shift_log": [
+            {"t": "down", "side": "R", "repeat": True, "gap": 25, "key": "비밀", "code": "KeyA", "text": "학생A"},
+            {"t": "key", "side": "L", "repeat": False, "gap": 10},
+            {"t": "down", "side": "X", "repeat": False, "gap": 10},
+            {"t": "down", "side": "L", "repeat": 1, "gap": 10},
+            {"t": "down", "side": "L", "repeat": False, "gap": True},
+            {"t": "down", "side": "L", "repeat": False, "gap": -1},
+            {"t": "blur", "gap": 9_999_999},
+            {"t": "blur", "gap": 15, "extra": "비밀"},
+            "이상한값",
+        ],
+    })
+    assert "key_menu_opened" not in out
+    assert out["shift_log"] == [
+        {"t": "down", "side": "R", "repeat": True, "gap": 25},
+        {"t": "blur", "gap": 15},
+    ]
+    assert "비밀" not in json.dumps(out, ensure_ascii=False)
+    assert "학생" not in json.dumps(out, ensure_ascii=False)
+
+
+def test_clean_client_keeps_code_and_location_only_for_unknown_shift():
+    out = feedback.clean_client({
+        "shift_log": [
+            {"t": "down", "side": "?", "repeat": True, "gap": 314, "code": "", "location": 0, "key": "비밀"},
+            {"t": "up", "side": "?", "repeat": False, "gap": 10, "code": "Unidentified", "location": 3},
+            {"t": "down", "side": "?", "repeat": False, "gap": 24, "code": "X" * 50, "location": 9},
+            {"t": "down", "side": "?", "repeat": False, "gap": 5, "code": "학생A 비밀", "location": 10},
+            {"t": "up", "side": "?", "repeat": False, "gap": 5, "code": "Shift\nBad", "location": True},
+            {"t": "down", "side": "L", "repeat": False, "gap": 0, "code": "ShiftLeft", "location": 1},
+            {"t": "blur", "gap": 12, "code": "BlurCode", "location": 0},
+        ],
+    })
+    assert out["shift_log"] == [
+        {"t": "down", "side": "?", "repeat": True, "gap": 314, "code": "", "location": 0},
+        {"t": "up", "side": "?", "repeat": False, "gap": 10, "code": "Unidentified", "location": 3},
+        {"t": "down", "side": "?", "repeat": False, "gap": 24, "code": "X" * 32, "location": 9},
+        {"t": "down", "side": "?", "repeat": False, "gap": 5},
+        {"t": "up", "side": "?", "repeat": False, "gap": 5},
+        {"t": "down", "side": "L", "repeat": False, "gap": 0},
+        {"t": "blur", "gap": 12},
+    ]
+    assert "비밀" not in json.dumps(out, ensure_ascii=False)
+    assert "학생" not in json.dumps(out, ensure_ascii=False)
+
+
 def test_errors_file_lists_server_and_page_errors(tmp_path):
     log = feedback.ErrorLog()
     log.add("POST /api/session → 400", "세션이 잘못됐어요", now=NOW - timedelta(minutes=5))
@@ -242,6 +302,25 @@ def test_server_saves_report_with_recent_server_error(server):
     assert {"commit", "python", "schedule_backend", "supabase_keys", "ffmpeg"} <= set(server_info)
     assert isinstance(server_info["supabase_keys"], bool)
     assert "SERVICE_ROLE" not in (folder / "state.json").read_text(encoding="utf-8")
+
+
+def test_server_saves_shift_log_without_char_keys(server):
+    srv, _app, tmp = server
+    code, data = _call(srv, "POST", "/api/feedback", {
+        "kind": "report",
+        "text": "시프트 안 먹음",
+        "client": {
+            "subject": "국어",
+            "key_menu_opened": False,
+            "shift_log": [{"t": "down", "side": "L", "repeat": False, "gap": 0, "key": "비밀"}],
+        },
+    })
+    assert code == 200
+    folder = tmp / "feedback" / json.loads(data)["id"]
+    state = json.loads((folder / "state.json").read_text(encoding="utf-8"))
+    assert state["client"]["key_menu_opened"] is False
+    assert state["client"]["shift_log"] == [{"t": "down", "side": "L", "repeat": False, "gap": 0}]
+    assert "비밀" not in (folder / "state.json").read_text(encoding="utf-8")
 
 
 def test_server_rejects_bad_feedback_without_polluting_error_log(server):

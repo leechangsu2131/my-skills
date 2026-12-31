@@ -4,6 +4,8 @@ description: 구글시트 시험점수를 하이클래스 하이톡(HiTalk)으�
 
 # 하이톡 시험점수 개별 전송 워크플로우
 
+> **먼저 볼 것**: 점수는 `skills/admin-hitalk-sender/SKILL.md` '점수를 한 분씩 보내는 순서'(`send_one.py`)로 보낸다. 아래 여러 명 보내기는 이름 일부만 같아도 방을 눌러 다른 집에 점수가 갈 수 있다(2026-12-31).
+
 ## 사전 조건
 - 구글시트에 시험점수 입력 완료 (A=번호, B=이름, C=점수)
 - `gws` CLI 설치 및 인증 완료
@@ -13,7 +15,7 @@ description: 구글시트 시험점수를 하이클래스 하이톡(HiTalk)으�
 ## 설치가 안 된 경우
 
 ```powershell
-npm install -g @aspect-build/gws
+npm install -g @googleworkspace/cli
 cd C:\Users\user\.gemini\antigravity\scratch\repos\my-skills\skills\admin-hitalk-sender
 python -m pip install -r requirements.txt
 ```
@@ -91,7 +93,7 @@ python hitalk_sender.py --message-file custom_message_template.txt
 - `ModuleNotFoundError: No module named 'selenium'`
   → `python -m pip install -r requirements.txt`
 - `'gws' 용어가 ... 인식되지 않습니다` 또는 `[✗] gws CLI를 찾을 수 없습니다.`
-  → `npm install -g @aspect-build/gws` 실행 후 새 터미널에서 다시 실행
+  → `npm install -g @googleworkspace/cli` 실행 후 새 터미널에서 다시 실행
 - 하이톡 탭이 여러 개 열려 있다는 메시지
   → 같은 계정의 하이톡 탭을 하나만 남기고 다시 실행
 - 실제 발송 없이 화면 동선만 점검하고 싶을 때

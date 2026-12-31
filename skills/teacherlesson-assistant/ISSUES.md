@@ -4,7 +4,62 @@
 > 2026-11-25 날짜별 메모를 표준 양식(🔵 진행 중 / 📌 백로그 / 🟢 해결됨)으로 다시 엮음. 내용은 줄이지 않고 옮겼고, 번호는 정리 때 붙인 고유 번호이고(순서와 무관), 다른 스킬의 ISSUE 번호와 구분하려고 다른 스킬 것은 스킬 이름을 붙여 적었다.
 > 해결 과정의 날짜별 운영 기록(수업 흐름 만드는 순서 등)은 [WORKLOG.md](WORKLOG.md), 화면 기능·저장 위치는 [README.md](README.md).
 
-## ▶ 지금 상태와 남은 일 — 다음 대화는 여기부터 (2026-11-25 정리)
+### ISSUE-069: 수업 메모 Supabase 동기화 연결 (2026-12-25, T49 · 선생님 12-31 "켜도 됨")
+- **상태**: 🟡 연결 코드·Supabase 표까지. PC 의 `.env` 는 아직이라 실제 메모는 안 오감
+- **한 것**: `save_session` 뒤 `memo_sync.push_later`(뒤 스레드 하나, 같은 수업은 마지막 저장본만), 아침 bat 에 `memo_sync.py pull --if-on --if-older 24`. 중앙 `.env` 의 `TEACHERLESSON_ASSISTANT__MEMO_SYNC=1` 이 없으면 둘 다 아무것도 안 보냄.
+- **왜 기본이 꺼짐인가**: 자유 글 메모(📝·👍·🔧·🎤)에 적은 학생 이름은 거르지 못하고 그대로 올라간다. 선생님이 이것을 듣고 켜기로 정함(12-31). `TEACHERLESSON_ASSISTANT__MEMO_SKIP_KINDS=note,good,fix,voice` 로 글 메모를 모두 빼면 단계·시스템 기록만 남아 켜는 뜻이 거의 없다.
+- **표(12-31)**: 진도와 같은 프로젝트에 `sql/lesson_memos.sql` 을 실행. RLS 켜짐·정책 0개, anon·authenticated 권한 없음, service_role 읽기·쓰기 됨.
+- **남은 것**: `main` 합치기 → 중앙 `.env` 에 `TEACHERLESSON_ASSISTANT__MEMO_SYNC=1` 한 줄(고치는 법 `docs/knowhow/env-file.md`) → 수업 비서 다시 켜기 → 한 PC 에서 메모를 쓰고 다른 PC 에서 `python memo_sync.py pull` 로 보이는지
+- **관련 파일**: `memo_sync.py`, `assistant_server.py`, `실행_수업비서.bat`, `tests/test_memo_sync.py`
+- → 노하우: 없음
+
+### ISSUE-068: 신고를 수업 비서 밖에서도 — 나이스 등 지금 보는 창에서 (2026-12-29, 신고 `20261229-134527-report`·제안 `20261229-134620-idea`)
+- **상태**: 📌 시작 전 (적어만 둠)
+- **종류**: 신고 창
+- **말씀**: "신고가 수업비서 창위에서만 되는데 다른 것도 신고되게 하면 좋을것 같고", "나이스 스킬도 신고가 되면 좋겟는데... 크롬프로필 신고할 때처럼 내가 보고잇는창에 뜨면 좋은데"
+- **정할 것(교사)**: 여는 키를 `Ctrl+Alt` 하나로 모으고 신고할 때 어느 작업·기능인지 고르게 할지, 스킬마다 따로 둘지(신고에서 직접 물으심). 고르기를 두면 지금 보던 창으로 미리 골라 두는 쪽이 손이 덜 간다. `Ctrl+Alt` 는 전에 일부러 뺀 키다(커밋 `c63ff466`) — 까닭부터 본다.
+- **볼 곳**: `skills/util-chrome-profiles` 의 문제 신고(지금 보던 창 캡처는 그 스킬 ISSUE-175), 이 스킬 `web/feedback.js`·`feedback.py`, `skills/teacherlesson-from-neis/extension/`. 나이스 화면 사진에는 학생 정보가 들어가므로 저장소 밖(`data_dir()`)에만 둔다.
+- → 노하우: 없음
+
+### ISSUE-067: 월별·주간 시간표가 안 맞아 보임 (2026-12-28)
+- **상태**: 🟢 ① 시간표 맞추기 해결 / 🟢 ② 교시 과목 바꾸기·맞바꾸기 검토 지적 1~7 수정 — 신고 `20261228-142628-report`·제안 `20261228-142719-idea`
+- **종류**: 시간표·진도 변경
+- **증상**: 월별 칸이 앞 두 교시만 보여 주고(`items.slice(0, 2)`), 12/27 이전은 차시가 없는 교시(체육·자율·동아리·진로·전담)가 비어 월별·주간·나이스가 서로 달라 보였다.
+- **원인**: '이 날 이 교시는 무슨 과목'이라는 시간표가 따로 없고 진도 차시의 날짜·교시만 썼다. 저장된 값이 서로 달랐던 날은 없었다.
+- **해결**:
+  - ① 새 `timetable.py` 가 빈 교시만 `진도표 → 바꾼 기록 → 계획 파일 → 나이스(저장본)` 차례로 채운다. 하루(`state()`)와 주간·월별(`schedule_range`)이 같은 함수를 쓴다. 월별 칸은 모든 교시를 보여 주고, 나이스와 과목이 다르면 회색 글 `나이스 도덕` 이 붙는다. 아래에 `나이스 시간표 12/17 기준`.
+  - ② 검토 돌려보냄 1~7 수정: (1) 자동 차시 선택을 `supabase_schedule.pick_auto_lesson` 하나로 통일(오늘 이후·대상 날짜·교시 뒤 가장 가까운 예정 슬롯 → 날짜 없는 `manual_subject_change` → 없으면 자동 선택 안 하고 과목만 바꾸기 가능, `/api/timetable/subjects` 가 `date`·`period` 수신) (2) 맞바꾸기는 자리만 바꾼 뒤 영향받은 과목의 오늘 이후 예정 차시 순서를 그대로 재배치 (3) 바꾸기·맞바꾸기 모두 서버와 맞바꾸기 화면에서 `done` 칸 차단 (4) 쓰기 전 `load_changes_strict` 로 깨진 `changes.json` 덮어쓰기 방지 (5) 되돌리기 시 슬롯 `after` 충돌 검사(하나라도 다르면 미실행)·건드린 `(날짜, 교시)` 만 `changes.json` 복원·중간 실패 시 `after` 복구·중복 되돌리기 차단 (6) 미리보기 `plan_hash` 지문 검증(`workspace.js`·`index.html`·`replaceWithLesson`) (7) 빈 칸과 맞바꾸면 떠난 자리를 `blank: true` 로 가려 나이스가 되살아나지 않게 함(진도표 수업은 항상 우선).
+- **확인**: `checks/timetable_plan_check.py` (진짜 진도표 읽기 전용, 쓰기 차단) 자동선택 어긋남=0 / 바꾸기 780(성공 762)·맞바꾸기 870(성공 813) 합계 어긋남=0 (2.61초). pytest `1164 passed, 3 xfailed`, `tests/*.js` 20/20 통과.
+- **남은 것**: 교사 PC 에서 실제로 한 번 바꾸고 되돌려 보기(시험은 메모리 표·임시 폴더로만 했다).
+- **관련 파일**: `timetable.py`, `supabase_schedule.py`, `term_replan.py`, `workspace_schedule.py`, `assistant_server.py`, `web/workspace.js`, `web/workspace.css`, `web/index.html`, `checks/timetable_plan_check.py`, `tests/test_timetable.py`, `tests/test_timetable_change.py`, `tests/test_timetable_review_fixes.py`, `tests/test_replace_subject_period.py`
+- → 노하우: `KNOWHOW.md` §1
+
+### ISSUE-066: Linux에서 지정한 부모 프로세스 감시가 즉시 끝남 (2026-12-27)
+- **상태**: 🟢 코드 해결 (2026-12-27) — Windows 전체 시험 1127 통과. GitHub Linux 재시험은 아직 못 함.
+- **종류**: POSIX 프로세스 감시
+- **증상**: GitHub Actions `tests (teacherlesson-assistant)`에서 `AssertionError: assert 7 is None` (test_self_update.py:197). child가 부모 종료 전에 종료됨.
+- **원인**: POSIX `wait_for_exit(pid)`가 받은 PID 대신 child의 실제 부모 `os.getppid()`만 비교했다. 시험과 실제 감시 대상은 별도 프로세스라 즉시 반환함.
+- **해결/조치**: 지정 PID에 `os.kill(pid, 0)`을 반복해 존재 여부를 확인하고, 사라졌을 때만 콜백을 실행한다. 권한 부족은 프로세스 존재로 본다.
+- **관련 파일**: `self_update.py`, `tests/test_self_update.py`.
+- → 노하우: `KNOWHOW.md`
+
+## ▶ 이어서 할 때 여기부터 (2026-12-26)
+
+**오늘 끝난 것(모두 main)**: 새 판이면 스스로 다시 켜기(061) · 화면을 취향에 맞춤(062) · 양쪽 Shift 단축키(063) · 창도 서버도 하나만(064) · 없는 부품과 ffmpeg 를 켤 때 스스로 깔기(065).
+
+**실제로 써 봐야 아는 것** — 여쭤보기 전에 기록부터 본다
+| 볼 것 | 어디서 | 되면 |
+|---|---|---|
+| 학교 PC 에서 my-skills 를 새로 받고 `실행_수업비서` 켜기(처음 1~2분) | 학교 PC 데이터 폴더 `deps.log` | 065 닫기 |
+| 진짜 휴대폰으로 사진 한 장 | 수업 비서 📷 | 065 닫기 |
+| 교실 마이크로 하루 녹음(부품 ffmpeg 로는 마이크 목록까지만 봄) | `day_recorder.py status` | 065 닫기 |
+| 실제 바탕화면에서 두 번 켜면 있던 창이 앞으로 | 화면 | 064 닫기 |
+
+**먼저 할 것(2026-12-29 넘겨 둠)**: 한쪽 Shift 만 눌러도 단축키 목록이 뜸(063 '다시 남(2026-12-29)') → 신고를 수업 비서 밖에서도(068). 과목 바꾸기는 교사 PC 에서 실제로 한 번 바꿔 보기만 남음(067).
+
+**안 고친 것**: 주간 정리 글의 학생 이름 가리기 한계(038, `xfail` 3개).
+
+## 그 전에 정리한 남은 일 (2026-11-25)
 
 **원칙(토큰 아끼기, 2026-11-21 교사와 합의)**: 날마다 쓰는 기능은 Claude 토큰 0(스크립트·규칙), 수업 상담·많이 읽기는 웹 AI·NotebookLM·Gemini CLI. Claude Code 는 자동화·연결·검토.
 
@@ -28,13 +83,78 @@
 
 ## 🔵 진행 중
 
-### ISSUE-061: 수업 메모 Supabase 동기화 연결 — 기본 꺼짐 (2026-12-25, T49)
-- **상태**: 🟡 연결·시험(가짜 서버)까지. 실제 DB 로는 안 해 봄
-- **한 것**: `save_session` 뒤 `memo_sync.push_later`(뒤 스레드 하나, 같은 수업은 마지막 저장본만), 아침 bat 에 `memo_sync.py pull --if-on --if-older 24`. 중앙 `.env` 의 `TEACHERLESSON_ASSISTANT__MEMO_SYNC=1` 이 없으면 둘 다 아무것도 안 보냄.
-- **왜 꺼 두었나**: 자유 글 메모(📝·👍·🔧·🎤)에 적은 학생 이름은 거르지 못하고 그대로 올라간다. 교사가 이것을 알고 정한 뒤에 켠다. `TEACHERLESSON_ASSISTANT__MEMO_SKIP_KINDS=note,good,fix,voice` 로 글 메모를 모두 빼면 단계·시스템 기록만 남아 켜는 뜻이 거의 없다.
-- **남은 것**: 교사 결정 → `sql/lesson_memos.sql` 실행 → 켜기 → 두 PC 에서 같은 메모가 보이는지
-- **관련 파일**: `memo_sync.py`, `assistant_server.py`, `실행_수업비서.bat`, `tests/test_memo_sync.py`
-- → 노하우: 없음
+### ISSUE-065: 집 PC 에서 휴대폰 사진 받기가 안 됨 — `qrcode` 없음 → 켜질 때 없는 부품을 스스로 깖 (2026-12-26, 교사 "휴대폰 사진 보내기 안된단 말이지"·"켜질 때 없는 부품 스스로 깔게")
+- **상태**: 🟡 고침·시험 — 진짜 휴대폰으로 한 번, 학교 PC 에서 켜 보기 남음
+- **종류**: 부품 없음
+- **증상**: `QR 코드를 만들지 못했어요. 수업 비서 requirements.txt를 설치해 주세요.`
+- **원인**: `requirements.txt` 에 있는 `qrcode` 가 집 PC 파이썬에 없었다. `tests/test_phone_share.py` 4개가 줄곧 알려 줬는데 총괄이 '전부터 안 되던 시험'이라며 넘겼다(ISSUE-061·064 기록) — 시험이 아니라 **기능이 안 되던 것**.
+- **해결**: `C:\Python313\python.exe -m pip install "qrcode>=7.4"`. 시험 5/5, 휴대폰 크기 크롬으로 공유기 주소에 들어가 사진 한 장 받음, 켜 둔 수업 비서에서도 QR 나옴(다시 안 켜도 됨). 방화벽은 개인 네트워크에서 파이썬 허용돼 있음.
+- **스스로 깔기**: `deps.py` — 켤 때(그리고 새 판으로 저절로 바뀔 때) `requirements.txt` 가운데 없는 것만 지금 파이썬에 깖. 최대 180초, 못 깔아도 켜짐. 6시간 안에는 다시 안 하되 인터넷이 없어서였으면 연결되는 대로 바로. 로그는 데이터 폴더 `deps.log`.
+- **찾은 구멍**: 오늘 만든 `takeover.py` 가 쓰는 `psutil` 이 목록에 없었다 → 없는 PC 에서는 수업 비서가 **아예 안 켜질 뻔함**. 목록에 넣고, 없어도 켜지게 함. `check_setup` 은 Pillow 를 깔려 있어도 '없음'으로 봤음(`pillow → PIL`).
+- **총괄 검토**: 설계는 총괄, 만든 것은 전주교대 소네트(4분, 0.59달러). 총괄이 더한 것 — 저절로 바뀔 때도 깔기, 인터넷이 돌아오면 바로 다시.
+- **시험**: `checks/clean_python.py`(텅 빈 파이썬) — 인터넷 있음 75초 뒤 켜지고 QR 됨·두 번째 1.2초 / 없음 76초 뒤 켜짐·두 번째 2.3초. pytest 1293 통과·실패 0, `restart` 13·`class` 20·`feedback` 15·`single` 14 모두 통과.
+- **ffmpeg(12-26, 교사 "설치해줘")**: 건너뛴 시험 2개도 진짜로 안 되던 기능(녹음 → MP3 받기)이었다. 집 PC 에 `winget install Gyan.FFmpeg`. 깔았는데도 못 찾음 → 이미 켜져 있던 프로그램은 옛 PATH 를 씀 → 데이터 폴더 `config.json` 의 `ffmpeg_path` 에 `…\\WinGet\\Links\\ffmpeg.exe` 전체 경로를 적음(`%LOCALAPPDATA%` 꼴은 못 읽음). 5초 소리를 MP3 로 바꿔 확인, 시험 39개 통과·건너뜀 0.
+- **ffmpeg 도 스스로(12-26, 교사 "학교 PC에서도 ffmpeg 스스로 깔게")**: `winget` 은 학교에서 막힐 수 있어 ffmpeg 가 통째로 든 파이썬 부품 `imageio-ffmpeg`(30MB 남짓)를 목록에 넣음 → `deps.py` 가 켤 때 깔고 `find_ffmpeg` 가 설정 → PATH → 부품 순서로 찾음. PATH 를 안 건드리니 다시 켤 필요도 없음. 11-27 의 '안 넣는다' 결정을 뒤집음(`docs/plans/clova-export.md` 3절). 만든 것은 전주교대(1분 23초, 0.23달러). ffmpeg 도 부품도 없는 파이썬에서 `checks/clean_python.py on` → 58초 뒤 켜지고 MP3 받음. 학교 PC 는 아직.
+- **가끔 실패하던 시험**: `test_write_failure_is_korean_runtime_error` 가 `[WinError 10053]` → 시험용 가짜 서버가 보낸 내용을 안 읽고 답하고 끊음 → 읽고 답하게(기능 문제 아님).
+- **관련 파일**: `deps.py`, `takeover.py`, `self_update.py`, `tests/test_deps.py`, `checks/clean_python.py`, `phone_share.py`, `requirements.txt`, `점검_PC.bat`(없는 부품과 설치 명령을 알려 줌)
+- → 노하우: `KNOWHOW.md`
+
+### ISSUE-064: 수업 비서 창도 서버도 늘 하나만 (2026-12-26, 교사 "수업비서 여러개 떠있거나 서버 여러개 실행되지 않도록 해야겠다")
+- **상태**: 🟡 고침·시험 — 실제 바탕화면에서 두 번 켜 보기 남음
+- **종류**: 옛 판으로 돌기
+- **증상·원인**: 켤 때마다 `--app` 창을 무조건 새로 열어 '수업 비서' 창이 둘 겹쳐 있었다. 거의 동시에 두 번 켜면 둘 다 '비어 있네' 하고 켤 수 있었고, 새 판이 잘 돌아도 껐다 켰다.
+- **해결**: ① 켜는 동안 이름 있는 뮤텍스(`takeover.StartLock`) ② 이미 새 판이면 그대로(`verdict` → `keep-new`) ③ 떠 있는 앱 창을 다시 앞으로(`app_window`) ④ 창이 둘이면 가장 새것만 남고 옛 창은 스스로 닫힘(`web/single.js`), 쓰던 글·녹음이 있으면 끝난 뒤에 ⑤ 두 번째 검은 창은 `pause` 에 안 멈추고 닫힘(`if errorlevel 1 pause`).
+- **총괄 검토**: 설계는 총괄, 만든 것은 전주교대 소네트(13분, 1.92달러). 총괄이 더한 것 — 창을 다시 쓰니 **밤새 켜 둔 창은 어제 날짜**로 나올 뻔했음 → 창을 꺼낼 때 오늘로 옮기고, 서버가 새로 켜졌으면 60초 안 기다리고 새로 읽음(`update.js` `onFocus`).
+- **함께 고침(ISSUE-062 남은 것)**: `ment.js` 가 서버 꺼짐을 알림 · 복기 녹음은 탭·날짜를 바꿔도 남고 녹음한 차시에 묶임(녹음·보내는 중에는 못 떠남) · 라운지에 쓰던 글이 있으면 저절로 새 판으로 안 바뀜.
+- **시험**: `single_click` 14/14, `restart_click` 13/13, `class_click` 20/20, `feedback_click` 15/15, JS 20개, pytest 1272 통과(휴대폰 사진 4개는 `qrcode` 가 없어 전부터 안 됨). 진짜 서버 둘을 동시에 켜 하나만 남는 것 확인.
+- **관련 파일**: `takeover.py`, `assistant_server.py`, `self_update.py`, `web/single.js`, `web/update.js`, `실행_수업비서.bat`, `checks/single_click.py`, `tests/test_single_ui.js`, `tests/test_takeover.py`
+- → 노하우: `KNOWHOW.md`
+
+### ISSUE-063: 양쪽 Shift 를 눌러도 단축키 목록이 안 뜸 (2026-12-26, 교사 "시프트 두개 눌렀는데 단축키 설명 안뜨는데")
+- **상태**: 🔵 다시 남(2026-12-29) — 이번엔 거꾸로 **타이핑 중 한쪽 Shift 만 눌러도 목록이 뜸**. 아래 '다시 남(2026-12-29)'부터 본다.
+- **종류**: 가짜 시험만 통과
+- **증상**: 새 판 서버·새 화면인데도 목록이 안 뜸. 오류도 없음. 안 보이는 크롬의 시험은 줄곧 통과.
+- **원인(12-26 집 PC)**: 윈도우는 한쪽 Shift 를 누른 채 다른 쪽을 누르면 `keydown` 을 `repeat: true` 로 준다(왼쪽·오른쪽을 같은 키로 셈). `keys.js` 가 `!e.repeat` 로 걸러 **진짜 키보드에서는 처음부터 한 번도 안 열렸다**. Playwright 의 가짜 키는 `repeat: false` 라 못 잡았다. ISSUE-061 에서 '옛 서버 탓(404)'이라 한 것도 맞지만 그것만 고쳐서는 안 됐다.
+- **해결(12-26)**: `!e.repeat` 를 뺌(하나만 꾹 누르면 여전히 안 열림). Shift 없이 다른 키가 오면 남은 Shift 기억을 비움.
+- **다시 남(2026-12-28 13:53, 학교 PC DESKTOP-75CHOPF, 신고 `20261228-135358-report`)**: "시프트 2개로 단축키 하는게 안먹는다." `/keys.js` 는 저장소와 같고 `no-store` 인데 실제 창(9233 포트)에서 `#keyMenu` 가 한 번도 만들어지지 않음. 학교 PC 에서 `checks/shift_real_keys.py` 를 돌렸을 때 페이지가 받은 신호가 `[]` 인데도 한쪽만 누른 두 경우가 '✔'로 통과해 버려 믿을 수 없었다.
+- **확인된 재발 까닭(2026-12-28, 실제 창 CDP `getKeyDebug()`)**: 양쪽 Shift 를 세 번 눌렀을 때 `key_menu_opened: false` 이며, 기록이 `down L repeat=false / down ? repeat=true(314ms) / up L`, `down ? repeat=false / down L repeat=true(175ms) / up ?`, `down L repeat=false / down ? repeat=true(24ms) / up L / blur` 로 찍혔다. 이 키보드의 오른쪽 Shift 는 `e.key === 'Shift'` 인데 `e.code` 가 `ShiftLeft`/`ShiftRight` 가 아니고 `e.location` 으로도 쪽을 못 가렸다. 기존 `shiftSide` 가 빈 글자를 돌려줘 keydown 이 기록만 하고 끝나 두 번째 Shift 가 없는 셈이 됐다.
+- **고친 것(2026-12-28)**:
+  - `checks/shift_real_keys.py`: 먼저 글자 키(`A`) 신호가 들어오는지 확인, 신호가 안 들어오거나 0개이거나 창이 맨 앞이 아니면 '시험 못 함'(종료 코드 2). 받은 신호(`code`·`location`·`repeat`·`blur`)를 함께 출력하고 이어 누름 2건도 추가(6건).
+  - `web/keys.js`: 겹쳐 누름에 더해 서로 다른 쪽 Shift 를 0.6초 안에 이어서 눌러도 열림(사이에 다른 키·`blur` 가 오면 취소, 같은 쪽 두 번·꾹 누름은 계속 안 열림). `e.code` 가 비면 `e.location`(1/2) 사용. 최근 Shift·`blur` 신호만 최대 12개(`down`/`up`·`L`/`R`/`?`·`repeat`·간격 ms·`blur`, 글자 키 제외)와 목록 열림 여부(`key_menu_opened`)를 기억.
+  - `web/feedback.js`·`feedback.py`: `clean_client` 허용 목록에 `key_menu_opened`·`shift_log` 를 좁게 검사해 저장(추가 칸·글자 키 버림).
+  - **추가(2026-12-28)**: `web/feedback.js` 는 창을 여는 순간(`fbOpen`)의 `getKeyDebug()` 를 붙잡아 전송(실패 재시도 유지, 성공·닫기 뒤 다음 신고 때 새로 붙잡음), `web/keys.js` `pushLog` 는 바로 앞이 같은 쪽 `down`·`repeat: true` 면 새로 쌓지 않음(다른 쪽 `repeat: true` 는 남김).
+  - **추가 수정(2026-12-28, 쪽 모름 Shift 지원)**: `web/keys.js` 의 `shiftSide` 가 `e.key === 'Shift'` 이고 `e.code` 가 `ShiftLeft`/`ShiftRight` 가 아닌 이상한 값일 때도 `e.location`(1/2)을 써 보고, 그래도 모르면 `'ShiftUnknown'`(`?`)으로 취급(다른 쪽과 함께·0.6초 안 이어 누름 시 열림, `?` 끼리 두 번·꾹 누름은 안 열림, `keyup` 도 같은 규칙으로 `shifts` 해제, 글자·쌍자음 키 입력 시 초기화). 쪽 모름 `shift_log` 항목에만 짧게 자른 `code`(최대 32자)와 `location`(0~9)을 기록하고, `web/feedback.js`·`feedback.py` `clean_client` 도 `side === '?'` 일 때만 `code`(`^[A-Za-z0-9_:-]*$`)·`location`(정수 0~9)을 좁게 허용.
+- **다시 남(2026-12-29 13:45, 학교 PC, 신고 `20261229-134527-report`)**: "지금 타이핑 하는중에 오른족 시프트 누르니 자구 단축키 안내 떠서". 아직 안 고침.
+  - 기록(`shift_log`): `down ? repeat=true / up R / up ?(1ms) / blur / down L repeat=false / down ? repeat=true(400ms) / up L`, `key_menu_opened: true`.
+  - 짐작(코드와 기록만 보고, 재현은 안 함): 이 PC 는 한쪽 Shift 를 누르고 있을 때의 **자동 반복도 `?`·`repeat: true` 로** 준다. 12-28 고침이 `?` 를 '다른 쪽'으로 치므로 하나만 눌러도 `shifts.size === 2` 가 된다.
+  - 고칠 때: 12-28 의 진짜 양쪽 누름에도 `down L / down ? repeat=true(314ms)` 가 있어 한 번의 신호만으로는 꾹 누름과 가리기 어렵다. 12-26·12-28·12-29 기록을 모두 시험 입력으로 넣고, 가릴 수 없으면 양쪽 Shift 를 버리고 다른 키로 바꾸는 것까지 본다(여는 키는 ISSUE-068 과 함께 정한다).
+- **시험(2026-12-28)**: 새 시험(`test_feedback_ui.js`·`test_feedback.py`)이 옛 코드에서 실패함을 먼저 확인. 수정 뒤 JS 시험 20개 모두 통과(`test_feedback_ui.js` 22개), `pytest tests -q` 1133 passed·3 xfailed, `keys.js → feedback.js → clean_client` 넘김 확인 통과. `checks/feedback_click.py` 는 이 PC 크롬 오류(`DevTools remote debugging requires a non-default data directory`)로 못 돌림. `checks/shift_real_keys.py` 는 선생님 사용 중이라 못 돌림.
+- **시험(2026-12-28 쪽 모름 수정)**: 실제 기록 3묶음(`L+?` 314ms, `?+L` 175ms, `L+?` 24ms)과 `code`/`location` 허용 목록 시험이 수정 전 실패함을 확인. 수정 뒤 JS 시험 20/20 통과(`test_feedback_ui.js` 29 passed), pytest 병렬 2묶음 통과(634 passed·23 subtests + 531 passed·3 xfailed = 총 1165 passed·23 subtests·3 xfailed), `keys.js → feedback.js → clean_client` 넘김 확인 통과. `checks/shift_real_keys.py` 는 선생님 사용 중이라 미실행.
+- **관련 파일**: `web/keys.js`, `web/feedback.js`, `feedback.py`, `checks/shift_real_keys.py`, `tests/test_feedback_ui.js`, `tests/test_feedback.py`
+- → 노하우: `KNOWHOW.md`
+
+### ISSUE-062: 화면을 선생님 취향에 맞추기 (2026-12-26, 교사 "크롬프로필과 작업하며 내 취향이 드러났을 것 같으니 반영되서 고쳐지면 좋겠고")
+- **상태**: 🟡 모두 고침(첫 화면은 안 보이는 크롬으로 눌러 봄, 나머지는 가짜 화면 시험·달력 사진) — 선생님이 써 보시는 것 남음
+- **종류**: 취향 맞추기
+- **기준**: [docs/knowhow/teacher-taste.md](../../docs/knowhow/teacher-taste.md). 웍스가 화면 코드를 훑어 어긋난 곳 36개를 찾고, 총괄이 코드와 맞춰 고름, 전주교대 소네트가 고침.
+- **고친 것(첫 화면)**: 교시를 바꾸면 쓰던 메모가 사라짐 → 그 수업에 되돌림 · 저장 실패 → 글을 들고 5·15·30초 뒤 스스로 다시 · 못 보낸 녹음 조각을 버림 → `다시 보내기` · 수업·녹음 목록을 못 읽으면 말없이 멈추거나 '0건' → 까닭과 다시 단추 · 복사가 막혀도 "복사했어요" → 글칸을 골라 두고 Ctrl+C 안내 · '이 차시 완료'는 묻지 않고 8초 `되돌리기`(진도 동작 `undone`, 그 칸이 `done` 일 때만) · 막는 창(`alert`) 셋 → 칸 아래 글 · `Supabase`·`.env` 같은 속말.
+- **고친 것(나머지 화면)**: 여섯 곳의 '실패해도 말이 없음'은 뿌리가 `post()` 하나 → 거기서 잡아 알림 · 오늘이 아닌데 '오늘 시간표' · 영어 머리글 · `‹ 지난달`·`다음 달 ›` · 라운지에 쓰던 글 유지 · 사진·제출표·정리 후보에 다시 읽기 · 복기 녹음이 있으면 차시를 못 바꾸고, 지우면 8초 되돌리기.
+- **남은 것 셋**(멘트 연결 안내·복기 녹음·라운지 글): ISSUE-064 에서 고침.
+- **점검이 잡은 것**: 진짜로 눌러 보니 완료를 저장한 뒤 화면이 다시 뜨기 전에 또 누르면 `done` 이 두 번 갔다(코드 읽기·가짜 화면 시험은 놓침).
+- **그대로 둔 것**: 할 일을 시트에 적을 때·지우기·진도 미루기의 확인창 — 되돌리기가 없다.
+- **관련 파일**: `web/index.html`, `web/update.js`, `supabase_schedule.py`, `assistant_server.py`, `lounge.py`, `schedule_panel.py`, `checks/class_click.py`, `tests/test_taste_ui.js`, `tests/test_progress_undone.py`
+- → 노하우: `KNOWHOW.md`
+
+### ISSUE-061: 새 판이면 스스로 다시 켜기 🔄 (2026-12-26, 교사 "크롬프로필 처럼 다시켜기 되면 좋겠고")
+- **상태**: ✅ 만듦·시험 — 집 PC 에 켜 둔 수업 비서가 12-26 10:32:05 에 저절로 새 판이 됨
+- **종류**: 옛 판으로 돌기
+- **증상·원인**: 05:52 에 켠 서버가 옛 코드로 돌아 `/keys.js` 가 404, 그런데 `web/` 은 요청마다 새로 읽어 화면만 새것 → 양쪽 Shift 단축키가 조용히 안 됐다. 크롬 매니저 ISSUE-075·084 와 같은 뿌리.
+- **해결**: `--open` 이면 지켜보는 프로세스가 서버를 자식으로 돌리고 75 로 끝나면 다시 켬(`.bat` 은 안 고침). 바뀐 것이 두 번 같고 문법이 맞고 `import assistant_server` 가 될 때만. 녹음 조각 뒤 90초·휴대폰 사진·처리 중인 요청이면 기다림. 화면은 녹음·글·타이머·단계·🎯 중이 아니고 60초 손을 안 쓸 때만, 보던 자리로 되돌림.
+- **총괄 검토**: 만든 것은 전주교대 소네트(5분, 0.87달러). 고친 것 둘 — 수업 단계가 도는 중에도 저절로 바뀔 수 있었음, 옛 서버에서는 🔄 를 눌러도 아무 일이 없었음(안내 한 줄).
+- **시험**: `checks/restart_click.py` 13/13, `feedback_click` 15/15, pytest 1255 통과(휴대폰 사진 4개는 이 PC 에 `qrcode` 가 없어 전부터 안 됨), JS 시험 모두 통과. 진짜 `--open` 창·콘솔 Ctrl+C 는 안 해 봄. `restart_click` 이 한 번 10/13 이었고 뒤로 13번은 모두 통과(PC 를 일부러 바쁘게 해도) — 까닭 모름, 다시 틀리면 '실패 때 화면' 줄이 남는다.
+- **켤 때 옛것 정리(2026-12-26, 교사 "자동으로 다 꺼지고 알맞은거 켜지지")**: 옛 서버가 켜진 채 또 켜면 윈도우에서는 둘 다 켜지고 화면은 계속 옛것에 붙었다(직접 해 봄). `takeover.py` 가 켜기 전에 옛 수업 비서와 그 검은 창만 끈다. 녹음 중이면 그대로 두고 창만 연다. 쪽지 저장·수업 준비는 안 끈다. 처음엔 모든 프로세스를 읽어 17초 → 포트 주인에서 위로만 읽어 0.1초. 실행기 '아침 시작'은 켜져 있으면 건너뛴다(그대로 둠 — 켜진 것은 스스로 새 판이 됨).
+- **관련 파일**: `takeover.py`, `tests/test_takeover.py`, `self_update.py`, `web/update.js`, `assistant_server.py`, `web/index.html`, `checks/restart_click.py`, `tests/test_self_update.py`, `tests/test_update_ui.js`
+- → 노하우: `KNOWHOW.md`
 
 ### ISSUE-060: 남은 수업 다시 짜기 `term_replan.py` — 끝난 과목 칸에 덜 끝난 과목 넣기 (2026-12-24)
 - **상태**: 🟡 학년말 계획(12/28~1/8)을 진도표에 적용함(12-24 16:43, 56개, 다시 읽어 확인) — 화면 확인·홈페이지 T190·반성 남음
@@ -47,7 +167,8 @@
   - 나이스 봉사 기록(1/4 소양교육, 1/6 서가 정리)과 주간학습 동아리 내용의 날짜가 서로 다르다 → 기록대로 하도록 계획에 적음.
 - **한 것**: `term_replan.py`(grid·show·apply·undo), `day_schedule` 의 `plan_note` 와 화면 `📌 계획:`, `tests/test_term_replan.py` 13개.
 - **남은 것**: ① 수업 비서를 다시 켜서 `📌 계획:` 보기 ② 홈페이지 「오늘 수업」 날짜별 자동 바꾸기 = HomePage T190(작업자 167 에게 맡김) ③ 1/8 뒤 계획과 실제를 견준 반성. 되돌리기: 데이터 폴더 `schedule_backups/before_replan_20261224_164320.json` 으로 `undo`.
-- **관련 파일**: `term_replan.py`, `supabase_schedule.py`(`day_schedule`), `web/index.html`, `tests/test_term_replan.py`
+- **화면에서 빠진 칸 고침(2026-12-28, 교사 "새로 짠것 같은데 수업비서 화면에 안바뀐것 같다")**: 진도표 56개는 계획 그대로였는데, 차시가 없는 칸(체육·자율·동아리·진로·전담)은 계획 파일에만 있어 화면에서 통째로 빠졌다(12/28 은 3·4교시). `with_plan_cells` 가 진도표가 비운 교시만 계획 파일로 채운다(하루 화면·주간 시간표, 읽기만, 진도표가 먼저). 위 '남은 것 ①'에서 `📌 계획:` 만 보기로 하고 빈 교시는 안 본 것이 놓친 까닭. 시험 3개 더함, 전체 1130 통과.
+- **관련 파일**: `term_replan.py`(`with_plan_cells`), `assistant_server.py`(`state`), `workspace_schedule.py`, `supabase_schedule.py`(`day_schedule`), `web/index.html`, `tests/test_term_replan.py`
 - → 노하우: `SKILL.md` A-1b
 
 ### ISSUE-새: 수업 비서에도 '신고·제안' — 크롬프로필 '문제 신고'처럼 (2026-12-22, 교사 요청 "수업비서에도 크롬프로필처럼 신고하기나 제안 같은걸 추가하면 좋겠다")
@@ -61,7 +182,9 @@
 - **대신 확인(2026-12-25)**: F-1~F-5 를 `checks/feedback_click.py` 가 안 보이는 크롬으로 눌러 봄 — 15/15. 남은 것 ①은 끝, 화면이 바뀌면 매니저가 다시 돌림(크롬 프로필 ISSUE-227).
 - **화면 사진 넣음(2026-12-25, 교사 "사진들어가도 아무상관없고 화면사진 넣으면 더 좋지")**: 위 '일부러 뺐다'와 남은 것 ②를 뒤집음. 보내기를 누르면 신고 창을 먼저 닫고(안 가리게) 서버가 PC 화면 전체를 `screen.png` 로 찍음(신고·제안 둘 다). 못 찍어도 신고는 저장하고 README 에 까닭을 적음. 저장에 실패하면 쓴 글 그대로 창이 다시 열림. 폴더는 그대로 저장소 밖.
 - **뒷손질(2026-12-24)**: 크롬 프로필 매니저 전역 단축키 겹침을 피해 `Ctrl+Alt+G`(`e.code === 'KeyG'`, `e.repeat` 무시)로 변경, 오류 기록(`FEEDBACK_ERRORS`) 실패가 응답·원래 오류 처리를 막지 않게 감쌈, 저장 폴더 `mkdir()` 경쟁 방지(최대 50회)·짝 잃은 유니코드 글자를 U+FFFD 로 치환·쓰기 실패 시 방금 만든 폴더 정리·JS 300자 자르기를 `Array.from` 으로 변경.
-- → 노하우: `SKILL.md` `## 고칠 때`
+- **단축키 묶음(2026-12-25, 교사 "크롬이 콘트롤 과 알트를 많이 쓰니"·"묶음형태로")**: `Ctrl+Alt+G` 를 없애고 왼쪽 Shift+오른쪽 Shift 로 목록(`web/keys.js`)을 연 뒤 `G`. 앞으로 단축키는 `addShortcut` 한 줄로 더한다. 목록에는 그냥 누르는 키(← → · + − · Enter · Esc)도 함께 보여 준다(2026-12-26 교사 "크롬 매니저처럼 … 쓸수 있는 단축키도 표시"). 교사 PC 키보드에서 양쪽 Shift 가 함께 잡히는지는 확인 필요.
+- **Shift 하나로 다시 뜸 막음(2026-12-26, 총괄·반중력이 재현)**: 한쪽 Shift 의 뗌(keyup)이 빠지면 눌린 것으로 남아 다음에 Shift 하나만 눌러도 목록이 떴다. 목록을 열 때 `shifts.clear()`.
+- → 노하우: `KNOWHOW.md`
 
 ### ISSUE-051: 두 시간짜리 차시의 차시 번호가 비어 화면에 '차시'만 나옴 (2026-11-27)
 - **상태**: 🟢 표시용 번호·묶음 차시 순번 구현 (DB는 바꾸지 않음)
@@ -254,6 +377,10 @@
 - **관련 파일**: `실행_수업비서.bat`, `web/index.html`, `assistant_server.py`
 
 ## 📌 백로그
+
+### ISSUE-228: main 의 CI 에서 `test_child_ends_when_parent_dies` 실패 (2026-12-27)
+- **상태**: 📌 백로그 — `tests/test_self_update.py` 가 GitHub CI 에서 `assert 7 is None` 으로 실패(main `2a045934`·PR #313 에서 확인). 원인은 확인 필요. 이 실패가 있으면 `pr_queue.py --merge` 가 거절할 수 있음
+- → 노하우: 없음
 
 ### ISSUE-새: 일정 시트를 열 때 환경변수를 잠깐 바꾸는 `sheet_settings` 를 `SheetsDb.from_settings` 로 바꾸기 (2026-12-13)
 - **상태**: 📌 백로그 — school-todo-kakao 에 `SheetsDb.from_settings(설정 사전, env_dir=None)` 이 생겼다(school-todo-kakao ISSUE-008, `tests/test_db_from_settings.py`). `schedule_panel.open_db`·`_Opened.inbox` 가 `sheet_settings` 블록 대신 이 함수를 쓰면 서비스 계정 키가 환경변수에 잠깐이라도 남지 않는다. 주의: 환경변수가 우선이라는 지금 규칙(`sheet_settings`)을 지키려면 넘기기 전에 `{**values, **환경변수에 이미 있는 값}` 으로 합칠 것. `test_schedule_panel.py` 34개를 그대로 통과시킬 것.

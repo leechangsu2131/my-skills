@@ -1,4 +1,5 @@
 """명령 창 폴더 여러 개·PC 마다 다른 경로·신고 글 안 잃기 (ISSUE-189)."""
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -104,7 +105,73 @@ def test_missing_folder_keeps_other_pc_path(qapp, pc, tmp_path, monkeypatch):  #
         monkeypatch.setattr(mgr, "foreground_key", lambda: None)
         mgr.cfg["shell_folders"] = ["C:/Users/other-pc/Documents/GitHub/leechangsu", "a", "b", "c"]
         mgr.open_shell_folder(0)
-        assert mgr.cfg["shell_folders"] == ["C:/Users/other-pc/Documents/GitHub/leechangsu;HomePage", "a", "b", "c"]
+        assert mgr.cfg["shell_folders"] == ["C:/Users/other-pc/Documents/GitHub/leechangsu", "a", "b", "c"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))[mgr.cfg["shell_folders"][0]] == str(repos / "HomePage")
+    finally:
+        mgr.close()
+
+
+def test_editor_local_mapping_edge_cases(qapp, pc, tmp_path, monkeypatch):  # noqa: F811
+    _home, repos = pc
+    (repos / "r1").mkdir()
+    (repos / "r2").mkdir()
+    (repos / "r3").mkdir()
+    other_a = "C:/Users/other-pc/Documents/GitHub/only-other-a"
+    other_b = "C:/Users/other-pc/Documents/GitHub/only-other-b"
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(mgr, "unregister_hotkeys", lambda: None)
+        monkeypatch.setattr(mgr, "register_hotkeys", lambda: None)
+        signals = []
+        monkeypatch.setattr(cp, "confirm_signal", lambda issue, text, **kw: signals.append((issue, text)))
+
+        # 1) 빈 줄이 앞에 있어도 없던 칸을 고치면 번호가 안 어긋나고 표에만 저장
+        mgr.cfg["shell_folders"] = ["", other_a, "my-skills"]
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), {})
+        ed.rows[1]["edit"].setText("HomePage")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8")) == {other_a: str(repos / "HomePage")}
+        assert [s for s in signals if s[0] == 283] == [(283, "이 PC 폴더 따로 저장")]
+
+        # 2) 창을 다시 열면 이 PC 폴더가 보이고, 안 고치고 저장하면 쓰기·확인 신호 없음
+        signals.clear()
+        mtime_before = cp.SHELL_FOLDERS_HERE.stat().st_mtime_ns
+        wrote = []
+        orig_atomic = cp.write_json_atomic
+        monkeypatch.setattr(cp, "write_json_atomic", lambda p, d: (wrote.append(p), orig_atomic(p, d)))
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), mgr.cfg["hotkeys"])
+        assert ed.rows[0]["edit"].text() == "HomePage"
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills"]
+        assert wrote == [] and [s for s in signals if s[0] == 283] == []
+        assert cp.SHELL_FOLDERS_HERE.stat().st_mtime_ns == mtime_before
+
+        # 3) 이미 표에 있는 칸을 다시 고치면 공용은 그대로, 표만 바뀜
+        ed.rows[0]["edit"].setText("r1")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8")) == {other_a: str(repos / "r1")}
+        assert wrote == [cp.SHELL_FOLDERS_HERE] and [s for s in signals if s[0] == 283] == [(283, "이 PC 폴더 따로 저장")]
+
+        # 4) 한 줄을 빼면서 없던 칸 고침 → 공용의 다른 PC 주소는 그대로
+        signals.clear()
+        mgr.cfg["shell_folders"] = ["my-skills", other_b, "HomePage"]
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), mgr.cfg["hotkeys"])
+        ed.remove_row(ed.rows[0])
+        ed.rows[0]["edit"].setText("r2")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_b, "HomePage"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))[other_b] == str(repos / "r2")
+
+        # 5) 한 줄을 더하면서 없던 칸 고침 → 공용의 다른 PC 주소는 그대로
+        mgr.cfg["shell_folders"] = [other_a, "my-skills"]
+        ed = cp.ShellFolderEditor(list(mgr.cfg["shell_folders"]), mgr.cfg["hotkeys"])
+        ed.rows[0]["edit"].setText("r3")
+        ed.add_row("HomePage")
+        assert mgr.save_shell_folders(ed) == []
+        assert mgr.cfg["shell_folders"] == [other_a, "my-skills", "HomePage"]
+        assert json.loads(cp.SHELL_FOLDERS_HERE.read_text(encoding="utf-8"))[other_a] == str(repos / "r3")
     finally:
         mgr.close()
 
@@ -139,6 +206,7 @@ def test_key_stuck_down_does_not_block_sheets(monkeypatch):
     down, clock = {0x15, 0x40}, [100.0]
     user32 = type("U", (), {"GetAsyncKeyState": staticmethod(lambda vk: 0x8000 if vk in down else 0)})
     monkeypatch.setattr(sb.ctypes, "windll", type("W", (), {"user32": user32}), raising=False)
+    monkeypatch.setattr(sb, "_key_state", lambda: user32.GetAsyncKeyState)
     monkeypatch.setattr(sb.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(sb, "_stuck_keys", sb.StuckKeys())
 

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <!-- 찍기 -->
+    <LinearLayout android:id="@+id/shooting" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+        <TextView android:id="@+id/shootHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:minHeight="48dp" android:text="@string/sheet_guide" android:textSize="18sp" />
+        <androidx.camera.view.PreviewView android:id="@+id/preview" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+        <Button android:id="@+id/take" android:layout_width="match_parent" android:layout_height="72dp" android:enabled="false" android:text="@string/sheet_take" android:textSize="20sp" />
+        <Button android:id="@+id/deleteLast" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/sheet_delete_last" android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- 이름 붙이기 -->
+    <LinearLayout android:id="@+id/naming" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:visibility="gone">
+        <TextView android:id="@+id/left" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" />
+        <ImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="3" android:scaleType="fitCenter" android:contentDescription="@string/sheet_cover" />
+        <TextView android:id="@+id/nameHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="16sp" />
+        <Button android:id="@+id/addToKnown" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
+        <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/search_hint" android:inputType="text" android:imeOptions="flagNoExtractUi" android:importantForAutofill="no" />
+        <TextView android:id="@+id/nothing" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" android:visibility="gone" />
+        <ListView android:id="@+id/books" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/later" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/sheet_later" />
+            <Button android:id="@+id/drop" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/sheet_drop" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ProgressBar android:id="@+id/busy" android:layout_width="72dp" android:layout_height="72dp" android:layout_gravity="center" android:visibility="gone" />
+</FrameLayout>

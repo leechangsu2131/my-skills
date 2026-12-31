@@ -23,6 +23,7 @@
   const K_EDUFINE_CONFIG = {
     storageKey: 'kEdufineSessionKeeperEnabled', badgeId: 'k-edufine-session-keeper', labelPrefix: 'K-에듀파인 ',
     timerSelector: '.sta_TF_TimeCount', buttonSelector: '.btn_TF_Continue', buttonText: '연장',
+    clickMode: 'mouse',
   };
   // 지난 시각·날짜가 든 글, 휴가·근무의 '남은 시간'은 로그인 타이머가 아니다
   const NOT_A_TIMER = /마지막|최근|연가|연차|휴가|병가|근무|출장|연수|수업|\d{4}\s*[-./년]\s*\d{1,2}\s*[-./월]/;
@@ -158,6 +159,24 @@
     };
   }
 
+  function clickExtendButton(el, config) {
+    if (!el) return false;
+    // K-에듀파인(Nexacro)은 DOM click 리스너가 없고 body mousedown → window mouseup 으로만 버튼을 처리한다.
+    if (config && config.clickMode === 'mouse' && typeof el.dispatchEvent === 'function' && typeof MouseEvent === 'function') {
+      const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      const clientX = rect ? rect.left + rect.width / 2 : 0;
+      const clientY = rect ? rect.top + rect.height / 2 : 0;
+      const baseX = typeof window !== 'undefined' && typeof window.screenX === 'number' ? window.screenX : 0;
+      const baseY = typeof window !== 'undefined' && typeof window.screenY === 'number' ? window.screenY : 0;
+      const base = { bubbles: true, cancelable: true, button: 0, clientX, clientY, screenX: clientX + baseX, screenY: clientY + baseY };
+      el.dispatchEvent(new MouseEvent('mousedown', { ...base, buttons: 1 }));
+      el.dispatchEvent(new MouseEvent('mouseup', { ...base, buttons: 0 }));
+      return true;
+    }
+    el.click();
+    return true;
+  }
+
   function scopedRemainingSeconds(doc, config, isVisible = realVisible) {
     const elements = Array.from(doc.querySelectorAll(config.timerSelector || '')).filter(isVisible);
     if (elements.length !== 1) return null;
@@ -192,7 +211,7 @@
       const step = nextStep(state, Date.now(), remaining, pick);
       state = step.state;
       status = step.status;
-      if (step.action === 'click') els[pick.index].click();   // 연장 단추 말고는 아무것도 누르지 않는다
+      if (step.action === 'click') clickExtendButton(els[pick.index], config);   // 연장 단추 말고는 아무것도 누르지 않는다
       paint();
     };
     badge.addEventListener('click', () => {
@@ -217,7 +236,7 @@
     timer = setInterval(tick, CHECK_INTERVAL_MS);
   }
 
-  const api = { parseRemainingSeconds, findRemainingSeconds, pickExtendButton, pickConfiguredButton, nextStep, badgeText, hostConfig, shortTexts, buttonCandidates, scopedRemainingSeconds, THRESHOLD_SECONDS, RETRY_GAP_MS, MAX_ATTEMPTS };
+  const api = { parseRemainingSeconds, findRemainingSeconds, pickExtendButton, pickConfiguredButton, nextStep, badgeText, hostConfig, shortTexts, buttonCandidates, clickExtendButton, scopedRemainingSeconds, THRESHOLD_SECONDS, RETRY_GAP_MS, MAX_ATTEMPTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else if (typeof document !== 'undefined' && window.top === window) {
     const config = hostConfig(location.hostname);

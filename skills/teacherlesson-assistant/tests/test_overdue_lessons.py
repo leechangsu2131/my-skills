@@ -139,6 +139,11 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "find_unit", lambda lesson: None)
     monkeypatch.setattr(app, "recent_memos", lambda subject: [])
     monkeypatch.setattr(app, "session_path", lambda day, period, subject, record_key="": tmp_path / "없는기록.json")
+    import term_replan
+    import timetable
+    monkeypatch.setattr(term_replan, "neis_file", lambda: tmp_path / "no_neis.json")
+    monkeypatch.setattr(term_replan, "plan_dir", lambda: None)
+    monkeypatch.setattr(timetable, "changes_file", lambda: None)
 
 
 def test_state_lists_yesterdays_unfinished_lesson(fake_db, isolated_state):

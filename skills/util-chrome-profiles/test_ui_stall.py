@@ -1,7 +1,9 @@
 import ctypes
+import re
 import statistics
 import threading
 import time
+from datetime import datetime
 
 import pytest
 
@@ -9,6 +11,22 @@ pytest.importorskip("PySide6")
 pytest.importorskip("win32gui")
 
 import chrome_profiles as cp
+
+
+def test_background_call_ignores_only_deleted_qt_signal_error():
+    job = cp.BackgroundCall(lambda: "done")
+    class DeletedSignal:
+        def emit(self, _value):
+            raise RuntimeError("Signal source has been deleted")
+    job.signals = type("Signals", (), {"finished": DeletedSignal()})()
+    job.run()  # shutdown cleanup must not produce an error
+
+    class OtherBrokenSignal:
+        def emit(self, _value):
+            raise RuntimeError("unexpected Qt failure")
+    job.signals = type("Signals", (), {"finished": OtherBrokenSignal()})()
+    with pytest.raises(RuntimeError, match="unexpected Qt failure"):
+        job.run()
 from test_chrome_profiles_ui import _make_manager, _wait_code_check
 
 
@@ -111,6 +129,134 @@ def test_window_list_fast_while_thread_busy():
         stop.set()
         worker.join(timeout=2)
         assert not worker.is_alive()
+
+
+def test_monitor_slow_stage_name_and_thread_time_are_logged(monkeypatch):
+    from types import SimpleNamespace
+
+    rows = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+    mgr = SimpleNamespace(
+        sync_windows=lambda *_args: None, _request_window_titles=lambda: None,
+        capture_some=lambda *_args: None, refresh_work=lambda *_args: None,
+        check_pauses=lambda *_args: sum(i * i for i in range(1_200_000)),
+        hands_busy=lambda: False, auto_close_paused=lambda *_args: None,
+        step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
+        track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
+        check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
+        log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
+        idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
+        _window_title_refreshing=False, scanner=None, _window_touched_at={},
+        _tidy_usage=SimpleNamespace(note=lambda *_a: None, foreground_exe=lambda: ""), _tidy_usage_at=float("inf"),   # 쓰신 프로그램 적기(ISSUE-271)
+        tidy_tick=lambda *_a: None,
+    )
+    cp.Manager.monitor(mgr)
+    line = next(lines[0] for title, lines in rows if title == "monitor 단계")
+    assert "오래 걸린 것: check_pauses" in line
+    assert "일한 시간" in line
+
+
+def _monitor_stub(**over):
+    from types import SimpleNamespace
+
+    base = dict(
+        sync_windows=lambda *_args: None, _request_window_titles=lambda: None,
+        capture_some=lambda *_args: None, refresh_work=lambda *_args: None,
+        check_pauses=lambda *_args: None,
+        hands_busy=lambda: False, auto_close_paused=lambda *_args: None,
+        step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
+        track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,
+        check_restore_bubbles=lambda *_args: None, _auto_report_new_failures=lambda *_args: None,
+        log_state=lambda *_args: None, pending_continue={}, _check_pending_continue_deadlines=lambda _now: None, windows={}, dashboard=None,
+        idle_spin=SimpleNamespace(value=lambda: 60), _dashboard_at=0.0,
+        _window_title_refreshing=False, scanner=None, _window_touched_at={},
+        _tidy_usage=SimpleNamespace(note=lambda *_a: None, foreground_exe=lambda: ""), _tidy_usage_at=float("inf"),   # 쓰신 프로그램 적기(ISSUE-271)
+        tidy_tick=lambda *_a: None,
+    )
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def test_monitor_slow_line_skips_outer_stage_when_inner_stage_is_known(monkeypatch):
+    from types import SimpleNamespace
+    import queue
+
+    rows = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+    monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
+
+    def slow_state():
+        mgr._dashboard_state_parts = [("그룹·카드", 30.0, 30.0), ("할 일", 1.0, 1.0)]
+        time.sleep(0.04)
+        return {}
+
+    def set_state(_state):
+        dash._last_state_parts = ((20.0, 20.0), (0.1, 0.1))
+
+    dash = SimpleNamespace(running=True, actions=queue.Queue(), set_state=set_state,
+                           set_chats=lambda _chats: setattr(dash, "_last_chats_parts", ((0.1, 0.1), (0.1, 0.1))))
+    mgr = _monitor_stub(dashboard=dash, dashboard_state=slow_state, dashboard_chats=lambda: {})
+    cp.Manager.monitor(mgr)
+    line = next(lines[0] for title, lines in rows if title == "monitor 단계")
+    assert "오래 걸린 것:" in line and "나머지 안" not in line
+    assert "dashboard_state.그룹·카드" in line
+    assert not re.search(r"(?<![\w.])dashboard_state \d", line)
+    assert not re.search(r"(?<![\w.])dashboard\.set_state \d", line)
+
+
+def test_real_manager_ticks_with_dashboard_on(qapp, tmp_path, monkeypatch):
+    """대역 값만 넣은 시험이 놓친 것: 진짜 dashboard_state 가 남긴 단계를 진짜 monitor 가 읽는다(12-26 매 바퀴 멈춤)."""
+    from types import SimpleNamespace
+    import queue
+    import dashboard
+
+    mgr = _make_manager(tmp_path, monkeypatch)
+    got = []
+    try:
+        real = dashboard.DashboardServer.__new__(dashboard.DashboardServer)
+        real._lock = threading.Lock()
+        mgr.dashboard = SimpleNamespace(running=True, actions=queue.Queue(), stop=lambda: None,
+                                        set_state=lambda s: (dashboard.DashboardServer.set_state(real, s), got.append("state")),
+                                        set_chats=lambda c: (dashboard.DashboardServer.set_chats(real, c), got.append("chats")))
+        mgr._dashboard_at, mgr._state_cache = 0.0, None
+        rows = []
+        monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
+        monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+        mgr.monitor()
+        assert got == ["state", "chats"]
+        assert mgr._dashboard_state_parts and all(len(row) == 3 for row in mgr._dashboard_state_parts)
+        assert any(title == "monitor 단계" for title, _ in rows)
+    finally:
+        mgr.dashboard = None
+        mgr.close()
+
+
+def test_monitor_does_not_reuse_last_dashboard_state_parts_when_state_is_remembered(monkeypatch):
+    from types import SimpleNamespace
+    import queue
+
+    rows = []
+    monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
+    monkeypatch.setattr(cp, "UI_SLOW_MS", 0.0)
+    dash = SimpleNamespace(running=True, actions=queue.Queue(), set_state=lambda _s: None, set_chats=lambda _c: None)
+    mgr = _monitor_stub(dashboard=dash, dashboard_state=lambda: {}, dashboard_chats=lambda: {},
+                        _dashboard_state_parts=[("그룹·카드", 999.0, 999.0)])
+    cp.Manager.monitor(mgr)
+    line = next(lines[0] for title, lines in rows if title == "monitor 단계")
+    assert "그룹·카드" not in line
+
+
+def test_monitor_stage_timing_costs_under_point_two_ms_per_tick(monkeypatch):
+    monkeypatch.setattr(cp, "UI_SLOW_MS", 10_000.0)
+    mgr = _monitor_stub()
+    cp.Manager.monitor(mgr)   # 처음 한 번은 통계 칸 만들기라 뺀다
+    ticks = []
+    for _ in range(200):
+        started = time.perf_counter()
+        cp.Manager.monitor(mgr)
+        ticks.append((time.perf_counter() - started) * 1000.0)
+    # 빈 단계로 재면 monitor 자체 몸값 전부가 잰 비용 위쪽 한계다. 평균은 PC 가 바쁘면 흔들려 가장 빠른 바퀴로 본다
+    assert min(ticks) < 0.2, min(ticks)
 
 
 def test_restart_blocker_does_not_compile_on_ui_thread(qapp, tmp_path, monkeypatch):
@@ -244,3 +390,54 @@ def test_browser_check_runs_off_ui_thread(tmp_path, monkeypatch, qapp):
         assert m.render_missing == ["Chrome"] and not m.render_hint.isHidden()
     finally:
         m.close()
+
+
+def test_same_reply_is_computed_once_per_reply_across_ticks():
+    """ISSUE-252 — 같은 답을 바퀴마다 여러 번 판정해도 실제 계산은 답마다 한 번."""
+    cp.reply_finish_state.cache_clear()
+    replies = [f"{n}번 일을 확인하고 다 끝냈습니다. 오후 8:40" for n in range(20)]
+    for _tick in range(3):
+        for _place in range(4):
+            for text in replies:
+                cp.reply_finish_state(text)
+    assert cp.reply_finish_state.cache_info().misses == len(replies)
+
+
+def test_changed_reply_gets_a_new_judgement_right_away():
+    """ISSUE-252 — 같은 창의 답이 하는 중 → 끝남 → 물음으로 바뀌면 옛 판정이 남지 않는다. 날짜·시각이 달라도 같다."""
+    chat = {"messages": [{"who": "Claude", "text": ""}]}
+    seen = []
+    for text in ("지금 시험을 돌리는 중입니다.", "시험까지 다 끝냈습니다.", "두 안 중 어느 쪽으로 할까요?"):
+        chat["messages"][-1]["text"] = text
+        seen.append(cp.work_kind(True, cp.reply_status({**chat, "streaming": False}), chat, None, None, datetime.now())[0])
+        assert cp.reply_finish_state(text)[0] == ("midway", "finished", "asking")[len(seen) - 1]
+    assert seen == ["done", "done", "ask"]
+    for stamp in (" 12월 26일 오후 8:40", " 12월 27일 오전 7:05"):
+        assert cp.reply_finish_state("시험까지 다 끝냈습니다." + stamp)[0] == "finished"
+
+
+def test_cached_lists_cannot_be_changed_by_the_caller():
+    """ISSUE-252 — 기억한 것을 받아 간 쪽이 고쳐도 다음 답에 섞이지 않는다."""
+    text = "PR #293 과 T129 를 봤습니다. python tools/x.py --dry-run"
+    for pick in (cp.latest_work_refs, cp.todo_route.refs_in, cp.command_queue.extract_commands):
+        first = pick(text)
+        assert first
+        first.clear()
+        assert pick(text)
+
+
+def test_dashboard_chats_are_encoded_again_only_when_changed():
+    """ISSUE-252 — 현황판 대화는 바뀐 창만 다시 만들고, 넘기는 내용은 그대로."""
+    import json
+    import dashboard
+
+    server = dashboard.DashboardServer.__new__(dashboard.DashboardServer)
+    server._lock = threading.Lock()
+    chat = lambda text: {"status": "끝남", "messages": [{"who": "Claude", "text": text}]}
+    server.set_chats({1: chat("가"), 2: chat("나")})
+    first = server.chat_bytes(1)
+    server.set_chats({1: chat("가"), 2: chat("다")})
+    assert server.chat_bytes(1) is first
+    assert json.loads(server.chat_bytes(2)) == chat("다")
+    server.set_chats({2: chat("다")})
+    assert server.chat_bytes(1) is None

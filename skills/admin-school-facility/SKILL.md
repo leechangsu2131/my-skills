@@ -1,11 +1,11 @@
 ---
 name: admin-school-facility
-description: 학교 기물(비품) 대장과 특별실·강당·운동장·빈 교실의 교시별 주간 사용 일정을 구글 시트로 관리하고, 그 데이터를 읽어 3D 건물(층별 블록)로 "지금 누가 어느 교실을 쓰는지 / 물건이 어디 있는지"를 보여 주는 도구를 만든다. 사용자가 학교 기물 대장, 시설·교실·강당·운동장 사용 신청이나 예약, 교시별 시간표형 사용 현황, 빈 교실 찾기, 물품 위치 관리, 구글 시트 + Apps Script 웹앱, 학교 건물 3D 평면도·3D 현황 화면을 말하면 사용자가 이 스킬을 직접 언급하지 않아도 반드시 사용한다. (Build a school asset ledger + room/facility booking sheet and a 3D floor-plan viewer on Google Sheets + Apps Script.)
+description: 학교 기물(비품)·교육물품 대장과 특별실·강당·운동장·빈 교실의 교시별 주간 사용 일정을 구글 시트로 관리하고, 그 데이터를 읽어 3D 건물(층별 블록)로 "지금 누가 어느 교실을 쓰는지 / 물건이 어디 있는지"를 보여 주는 도구를 만든다. 사용자가 학교 기물 대장, 시설·교실·강당·운동장 사용 신청이나 예약, 교시별 시간표형 사용 현황, 빈 교실 찾기, 물품 위치 관리, 교구·교육물품을 사진으로 찍어 두고 어디 있는지 검색으로 찾기, 구글 시트 + Apps Script 웹앱, 학교 건물 3D 평면도·3D 현황 화면을 말하면 사용자가 이 스킬을 직접 언급하지 않아도 반드시 사용한다. (Build a school asset ledger + room/facility booking sheet and a 3D floor-plan viewer on Google Sheets + Apps Script.)
 metadata:
   category: 학교 행정
   status: 개발
-  version: 0.3.0
-  summary: 구글 시트로 학교 기물 대장·공간(특별실·강당 등) 교시별 사용 신청·기물 대여를 관리하고, 3D 건물 화면으로 현황을 보여 주는 Apps Script 웹앱을 만든다. 반납 알림(웹앱 배너·선택 메일)과 대여 통계도 있고, 카카오톡 챗봇(스쿨투두 채널 공유)으로 대여·반납·예약도 된다.
+  version: 0.4.0
+  summary: 구글 시트로 학교 기물 대장·공간(특별실·강당 등) 교시별 사용 신청·기물 대여를 관리하고, 3D 건물 화면으로 현황을 보여 주는 Apps Script 웹앱을 만든다. 물품을 사진으로 찍어 넣고 이름·초성·자리(가구·칸)로 찾으며, 반납 알림(웹앱 배너·선택 메일)과 대여 통계도 있고, 카카오톡 챗봇(스쿨투두 채널 공유)으로 대여·반납·예약도 된다.
 ---
 
 # 학교 기물 대장 · 공간 사용 관리 + 3D 현황
@@ -32,6 +32,8 @@ metadata:
 - `references/kakao-chatbot.md`: 챗봇 설치 순서, 선생님 연결, 카톡에서 하는 말, 한계.
 - `scripts/make_preview.py`: 대화 안에서 바로 보여 줄 미리보기 HTML(가짜 백엔드 + 샘플 데이터)을 만든다.
 - `assets/config.example.json`: 설정 예시(공간 10개, 교시 9개, 4층 배치, 여러 층을 쓰는 강당 포함).
+- `references/photo-location.md`: 물품 사진·보관 자리. 이미 쓰는 시트에 더하는 순서, 찍어 넣는 법, 이름 채우기, 사진이 새지 않게 하는 방식.
+- `scripts/test_photo.js`, `scripts/test_sheet.py`: 사진·자리 시험(서버 규칙 / 시트 수식).
 - `references/design-notes.md`: 시트 구조, 접근 제어, 배포 체크리스트, 함정. 설계를 바꾸거나 막힐 때 읽는다.
 
 ## 작업 순서
@@ -87,6 +89,12 @@ python scripts/build_sheet.py --config my_config.json --out 학교_관리시트.
 - **대여 통계**: 시트 `대여통계`(상태별 건수, 연체 중·오늘 반납·지금 대여 중, 최근 6개월 월별 건수·수량 — 취소·반려 제외)와 웹앱 관리자 화면의 '📊 통계'(최근 30일 대여 건수·수량·평균 대여 일수·연체, 월별 막대, 많이 빌린 물품·교사 TOP5, 공간 신청 요약). 교사별 통계는 관리자 코드로만 보인다.
 - 시험은 `node scripts/test_server.js`(알림·메일·통계 포함).
 
+### 2-2b-3. 물품을 사진으로 넣고 찾을 때 (v0.4.0)
+- `references/photo-location.md`를 읽고 그 순서로 안내한다. 새 시트는 `build_sheet.py`가 칸까지 만들고, **이미 쓰는 시트**는 사본을 만든 뒤 Apps Script에서 `setupPhotos`를 한 번 실행한다(맨 뒤에 칸을 더할 뿐 기존 열·수식은 그대로).
+- 쓰는 법: 웹앱 `?mode=items`(물건 찾기) → '물건 넣기' → 장소·가구·칸을 고르고 그 자리 물건을 연달아 찍는다. 이름은 비워 두고 나중에 채워도 된다.
+- 사진 폴더를 공유하거나 공개 링크를 만들지 않는다. 접근 코드(`ACCESS_CODE`)가 없으면 사진 기능은 열리지 않는다. 실제 물품 사진은 저장소에 넣지 않는다.
+- 고치면 `node scripts/test_photo.js`, `python scripts/test_sheet.py`를 `test_server.js`와 함께 돌린다.
+
 ### 2-2c. 카카오톡으로 대여·반납·예약할 때
 - `references/kakao-chatbot.md`를 읽고 그 순서대로 안내한다. 카톡 채널은 school-todo-kakao 것을 같이 쓰고(사용자가 정함), 시트는 따로 둔다.
 - 챗봇은 웹앱과 같은 처리 함수(`requestLoanAs_`, `returnLoanAs_`, `cancelLoanAs_`, `cancelMySpaceAs_`, `myRequestsAs_`, `submitRequestAs_`)를 부른다. 챗봇에만 있는 규칙을 따로 만들지 않는다.
@@ -109,6 +117,7 @@ python scripts/build_sheet.py --config my_config.json --out 학교_관리시트.
 사용자가 3D를 직접 보고 싶어 하면 미리보기를 만들어 게시한다.
 ```bash
 python scripts/make_preview.py --index assets/apps_script/Index.html --config my_config.json --date <오늘 날짜> --out preview.html
+# 물건 찾기(사진 목록) 화면으로 시작하려면 --start items
 ```
 대화 안의 게시 페이지는 구글 시트를 읽을 수 없으므로 실제 데이터 연동은 Apps Script 배포 후에만 된다는 점을 분명히 말한다. 브라우저가 없는 환경이면 렌더링을 직접 확인하지 못했다고 솔직히 알린다.
 

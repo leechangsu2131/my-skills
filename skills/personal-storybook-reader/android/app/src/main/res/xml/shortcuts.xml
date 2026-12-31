@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="sheet" android:enabled="true" android:icon="@drawable/ic_app"
+        android:shortcutShortLabel="@string/sheet_shortcut">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.mystorybook.reader"
+            android:targetClass="com.mystorybook.reader.SheetShortcutActivity" />
+    </shortcut>
+</shortcuts>

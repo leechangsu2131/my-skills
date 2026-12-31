@@ -90,7 +90,7 @@ python skills/util-ai-delegate/away_loop.py 12   # 한 시간마다 작업반장
 - **학교 PC**: 로그인은 PC 마다 따로 — `git pull` 뒤 `add-all agy`·`add-all codex` 한 번(비밀번호는 OneDrive `.env` 공유). 하루 몫 세기는 PC 마다 따로라 외출 반복(away_loop)은 집 PC 에서만 돌린다.
 - **ChatGPT 30일 창은 처음 쓰는 순간 시작한다**(기록의 `window_minutes` 43200, 12-13 확인: hansoyeon080 첫 'OK' 02:27 → 다시 참 1/12 02:27, 166 은 매니저 예상 1/08 → 실제 첫 사용 뒤 1/11). 한 번도 안 쓴 계정은 다시 차는 날이 계속 뒤로 밀리므로, 등록하자마자 한 줄 시험(`Reply with exactly: OK`)을 보내 창을 시작시킨다 — `add`/`add-all codex` 가 이미 한다(교사 12-13).
 - 자동 선택 순서: `--write` 면 Codex → Antigravity, 아니면 Antigravity → Codex. 각 엔진 안에서는 마지막 사용이 오래된 계정부터 고른다. 동률이면 `default`가 먼저다.
-- **역할 비유(교사 12-13)**: Claude Code = 비서(총괄 — 기록 보기·원인·설계·검토·기록), Codex = 부장(연구부장 — 고쳐 가며 부리는 일), Antigravity = 교무실무사(가벼운 일·반복·만든 것 실행), 크롬 프로필 Claude 웹 작업자 = 일용직 지식근로자(저장소 일 한 건씩, 작업반장이 나눠 줌).
+- **역할 비유(교사 12-13)**: Claude Code = 비서(총괄 — 지시서·볼 곳 안내·검토), Codex = 부장(연구부장 — 고쳐 가며 부리는 일), Antigravity = 교무실무사(가벼운 일·반복·만든 것 실행), 크롬 프로필 Claude 웹 작업자 = 일용직 지식근로자(저장소 일 한 건씩, 작업반장이 나눠 줌). 맡은 쪽이 고친 것·시험·배움을 제자리에 기록한다.
 - Antigravity 남은 %는 `agy usage`(계정별 가짜 홈에서 실행)로 읽는다. 실행할 때마다 갱신되고, `accounts --refresh`로 실행 없이도 다시 읽는다. 1% 이하면 다 쓴 것으로 보고 다시 찰 시각까지 건너뛴다.
 - **Antigravity 하루 몫**(교사 결정 12-12): 계정 하나의 주간 양이 적어서 계정마다 나눠 쓰지 않는다. **계정을 통째로 쓰되 하루에 새로 여는 계정 수를 묶는다** — 쓸 수 있는 계정 N개면 평일 2N/9개·주말 4N/9개(내림, 최소 1 — 교사 12-22 "많이 생겨서 제한 늘려야겠다"로 두 배, 45개면 평일 10·주말 20). **이번 주에 이미 쓰기 시작한 계정**(쓴 % 가 있고 다시 차기 전)은 남은 몫이 버려지니 새로 여는 것으로 안 세고 먼저 마저 쓴다. 오늘 이미 연 계정을 먼저 마저 쓰고, 몫을 채우면 새 계정은 내일로 미루고 Codex로 넘어간다. **몫은 벽이 아니라 경고다**(교사 결정 12-15 "경고 정도만 하고 내가 괜찮다 하면 더 써도 된다"): 몫을 채우면 `⚠ … 다 씀 — 선생님께 여쭤 괜찮다 하시면 --over-daily` 를 띄우고 그 계정을 건너뛴다 → 선생님께 여쭙고, 괜찮다 하시면 `run … --over-daily`. 오늘 연 계정 = 오늘 돌렸거나 오늘 쓴 %가 있는 계정. `accounts` 첫 줄에 '연 계정 x개 / 하루 몫 y개'. 고정하려면 .env `UTIL_AI_DELEGATE__AGY_ACCOUNTS_PER_DAY` / `..._WEEKEND` (→ ISSUE-006·112).
 - **크롬 프로필 매니저 칸은 쓸 때마다 맞춘다**(12-12): 실행·`accounts --refresh` 때 그 계정 이메일(`acct:<메일>`) 칸에 적는다. 코덱스 = 수치(남은 %) + 다시 차는 날짜, 안티그래비티 = 날짜 앞 작은 네모 아이콘 — 회색 ⏸ `MM/DD HH시`(다 씀) 또는 파랑 ▶ `MM/DD HH시`(남음, 날짜는 다시 차는 시각; 남은 %는 풍선 도움말; 다 씀은 `quota_pauses`, 남음은 새 키 `quota_left`). 매니저는 delegate 가 맞추는 안티그래비티 계정에 대해 '로그인 화면을 봤으니 다 씀' 짐작을 하지 않는다. `×`(사용 불가) 표시한 계정은 건드리지 않는다. 매니저는 바뀐 설정 파일을 다른 PC 변경처럼 합쳐 받아들인다.
@@ -115,7 +115,7 @@ python skills/util-ai-delegate/delegate.py relogin codex yi2131-21    # 하나�
   - `UTIL_AI_DELEGATE__MAILPW_<키>` 또는 `PW_<키>`: 그 메일함 비밀번호(웹메일·IMAP). 2단계 인증 네이버는 앱 비밀번호
   - `UTIL_AI_DELEGATE__MAIL_<키>`: 코드가 오는 메일함이 다를 때 그 주소. 이때 MAILPW 키는 그 주소로 만든다
 - 코드 읽는 곳: **네이트는 IMAP**(`mail_code.py`). **교육넷·핫메일·네이버는 웹메일**(`webmail_code.py`). 핫메일은 IMAP 을 켜도 'Basic authentication is disabled', 네이버는 2단계 인증을 못 켜 앱 비밀번호가 없다(12-13). 클리커가 로그인 **시작 전에** 받은편지함을 열고 코드 메일 수를 세어 둔다(`prepare`). 늘면 맨 위가 새 메일이다.
-- 웹메일은 **메일 전용 크롬**(`my-skills-data\util-ai-delegate\mail-browser`)에서 연다. 평소 크롬과 따로이고 로그인이 남는다. 네이버는 한 브라우저에 한 계정만 남아서 계정마다 `mailbrowser-<아이디>`. 처음 한 번은 사람이 로그인한다(로그인 상태 유지). 풀리면 `NEED_LOGIN` 을 남긴다. 교육넷은 녹화한 순서대로 스스로 다시 로그인한다: loginForm(아이디 입력·비밀번호 입력·로그인) → '다음에 변경' → 웹메일. 네이버도 '로그인 상태 유지'가 자주 풀려서(12-13) 아이디·비밀번호(.env `MAILPW_`/`PW_<키>`)로 **한 번만** 다시 로그인한다. 거듭 틀리면 자동입력 방지 문자가 붙는다. 핫메일 코드 메일은 '다른 전자 메일' 탭에 있고, 목록 글에 코드가 보인다.
+- 웹메일은 **메일 전용 크롬**(`my-skills-data\util-ai-delegate\mail-browser`)에서 연다. 평소 크롬과 따로이고 로그인이 남는다. 네이버는 한 브라우저에 한 계정만 남아서 계정마다 `mailbrowser-<아이디>`. 처음 한 번은 사람이 로그인한다(로그인 상태 유지). 풀리면 `NEED_LOGIN` 을 남긴다. 교육넷은 녹화한 순서대로 스스로 다시 로그인한다: loginForm(아이디 입력·비밀번호 입력·로그인) → '다음에 변경' → 웹메일. 네이버도 '로그인 상태 유지'가 자주 풀려서(12-13) 아이디·비밀번호(.env `MAILPW_`/`PW_<키>`)로 다시 로그인한다. 계정이 잠기지 않게 한 계정에 하루 2번까지, 막히면 24시간 쉼, 비밀번호를 바꾸면 바로 다시(`skills/_shared/naver_login.py`, 클로바·웹메일·다른 PC 를 함께 셈). 못 하면 창을 앞으로 꺼내고 `NEED_LOGIN` (→ ISSUE-123). 핫메일 코드 메일은 '다른 전자 메일' 탭에 있고, 목록 글에 코드가 보인다.
 - 새 절차를 녹화하려면 `python login_recorder.py <이름>` 을 켜고 손으로 한 번 한 뒤 Ctrl+C. 값은 종류(`{EMAIL}`·`{CODE}`·`{PASSWORD}`)만 남는다. 비밀번호 칸은 읽지도 않는다. 녹화본은 `my-skills-data\util-ai-delegate\recordings`.
 
 ## 녹화해서 자동화 만들기 (12-13 메모 계정 다시 로그인으로 해 본 순서)
@@ -135,6 +135,7 @@ python skills/util-ai-delegate/delegate.py relogin codex yi2131-21    # 하나�
 - 뒤에 있는 크롬 창은 내용이 안 그려진다 → 읽기 전에 앞으로.
 - 새 메일을 '수'로 알아보면 일부만 그리는 목록(핫메일)에서 놓친다 → 받은 시각이 든 '줄 글'로 비교.
 - 로그인 주소 뒤 `?url=…` 의 다른 주소를 그 화면으로 착각 → 호스트+경로만 본다.
+- 네이버에 거듭 로그인하면 '회원님의 아이디를 보호하고 있습니다'로 잠길 수 있다 → 누르기 전에 `naver_login.blocked()`·`start()`. 안 되는 IMAP 접속은 되살리지 않는다. 보안 설정(해외 로그인 차단·IP 보안)은 누르지 않는다 (→ ISSUE-123).
 - 네이버 '로그인 상태 유지'는 자주 풀린다, 핫메일 IMAP 은 막혀 있다, 네이트 IMAP 은 가끔 끊긴다.
 
 ChatGPT 에 맡길 때 예(완료 기준·시험 방법을 꼭 적는다):
@@ -146,7 +147,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 
 ## 보고서·서식 일 맡기기 (12-15 AI 배움터 결과보고서)
 **맡기기 전에 [docs/knowhow/school-reports.md](../../docs/knowhow/school-reports.md)** — 근거 찾는 곳·쓰는 법·한글 쪽수 확인·다른 보고서와 겹치는 것.
-**어디에**: 학교 보고서·서식(hwpx) 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
+**어디에**: 한글 파일을 만들고 고치는 일은 Edge **한멜** '한글 문서 작성' 프로젝트 먼저(선생님 2026-12-31), 화면 캡처·쪽수 재기는 이 PC 작업자. 보고서 글을 쌓아 가며 쓰는 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
 작업자(claude.ai 대화)가 서식을 채우면, 모르는 칸은 【 】로 남긴다. 지어내지 않게 한 것은 맞다. 다만 그 뒤에 이 순서를 이어야 선생님 몫이 준다.
 1. **증빙·자료 붙이기**: 안티그래비티에 맡긴다(`run --engine agy --full`). 대화 읽기(`dashboard.py chat`) → 파일 찾기 → 현황판 `reply`+files 로 보낸다. 학생 이름·성적 파일은 빼게 한다.
 2. **【 】 목록 → 찾을 곳 정하기**: 지출은 에듀파인(admin-edufine 트랙 8 CSV), 활동은 사진·업무기록, 일정은 공문에서 찾는다. 찾을 곳에 그 칸이 없으면 **봇에 칸을 더하는 일**을 작업자에게 맡긴다. 에듀파인 값은 작업자가 읽지 않게 하고, 열 이름·행 수만 보게 한다.
@@ -191,6 +192,20 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 웹메일 읽기: 뒤에 있는 창은 Chrome 이 내용을 안 그린다 → 읽기 전에 앞으로. 교육넷은 메일을 연 채면 목록이 없다 → 늘 '받은메일함'을 눌러 목록으로(새로고침 겸). 주소는 호스트+경로로만 본다. 로그인 주소 뒤 `?url=…mail.naver.com` 을 받은편지함으로 착각했다 (→ ISSUE-007).
 - 메모 계정 클리커: 입력은 접근성 SetValue 만 쓴다(OpenAI 칸에 먹음). 키보드로 치면 사람이 쓰던 다른 창에 들어갈 수 있다. 화면에 '올바르지 않습니다'가 뜨면 **바로 멈춘다**(종료 5). 거듭 넣으면 계정이 잠길 수 있다(12-13 lee2131 8번). 실패한 relogin 은 옛 기록을 그대로 되살린다(폴더의 옛 로그인이 살아 있음). 키는 대소문자를 가리지 않는다. 구글 화면은 누르지 않는다. 녹화 정리(`recipe`)는 칸 값을 **칸이 있던 페이지**로 묶는다. 칸을 떠나는 순간엔 이미 다음 페이지라서다 (→ ISSUE-007).
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
+
+## 총괄의 직접 코드 수정 알림
+
+시험 명령은 기존 파일 내용만 보지 않고 Node 실행 경로의 `e2e`, test·spec·run_batch·matrix 이름, 같은 명령의 Playwright 설정도 확인한다. `npx playwright test`도 감지한다. 합치기는 `foreman.py finish`, `gh pr merge`, `glab mr merge`, GitLab API merge만 감지하며 `git merge`·`merge-tree`·`merge-base`와 도움말·`--no-merge`는 제외한다.
+
+같은 `PostToolUse` 훅은 총괄이 직접 브라우저·e2e 시험을 실행하면 처음 한 번, 이후 다섯 번마다 한 번 알립니다. 실행 위치를 반영하고, Node 경로의 `e2e`, test·spec·run_batch·matrix 이름, 같은 명령의 Playwright 설정, 파일 내용의 Playwright 표식을 감지합니다. `npx playwright test`도 감지합니다. 시험 파일을 만들거나 이름을 검색하는 것만으로는 알리지 않습니다. 시험은 `delegate.py run --engine agy` 또는 `delegate.py run --engine codex`로 작업자에게 맡기세요. `foreman.py finish`, `gh pr merge`, `glab mr merge`, GitLab API merge는 매번 알립니다. 일상 `git merge`와 `merge-tree`·`merge-base`, `finish --help`, `--no-merge`는 제외합니다.
+
+`~/.claude/settings.json`의 `PostToolUse` 훅이 코드 직접 수정량을 세어 총괄에게 알립니다. 선생님 화면이나 도구 실행은 막지 않습니다.
+Edit·Write·NotebookEdit은 도구 입력의 파일과 내용으로 계산합니다. Bash·PowerShell은 명령 글에서 코드 파일 이름만 찾고, `cwd` 저장소와 명령에 적힌 `Documents/GitHub/<폴더>` 저장소의 git 변경 목록에서 이름이 같은 파일을 고릅니다. 명령 해석으로 경로를 만들지 않습니다. `PostToolUse`의 `duration_ms`로 시작 시각을 어림하고, 값이 없으면 최근 10초 안에 바뀐 파일만 봅니다. 파일별 git 줄 차이를 세션 상태에 저장해 다음 번에는 늘어난 만큼만 더합니다. 처음 발견한 파일은 명령 글 줄 수까지만 셉니다.
+짧은 명령은 명령 글 줄 수까지만 세며, 한 명령 안에서 고치고 커밋까지 하면 0줄로 셉니다.
+Bash·PowerShell 집계도 켜져 있습니다(12-28, matcher에 두 도구 이름이 있음). 끄려면 `PostToolUse` 아래 해당 등록을 지우면 됩니다.
+집계 파일은 `my-skills-data/util-ai-delegate/direct_work/` 아래에 있고 7일 뒤 정리됩니다.
+
+나이스·하이톡 화면에 직접 붙는 실행은 `PreToolUse` 훅으로 막습니다(학교 PC 는 2026-12-29 켬). Claude 설정에서 `PreToolUse` matcher 를 `Bash|PowerShell`로 두고 `direct_screen_hook.py`를 실행하세요. 선생님이 직접 하라고 하신 경우 명령에 `CHIEF_DIRECT_OK="선생님 말씀 그대로"`를 넣으면 통과하며, 말씀과 세션만 `screen_ok.jsonl`에 남습니다.
 
 ## 문서
 

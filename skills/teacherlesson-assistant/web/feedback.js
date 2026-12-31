@@ -1,8 +1,36 @@
-// 📣 신고·제안 — 위쪽 📣 단추(또는 Ctrl+Alt+G)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
+// 📣 신고·제안 — 위쪽 📣 단추(또는 양쪽 Shift → G)로 작은 창을 열어 문제 신고·제안을 남긴다. 서버(feedback.py)가 이 PC 데이터 폴더에 저장한다.
 // 순수 함수(Node 시험)와 화면 코드. 수업 메모·녹음·학생 이름은 보내지 않는다 — 날짜·교시·과목·차시 이름만. 화면 사진은 서버가 찍는다.
 
 const FB_MAX_ERRORS = 20;
 const FB_MAX_ERR_LEN = 300;
+const FB_MAX_SHIFT_LOG = 12;
+const FB_MAX_SHIFT_GAP_MS = 3600000;
+const FB_MAX_SHIFT_CODE_LEN = 32;
+const FB_SHIFT_CODE_RE = /^[A-Za-z0-9_:-]*$/;
+
+// Shift 기록에서 허용된 값만 골라 담는다(글자 키·추가 칸은 버림, code·location 은 쪽 모름만)
+function fbCleanShiftLog(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [];
+  for (const ev of list.slice(-FB_MAX_SHIFT_LOG)) {
+    if (!ev || typeof ev !== 'object') continue;
+    const gap = ev.gap;
+    if (!Number.isInteger(gap) || gap < 0 || gap > FB_MAX_SHIFT_GAP_MS) continue;
+    if (ev.t === 'blur') out.push({ t: 'blur', gap });
+    else if ((ev.t === 'down' || ev.t === 'up') && (ev.side === 'L' || ev.side === 'R' || ev.side === '?') && typeof ev.repeat === 'boolean') {
+      const cleaned = { t: ev.t, side: ev.side, repeat: ev.repeat, gap };
+      if (ev.side === '?') {
+        if (typeof ev.code === 'string') {
+          const code = Array.from(ev.code.replace(/[\x00-\x1f\x7f]/g, '').trim()).slice(0, FB_MAX_SHIFT_CODE_LEN).join('');
+          if (FB_SHIFT_CODE_RE.test(code)) cleaned.code = code;
+        }
+        if (Number.isInteger(ev.location) && ev.location >= 0 && ev.location <= 9) cleaned.location = ev.location;
+      }
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
 
 // 화면 오류 글 한 줄로(여러 줄·긴 글 자름)
 function fbShort(x, n = FB_MAX_ERR_LEN) { return Array.from(String(x == null ? '' : x).replace(/\s+/g, ' ').trim()).slice(0, n).join(''); }
@@ -30,6 +58,9 @@ function fbContext(env) {
     if (cur.period != null) out.period = String(cur.period);
     for (const k of ['subject', 'title', 'record_key']) if (cur[k]) out[k] = String(cur[k]);
   }
+  if (typeof env.key_menu_opened === 'boolean') out.key_menu_opened = env.key_menu_opened;
+  const slog = fbCleanShiftLog(env.shift_log);
+  if (slog !== null) out.shift_log = slog;
   return out;
 }
 
@@ -45,13 +76,16 @@ if (typeof document !== 'undefined') {
   window.addEventListener('error', e => fbPushError(fbErrors, `${e.message || '오류'} (${(e.filename || '').split('/').pop()}:${e.lineno || 0})`));
   window.addEventListener('unhandledrejection', e => fbPushError(fbErrors, `처리 안 된 약속 오류: ${e.reason && e.reason.message ? e.reason.message : e.reason}`));
 
-  const fbCurrentContext = () => fbContext({
+  const fbCurrentContext = kd => fbContext({
     S: typeof S !== 'undefined' ? S : null, cur: typeof cur !== 'undefined' ? cur : null,   // index.html 의 전역 let
     focus: document.body.classList.contains('focus-mode'), width: window.innerWidth, height: window.innerHeight,
     ua: navigator.userAgent, errors: fbErrors,
+    key_menu_opened: kd ? kd.key_menu_opened : undefined,
+    shift_log: kd ? kd.shift_log : undefined,
   });
 
   let dlg = null;
+  let fbKeyDebug = null;   // 신고 창을 여는 순간 붙잡아 둔 Shift 기록(쓰는 동안 치는 ㅆ·ㄲ 에 밀려나지 않게)
   const fbBuild = () => {
     dlg = document.createElement('dialog');
     dlg.id = 'fbDialog';
@@ -76,7 +110,7 @@ if (typeof document !== 'undefined') {
     dlg.querySelectorAll('input[name=fbKind]').forEach(r => r.addEventListener('change', () => {
       dlg.querySelector('#fbText').placeholder = kind() === 'idea' ? '이런 기능이 있으면 좋겠어요 (한 줄이라도)' : '무엇이 이상했나요? (문제 신고는 비워도 돼요)';
     }));
-    dlg.querySelector('#fbCancel').onclick = () => dlg.close();
+    dlg.querySelector('#fbCancel').onclick = () => { fbKeyDebug = null; dlg.close(); };
     dlg.querySelector('#fbSend').onclick = async () => {
       const text = dlg.querySelector('#fbText').value, k = kind(), msg = dlg.querySelector('#fbMsg');
       if (k === 'idea' && !text.trim()) { msg.textContent = '제안 내용을 한 줄이라도 적어 주세요.'; return; }
@@ -86,10 +120,11 @@ if (typeof document !== 'undefined') {
       await new Promise(r => setTimeout(r, 200));
       const fail = m => { msg.textContent = m; if (!dlg.open) dlg.showModal(); };   // 실패하면 쓴 글 그대로 다시 연다
       try {
-        const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fbBuildBody(k, text, fbCurrentContext())) });
+        const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fbBuildBody(k, text, fbCurrentContext(fbKeyDebug))) });
         const j = await r.json().catch(() => ({ status: 'error', message: '응답을 읽지 못했어요' }));
         if (j.status === 'success') {
           dlg.querySelector('#fbText').value = '';
+          fbKeyDebug = null;
           if (typeof toast === 'function') toast(j.message);
         } else fail(j.message || '저장하지 못했어요.');
       } catch (e) { fail('서버에 연결하지 못했어요. 수업 비서 서버가 켜져 있나요?'); }
@@ -98,14 +133,12 @@ if (typeof document !== 'undefined') {
   };
   const fbOpen = () => {
     if (!dlg) fbBuild();
+    if (!dlg.open) fbKeyDebug = typeof window.getKeyDebug === 'function' ? window.getKeyDebug() : null;
     dlg.querySelector('#fbMsg').textContent = '';
     if (!dlg.open) dlg.showModal();
     dlg.querySelector('#fbText').focus();
   };
   const fbBind = () => { const b = document.getElementById('feedbackBtn'); if (b) b.onclick = fbOpen; };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fbBind); else fbBind();
-  document.addEventListener('keydown', e => {
-    if (e.repeat) return;
-    if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyG') { e.preventDefault(); fbOpen(); }
-  });
+  if (window.addShortcut) window.addShortcut('KeyG', '📣 신고·제안', fbOpen);   // keys.js 의 단축키 묶음
 }

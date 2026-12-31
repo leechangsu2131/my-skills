@@ -12,6 +12,56 @@ URL_B = "https://claude.ai/chat/bbbb"
 
 
 @pytest.fixture(autouse=True)
+def _screen_is_open(monkeypatch):
+    """시험은 이 PC 화면이 잠겨 있어도 같은 결과여야 한다(ISSUE-077)."""
+    monkeypatch.setattr(fm, "screen_locked", lambda: False)
+
+
+def test_open_card_does_not_open_window_while_screen_locked(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fm, "screen_locked", lambda: True)
+    monkeypatch.setattr(fm, "call", lambda *a, **k: calls.append(a) or {})
+    for hwnd in (0, 7):   # 닫힌 창도, 열렸지만 다른 대화를 보는 창도
+        card, why = fm.open_card({"key": "Profile 1", "name": "164", "hwnd": hwnd, "chat_url": URL_B}, URL_A, force=True)
+        assert card is None and "화면이 잠겨" in why
+    assert calls == []
+    here = {"key": "Profile 1", "name": "164", "hwnd": 7, "chat_url": URL_A}
+    assert fm.open_card(here, URL_A) == (here, "")   # 이미 그 대화면 막지 않는다
+
+
+def test_scene_note_matches_screen_work_without_false_positive_followups():
+    alert = "⚠ 화면 일인데 「쓰는 장면」이 없음 — 표를 더하거나(양식 docs/templates/INTENT.md), 필요 없으면 글에 '쓰는 장면: 없음 — 까닭' 한 줄"
+    assert fm.scene_note("학생 비밀번호 화면에 확인 칸을 추가해 주세요.") == alert
+    assert fm.scene_note("화면에서 버튼을 누르면 안내를 보이게 고쳐 주세요. 쓰는 장면: 학생이 로그인") == ""
+    assert fm.scene_note("로그인 화면의 버튼을 고쳐 주세요. 쓰는 장면: 없음 — 교사가 한 번만 씀") == ""
+    assert fm.scene_note("화면에 버튼을 추가해 주세요. docs/intents/T210.md 에 장면을 적었습니다.") == ""
+    assert fm.scene_note("T205 이어서. 화면 파일을 확인하고 합쳐 주세요.") == ""
+    assert fm.scene_note("이전 일 이어받기 규칙대로 화면 변경을 마무리해 주세요.") == ""
+    assert fm.scene_note("T207 배포 승인입니다. 시험 파일만 고치고 사이트에 반영합니다.") == ""
+    assert fm.scene_note("다음 일로 T37(tools/claim_task.py 를 고치기)을 이어받아 주세요. 앞서 화면 확인을 했습니다.") == ""
+    assert fm.scene_note("학생 작품 화면을 보고 떠 있는 부품 원인을 조사해 주세요.") == ""
+    assert fm.scene_note("앞서 검토한 PR을 마저 끝내 주세요. 화면 동작 5가지를 확인해 주세요.") == ""
+    assert fm.scene_note("T127 시험 전용 작업입니다. 화면 시험을 고쳐 주세요.") == ""
+    assert fm.scene_note("학생용 사전 찾기 연습 페이지를 새로 만들고 메뉴에 카드를 추가해 주세요.") == alert
+    assert fm.scene_note("T207 을 검토하고 합쳐 주세요. 시험 화면을 확인했습니다.") == ""
+    assert fm.scene_note("docs/templates/INTENT.md 문장을 고쳐 주세요.") == ""
+    assert fm.scene_note("") == ""
+    # 진짜 글의 모양: 앞머리에 화면 말이 없고, 뒤에 배포·합치기·이어받기 안내가 붙어도 놓치지 않는다
+    long = ("T209 학생 비밀번호 만들 때 두 번 입력·안내 (선생님 요청)." + "\n확인한 사실을 적습니다." * 20
+            + "\n3. 「👁 보기」 단추로 쓴 것을 확인할 수 있게 합니다.\n서버는 배포하지 말고 합치지 마세요. 소진되면 이어받기 쉽게 저장합니다.")
+    assert fm.scene_note(long) == alert
+    assert fm.scene_note("PR #325 를 재검토해 주세요. 화면에 단추를 더한 고침입니다.") == ""
+
+
+def test_scene_note_does_not_change_check_send_result():
+    text = "로그인 화면에 확인 칸을 추가해 주세요."
+    card = {"hwnd": 1, "chat_url": URL_A, "can_reply": True}
+    draft = {"title": "T210", "text": text, "url": URL_A, "why": "화면 고치기"}
+    assert fm.scene_note(text)
+    assert fm.check_send(draft, card) == ""
+
+
+@pytest.fixture(autouse=True)
 def _own_plans_dir(tmp_path, monkeypatch):
     """시험이 이 PC 의 진짜 OneDrive 작전판을 읽지 않게(ISSUE-041)."""
     monkeypatch.setenv("UTIL_WORKER_FOREMAN__PLANS_DIR", str(tmp_path / "groups"))
@@ -52,6 +102,42 @@ def test_brief_is_by_group_open_in_detail_closed_in_one_line():
     assert "- ⏸ 165 (닫힘) — 03:20 풀림 · 닫을 때 작업 중 멈춤 · 멈춘 대화 「손실한도」(22:24 중단됨)" in text
     assert "- ✅ 163 (닫힘) · 최근 「옛 일」 끝남 · 12-08 16:22 봄" in text   # 닫혀도 마지막 대화 상태로(ISSUE-007)
     assert "- · 기록 없음(닫힘): 166" in text
+
+
+def test_done_uses_manager_work_done_and_prints_its_result(tmp_path, monkeypatch, capsys):
+    fake = {"groups": [{"name": "투자", "cards": [{"key": "Profile 4", "name": "164", "sid": "acct:164", "group": "투자"}]}], "log": []}
+    posts = []
+    def call(method, path, body=None):
+        if method == "POST":
+            posts.append(body)
+            return {}
+        if posts: return {**fake, "log": [{"seq": 1, "text": "닫음 0개 / 안 닫음 1개 — 164: 답하는 중"}]}
+        return fake
+    monkeypatch.setattr(fm, "call", call)
+    monkeypatch.setattr(fm.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    fm.cmd_done(["164", "T40-1나", "--why", "검토 끝"])
+    assert posts == [{"action": "work_done", "group": "투자", "number": "T40-1나", "only": "acct:164", "why": "검토 끝"}]
+    assert capsys.readouterr().out.strip() == "닫음 0개 / 안 닫음 1개 — 164: 답하는 중"
+    assert not (tmp_path / "work_done.json").exists()
+
+
+def test_done_missing_account_is_explicit_and_handover_requires_same_branch(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: state())
+    fm.cmd_done(["1427", "T40-1"])
+    assert "안 닫음 — 1427: 그런 계정이 없음" in capsys.readouterr().out
+    assert fm.task_ids("T118 homepage MR142 PR316") == {"T118"}
+    assert fm._shared_work_number({"subject": "homepage T118", "text": "MR142 based on PR316"}) == "T118"
+    assert fm._shared_work_number({"subject": "MP3 cleanup T77", "text": "MR142"}) == "T77"
+    assert fm._shared_work_number({"subject": "T40-1가", "text": ""}, {"work_no": "T40-1나"}) == ""
+    assert fm._shared_work_number({"subject": "T40-1가", "text": ""}, {"work_no": "T40-1가"}) == "T40-1가"
+    assert fm._shared_work_number({"subject": "T40-1가", "text": ""}, {"hwnd": 0}) == "T40-1가"   # 닫힌 창은 카드에 번호가 없다
+
+
+def test_done_manager_off_says_it_was_not_recorded(monkeypatch, capsys):
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: (_ for _ in ()).throw(fm.ManagerOff("매니저 꺼짐")))
+    fm.cmd_done(["164", "T40-1"])
+    assert "적지 못함 — 매니저 꺼짐" in capsys.readouterr().out
 
 
 def _after_fake(monkeypatch, chains, reject=False):
@@ -288,6 +374,16 @@ def test_open_refused_while_usage_waits():
     assert fm.open_blocker(fm.find_card(s, "163")) == ""
     assert "사용량 대기" in fm.open_blocker({"pause": "⏸ 00:20까지 (1시간)"})
     assert fm.open_blocker({"pause": "⚠ 90% 사용 · 00:20 초기화"}) == ""   # 90% 경고는 멈춘 게 아님
+
+
+def test_weekly_limit_days_ahead_is_waiting_and_not_soon():
+    """주간 한도는 '내일 10:00 풀림'·'12/30 10:00 풀림' 으로 온다(util-chrome-profiles ISSUE-262)."""
+    assert "(내일 10:00 풀림)" in fm.open_blocker({"kind_note": "내일 10:00 풀림 · 작업 중 멈춤"})
+    assert "(12/30 10:00 풀림)" in fm.open_blocker({"kind_note": "12/30 10:00 풀림 · 작업 중 멈춤"})
+    now = datetime(2026, 12, 26, 9, 30)
+    assert fm._unlock_soon({"kind_note": "10:00 풀림"}, now)
+    assert not fm._unlock_soon({"kind_note": "내일 10:00 풀림"}, now) and not fm._unlock_soon({"kind_note": "12/30 10:00 풀림"}, now)
+    assert fm._unlock_soon({"kind_note": "내일 00:10 풀림"}, datetime(2026, 12, 26, 23, 40))
 
 
 # ---------- 작전판 (ISSUE-004) ----------
@@ -1063,6 +1159,72 @@ def test_same_task_new_chat_uses_subject_not_passing_mentions():
     assert "U1212-3" in fm.same_task_new_chat(d, "U1212-3 SPY 업종 대안 조사")
 
 
+def test_standing_task_number_needs_same_skill():
+    """ISSUE-068: S8 은 늘 같은 번호, ISSUE 번호는 스킬마다 따로 — 스킬이 다르면 다른 일."""
+    d = {"url": fm.NEW_CHAT, "new_why": "다른 스킬", "text": "S8 …", "subject": "S8 teacherlesson-guide 다음 일"}
+    prev = "S8 classmanage-semester-grading ISSUE-005 · #297"
+    assert fm.same_task_new_chat(d, prev) == ""
+    assert fm.same_task_new_chat({**d, "subject": "S8 다음 일"}, prev) == ""
+    assert "S8" in fm.same_task_new_chat({**d, "subject": "S8 classmanage-semester-grading 이어서"}, prev)
+    assert fm.same_task_new_chat({**d, "subject": "teacherlesson-guide ISSUE-005"}, prev) == ""
+    assert "ISSUE-005" in fm.same_task_new_chat({**d, "subject": "ISSUE-005 이어서"}, prev)   # 스킬을 모르면 전처럼 막음
+
+
+@pytest.mark.parametrize("final, sent, log_has", [
+    ("📌 162 (x): '검토' 첫 메시지를 보냈습니다 — 답이 시작되면", True, "→ ✉ 📌 162"),
+    ("📌 보내지 못해 세로줄 '적어 둔 일'에 남겼습니다 — 검토해", True, "→ 📌 보내지 못해"),
+    ("📌 162 (x): '검토' 맡기지 못함 — 입력칸 못 찾음 · 글은 안 넣음", False, "글은 안 넣음"),
+    ("새 대화 건너뜀 — 프로젝트 모름", False, "글은 안 넣음"),
+])
+def test_waiting_new_chat_is_marked_then_settled(tmp_path, monkeypatch, capsys, final, sent, log_has):
+    """ISSUE-068: 매니저가 맡아 둔 글은 보냄으로 적고, 결과가 나오면 drafts.md·sent.log 를 고쳐 적는다."""
+    s = state() | {"log": []}
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- 프로필: Profile 2\n- 대화: {fm.NEW_CHAT}\n- 제목: 검토\n- 새 대화인 까닭: 다른 일\n- 까닭: 규칙\n"
+                      f"- 승인: {fm.approved_mark()}\n\n```글\n검토해 주세요.\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "mark_teacher", lambda c: c)
+    monkeypatch.setattr(fm, "wait_result", lambda h, q, _t, real=fm.wait_result: real(h, q, 0.01))
+    monkeypatch.setattr(fm.time, "sleep", lambda _s: None)
+    hwnd = fm.find_card(s, "162")["hwnd"]
+    def call(m, _p, body=None):
+        if m == "POST":
+            s["log"].append({"seq": 5, "hwnd": hwnd, "text": "📌 162: 새 대화로 맡기기 — (30분까지 기다림)", "done": False})
+        return s
+    monkeypatch.setattr(fm, "call", call)
+    fm.cmd_send(["162"])
+    read = lambda: fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
+    assert "다시 보내지 않는다" in capsys.readouterr().out and read()["sent"]
+    assert fm.settle_waiting() == {"Profile 2"} and read()["sent"]          # 아직 — 그대로 두고 기다리는 중으로 알림
+    s["log"] += [{"seq": 6, "hwnd": 999, "text": "📌 다른 창: 첫 메시지를 보냈습니다", "done": True},
+                 {"seq": 7, "hwnd": hwnd, "text": "🔐 162 — 한 번 허용", "done": True}]
+    assert fm.settle_waiting() == {"Profile 2"}
+    s["log"].append({"seq": 8, "hwnd": hwnd, "text": final, "done": True})
+    assert fm.settle_waiting() == set()
+    log = (tmp_path / "sent.log").read_text(encoding="utf-8")
+    assert read()["sent"] is sent and log_has in log and "⏳" not in log
+    assert "⏳" not in drafts.read_text(encoding="utf-8")
+
+
+def test_wait_does_not_call_held_message_finished(tmp_path, monkeypatch, capsys):
+    """ISSUE-068: 매니저가 아직 들고 있는 글이면 앞 대화의 답을 '끝난 작업자'로 알리지 않는다."""
+    s = state() | {"log": []}
+    drafts = tmp_path / "drafts.md"
+    now = f"{datetime.now():%m-%d %H:%M}"
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 162\n- 프로필: Profile 2\n- 대화: {fm.NEW_CHAT}\n- 승인: [x]\n"
+                      f"- 보냄: {now} — ⏳ 매니저가 기다리는 중 (창 1 · 기록 4 · {now})\n\n```글\n검토\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: s)
+    monkeypatch.setattr(fm, "WAIT_SETTLE", 0)
+    monkeypatch.setattr(fm, "WAIT_POLL", 0)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+    monkeypatch.setattr(fm, "_recent", lambda *_a: {})
+    fm.cmd_wait(["--max", "0.002"])
+    assert "끝난 작업자가 없습니다" in capsys.readouterr().out
+
+
 def test_idle_lists_stopped_account_once_usage_is_back(tmp_path, monkeypatch):
     """ISSUE-050: 멈췄다가 사용량이 다시 찬 계정(⏸ '풀림 — 열고 이어서')도 노는 계정 — 전엔 빠져 166 이 놀았음.
     아직 사용량 대기(pause)인 계정은 그대로 뺀다."""
@@ -1111,13 +1273,14 @@ def test_drafts_fill_creates_new_and_checks_send(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(fm, "call", lambda *_a, **_k: fake_state)
 
     fm.cmd_drafts(["168", "--new", "--subject", "T125 새 작업", "--why", "작전판 다음 일",
-                   "--new-why", "다른 일", "--text", "T125 를 구현해 주세요.",
+                   "--new-why", "다른 일", "--text", "로그인 화면에 확인 칸을 추가해 주세요.",
                    "--file", str(attach), "--approve"])
     out = capsys.readouterr().out
     assert "(시험) 168: 보낼 수 있음" in out
+    assert out.count("⚠ 화면 일인데") == 1
     d = fm.parse_drafts(drafts.read_text(encoding="utf-8"))[0]
     assert d["url"] == fm.NEW_CHAT and d["subject"] == "T125 새 작업" and d["why"] == "작전판 다음 일"
-    assert d["new_why"] == "다른 일" and d["text"] == "T125 를 구현해 주세요."
+    assert d["new_why"] == "다른 일" and d["text"] == "로그인 화면에 확인 칸을 추가해 주세요."
     assert d["files"] == [str(attach)] and d["approved"]
 
     # 채우기 옵션에 이름 2개 또는 없는 옵션은 실패
@@ -1241,7 +1404,8 @@ def test_handover_decision_check_send_and_mark_source(tmp_path, monkeypatch, cap
     fm.cmd_send(["--judged"])
     out = capsys.readouterr().out
     assert "✋ 167: 안 보냄" in out and "→ 기다리지 않으려면 쉬는 작업자에게:" in out and '이어받기: 167 사용량 대기' in out
-    assert [p["action"] for p in posts] == ["new_chat"]
+    assert [p["action"] for p in posts] == ["new_chat", "work_done"]   # 보낸 뒤 앞 계정의 일을 끝난 일로 적는다(ISSUE-075)
+    assert posts[1]["number"] == "T101" and posts[1]["only"] == "167"
     parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
     assert parsed[0]["sent"] and parsed[1]["sent"]
     assert "- 보냄: 이어받음 → 168 (" in drafts.read_text(encoding="utf-8")
@@ -1759,6 +1923,26 @@ NOW = datetime(2026, 12, 24, 17, 40)
     ([("나", "이걸 스킬화해줄수 있나"), ("Claude", "네. 12월 23일 오후 4:50")], [], ""),       # 어제
     ([("나", "주소가 잘못된듯 오후 5:26"), ("나", "운영에 올라갔습니다(claude-code 확인, 17:36)")], [], "17:26"),   # 총괄 글은 건너뜀
     ([("나", "T5 시험을 고쳐 주세요. T5 시험을 고쳐 주세요. 끝에 상태 줄 오후 5:30")], ["T5 시험을 고쳐 주세요.\n끝에 상태 줄"], ""),
+    # 화면에서 읽은 긴 글: 첫 문장 두 번·백틱과 목록 기호 없음·끝에 '메시지 접힘'(ISSUE-067)
+    ([("나", "PR #296(feat: 쪽 범위 채우기)을 독립 검토해 주세요. )을 독립 검토해 주세요. 합치기는 하지 말고 검토 댓글까지만 남겨 주세요. "
+             "저장소 맨 위 WORKER_START.md 를 읽고 시작합니다. 메시지 접힘 오후 5:30")],
+     ["PR #296(`feat: 쪽 범위 채우기`)을 독립 검토해 주세요. 합치기는 하지 말고 **검토 댓글까지만** 남겨 주세요. - 저장소 맨 위 `WORKER_START.md` 를 읽고 시작합니다."], ""),
+    ([("나", "PR #296 검토는 그만하고 다른 스킬의 이슈를 먼저 봐 주세요. 메시지 접힘 오후 5:30")],
+     ["PR #296(`feat: 쪽 범위 채우기`)을 독립 검토해 주세요. 합치기는 하지 말고 **검토 댓글까지만** 남겨 주세요. - 저장소 맨 위 `WORKER_START.md` 를 읽고 시작합니다."], "17:30"),
+    # 백틱 안 글이 화면에서 통째로 빠진 긴 글(ISSUE-072, 12-28 178·188)
+    ([("나", "#320 재검토·합치기(38b461a9) 수고하셨습니다. 이어서 작성자 가 13:00 까지 사용량 대기 중이므로 아래 두 PR 을 이어받아( --rescue 성격) 고치고 "
+             "푸시해 주세요. 이어받아 고치기 git fetch origin git merge origin/main 끝에 [상태] 하는 일 / 끝낸 것 / 다음 / 막힘 한 줄을 붙여 주세요. 메시지 접힘"),
+      ("Claude", "했습니다. 오후 5:31")],
+     ["#320 재검토·합치기(`38b461a9`) 수고하셨습니다. 이어서 작성자 `claude-web-185` 가 13:00 까지 사용량 대기 중이므로 아래 두 PR 을 이어받아(`--rescue` 성격) "
+      "고치고 푸시해 주세요. 1. **PR #315(`task/T272-title-matcher`) 이어받아 고치기** - `git fetch origin` 후 `task/T272-title-matcher` 를 체크아웃하고 "
+      "`git merge origin/main` 으로 `docs/worklog/claude-web-185.md` 를 풉니다. 끝에 `[상태] 하는 일 / 끝낸 것 / 다음 / 막힘` 한 줄을 붙여 주세요."], ""),
+    ([("나", "보내기 방법을 바꾸고 한 번 더 확인하는 글입니다(할 일 없음). 한 마디만 답해 주세요. 오후 5:30")],   # 짧은 글에서 백틱이 빠짐
+     ["보내기 방법을 바꾸고 한 번 더 확인하는 글입니다(할 일 없음). `확인` 한 마디만 답해 주세요."], ""),
+    # 같은 낱말이 많아도 선생님이 새로 적으신 긴 글은 선생님 말씀
+    ([("나", "#320 합치기는 그만하고 오늘은 수업 자료부터 먼저 봐 주세요. 사회 3단원 활동지에 들어갈 그림이 빠졌고 글자가 너무 작아서 뒤에 앉은 아이들이 "
+             "못 읽습니다. 고치고 나서 인쇄 모양도 같이 확인해 주세요 오후 5:30")],
+     ["#320 재검토·합치기 수고하셨습니다. 이어서 아래 두 PR 을 이어받아 고치고 푸시해 주세요. 끝에 상태 한 줄을 붙여 주세요. 합치기는 다른 창이 합니다. "
+      "확인해 주세요."], "17:30"),
     ([("나", "계속 오후 5:30")], [], ""),                                                # 매니저도 저절로 보내는 말
     ([("나", "방금 친 말")], [], "방금"),
     ([], [], ""),
@@ -1808,3 +1992,267 @@ def test_check_asks_idle_reason_only_when_there_is_work(tmp_path, monkeypatch, c
     monkeypatch.setattr(fm, "idle_section", lambda *_a: ["### 홈페이지 — 놀고 있는 1: 164", work, "### 투자 — 놀고 있는 1: 170", "- 맡길 일 U1"])
     fm.cmd_check("홈페이지", report)
     assert ("[노는 작업자]" in capsys.readouterr().out) is warned
+
+
+def test_send_keeps_draft_added_by_another_process_while_waiting(tmp_path, monkeypatch, capsys):
+    """ISSUE-070 ①: send 가 기다리는 사이 다른 프로세스가 적은 칸을 덮어쓰지 않는다."""
+    import subprocess
+    import sys
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(
+        fm.DRAFTS_HEAD + "\n## 162\n- 프로필: Profile 2\n- 대화: " + URL_B
+        + "\n- 제목: T118 홈페이지\n- 까닭: 규칙\n- 승인: " + fm.approved_mark() + "\n\n```글\nT118 을 MR142 와 PR316 기준으로 진행해 주세요.\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: {"ok": True} if m == "POST" else state())
+    foreman_dir = str(Path(fm.__file__).resolve().parent)
+
+    def fake_wait(*_a, **_k):
+        script = (
+            f"import sys; sys.path.insert(0, {foreman_dir!r}); from pathlib import Path; import foreman as fm; "
+            f"p = Path({str(drafts)!r}); "
+            "block = '\\n## 163\\n- 프로필: Profile 1\\n- 대화: https://claude.ai/chat/a\\n- 까닭: 규칙\\n- 승인: [x] 2026-12-28 10:00\\n\\n```글\\n둘째 일을 진행해 주세요.\\n```\\n'; "
+            "fm.update_drafts(lambda cur: cur.rstrip('\\n') + '\\n' + block, p)"
+        )
+        r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, encoding="utf-8")
+        assert r.returncode == 0, r.stderr
+        return "✉ 보냈습니다"
+
+    monkeypatch.setattr(fm, "wait_result", fake_wait)
+    fm.cmd_send(["162"])
+    parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    by_title = {d["title"]: d for d in parsed}
+    assert by_title["162"]["sent"] is True
+    assert "163" in by_title and by_title["163"]["approved"] is True and by_title["163"]["sent"] is False
+    assert "python foreman.py done 162 T118" in capsys.readouterr().out
+
+
+def test_send_picks_unsent_duplicate_and_explains_skips(tmp_path, monkeypatch, capsys):
+    """ISSUE-070 ②: 같은 제목·같은 글이 여럿이면 안 보낸 칸을 골라 보내고, 건너뛸 때는 까닭을 찍는다."""
+    drafts = tmp_path / "drafts.md"
+    same_body = "같은 내용의 후속 작업을 계속 진행해 주세요."
+    drafts.write_text(
+        fm.DRAFTS_HEAD
+        + f"\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 제목: 같은 제목\n- 까닭: 규칙\n"
+        + f"- 승인: {fm.approved_mark()}\n- 보냄: 12-28 09:00 — ✉ 이전\n\n```글\n{same_body}\n```\n"
+        + f"\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 제목: 같은 제목\n- 까닭: 규칙\n"
+        + f"- 승인: {fm.approved_mark()}\n\n```글\n{same_body}\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    posted = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posted.append(body) if m == "POST" else state())
+    monkeypatch.setattr(fm, "wait_result", lambda *_a, **_k: "✉ 다시 보냄")
+    fm.cmd_send(["--resend", "162"])
+    assert len(posted) == 1
+    parsed = fm.parse_drafts(drafts.read_text(encoding="utf-8"))
+    assert len(parsed) == 2 and all(d["sent"] for d in parsed)
+    assert "다시 보냄" in drafts.read_text(encoding="utf-8")
+
+    # 그 뒤 다시 부를 때는 보낼 것 없음 안내
+    fm.cmd_send(["162"])
+    assert "보낼 것 없음" in capsys.readouterr().out
+
+    # 큐에 올랐다가 루프 중 이미 보냄으로 바뀐 경우도 말없이 continue 하지 않는다
+    drafts.write_text(
+        fm.DRAFTS_HEAD
+        + f"\n## 162\n- 프로필: Profile 2\n- 대화: {URL_B}\n- 까닭: 규칙\n- 승인: {fm.approved_mark()}\n\n```글\n건너뜀 확인용 지시입니다.\n```\n",
+        encoding="utf-8",
+    )
+    real_pick = fm.pick_matching_draft
+    monkeypatch.setattr(fm, "pick_matching_draft", lambda ds, q, **kw: {**real_pick(ds, q, **kw), "sent": True, "sent_at": "12-28 10:00"})
+    fm.cmd_send(["162"])
+    out = capsys.readouterr().out
+    assert "건너뜀" in out and "이미 보낸 칸" in out
+
+
+def test_wait_keeps_waiting_when_one_looks_stuck_and_bundles_note(tmp_path, monkeypatch, capsys):
+    """ISSUE-072 ③: 한 창(188)이 멈춘 듯해도 다른 창(179)은 계속 기다리고 끝에 묶어 알린다."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD, encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "WAIT_POLL", 0)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+
+    s1 = {"groups": [{"name": "G", "cards": [
+        {"key": "P1", "name": "179", "worker": "w179", "hwnd": 1, "open": True, "kind": "run", "status": "답하는 중", "chat_url": URL_A},
+        {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "stopped",
+         "kind_note": "11분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)", "status": "메시지 없음", "chat_url": URL_B},
+    ]}], "stuck": [{"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    s2 = {"groups": [{"name": "G", "cards": [
+        {"key": "P1", "name": "179", "worker": "w179", "hwnd": 1, "open": True, "kind": "done", "status": "끝남", "last": "끝!", "chat_url": URL_A},
+        s1["groups"][0]["cards"][1],
+    ]}], "stuck": s1["stuck"]}
+    seq = iter([s1, s2, s2])
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: next(seq))
+    fm.cmd_wait(["179", "188", "--max", "1"])
+    out = capsys.readouterr().out
+    assert "끝난 작업자" in out and "179" in out
+    assert "화면이 그대로 — GitHub 로 확인" in out and "188" in out
+    assert "응답이 멈춘 듯" not in out
+
+
+def test_wait_treats_busy_or_new_remote_commit_as_working(tmp_path, monkeypatch, capsys):
+    """ISSUE-072 ③: 답하는 중 신호 또는 원격 가지 새 커밋이 있으면 '멈춘 듯'으로 단정하지 않는다."""
+    import subprocess
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD, encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "WAIT_POLL", 0)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+
+    # 1) 답하는 중 신호가 있는 경우
+    busy_card = {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "stopped",
+                 "kind_note": "14분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)",
+                 "status": "답하는 중", "chat_url": URL_B}
+    assert fm.format_kind_note(busy_card) == "14분째 화면이 그대로 — GitHub 로 확인"
+    s_busy = {"groups": [{"name": "G", "cards": [busy_card]}],
+              "stuck": [{"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    # --max 0 으로 바로 끝내되 stuck 묶음이 아니라 '아직 일하는 중'으로 보고해야 한다.
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: s_busy)
+    fm.cmd_wait(["188", "--max", "0"])
+    out = capsys.readouterr().out
+    assert "아직 일하는 중: 188" in out and "답하는 중 신호 있어 계속 기다림" in out
+
+    # 2) 임시 bare git 저장소에 작업자 일지 새 커밋이 있는 경우
+    import os
+    import time
+    origin = tmp_path / "origin.git"
+    repo = tmp_path / "repo"
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e.invalid"}
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, env=env, capture_output=True)
+    subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, env=env, capture_output=True)
+    (repo / "docs" / "worklog").mkdir(parents=True)
+    (repo / "docs" / "worklog" / "w188.md").write_text("# w188\n\n- 2026-12-28 10:00 시작\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, env=env, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "work"], cwd=repo, check=True, env=env, capture_output=True)
+    subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=repo, check=True, env=env, capture_output=True)
+    commit_card = {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "idle",
+                   "kind_note": "14분째 그대로 — 토큰 아님, 응답이 멈춘 듯('응답 중지' 뒤 다시 보내기)",
+                   "status": "메시지 없음", "chat_url": URL_B}
+    s_commit = {"groups": [{"name": "G", "repo": str(repo), "cards": [commit_card]}],
+                "stuck": [{"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    assert fm._worker_branch_has_new_commit(commit_card, s_commit, time.time() - 300) is True
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: s_commit)
+    fm.cmd_wait(["188", "--max", "0"])
+    out = capsys.readouterr().out
+    assert "원격 가지에 새 커밋 있음 — 일하는 중으로 봄" in out
+    assert "화면이 그대로 — GitHub 로 확인 — 기다리던 작업자" not in out
+
+
+def test_wait_says_blocked_at_once_when_manager_knows_why(tmp_path, monkeypatch, capsys):
+    """ISSUE-072 ③ 되돌림 막기: 로그인 풀림처럼 까닭이 분명한 막힘은 '답하는 중' 표시가 남아 있어도 '화면이 그대로' 로 흐리지 않는다."""
+    drafts = tmp_path / "drafts.md"
+    drafts.write_text(fm.DRAFTS_HEAD, encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "idle_section", lambda *_a: [])
+    monkeypatch.setattr(fm, "_worker_branch_has_new_commit", lambda *_a: None)
+    cards = [{"key": "P1", "name": "179", "worker": "w179", "hwnd": 1, "open": True, "kind": "run", "status": "답하는 중", "chat_url": URL_A},
+             {"key": "P2", "name": "188", "worker": "w188", "hwnd": 2, "open": True, "kind": "stopped", "status": "메시지 없음", "chat_url": URL_B}]
+    state = {"groups": [{"name": "G", "cards": cards}],
+             "stuck": [{"key": "P1", "name": "179", "kind": "로그인 풀림", "why": "로그인이 풀린 화면입니다"},
+                       {"key": "P2", "name": "188", "kind": "멈춤", "why": "화면 변화 없음"}]}
+    monkeypatch.setattr(fm, "call", lambda *_a, **_k: state)
+    fm.cmd_wait(["179", "188", "--max", "0"])
+    out = capsys.readouterr().out
+    assert "## 🧱 막힘 — 기다리던 작업자\n- 179 (w179): 로그인 풀림 — 로그인이 풀린 화면입니다" in out
+    assert "## 🧱 화면이 그대로 — GitHub 로 확인 — 기다리던 작업자\n- 188" in out
+
+
+def test_chat_and_brief_follow_only_manager_work_fields(tmp_path, monkeypatch, capsys):
+    current = state()
+    card = next(c for g in current["groups"] for c in g["cards"] if c["name"] == "164")
+    card.update(work_no="T118", work_closed=False)
+    monkeypatch.setattr(fm, "call", lambda _m, path, _body=None: current if path == "/api/state" else {"messages": []})
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "latest_report", lambda _g: None)
+    monkeypatch.setattr(fm, "read_plan", lambda _g: "")
+    monkeypatch.setattr(fm, "principles", lambda: "")
+    monkeypatch.setattr(fm, "make_brief", lambda *_a: "base brief")
+    fm.cmd_brief([])
+    assert "T118" in capsys.readouterr().out
+    fm.cmd_chat(["164"])
+    assert "T118" in capsys.readouterr().out
+    card["work_closed"] = True
+    fm.cmd_brief([])
+    assert "T118" not in capsys.readouterr().out
+    fm.cmd_chat(["164"])
+    assert "T118" not in capsys.readouterr().out
+
+
+def _handover(tmp_path, monkeypatch, *, text="T118 이어서 해 주세요.", result="", dry=False, **source):
+    """163 의 일을 164 가 이어받게 보내고, 찍힌 요청을 돌려준다. result 를 주면 그 결과로 곧바로 끝난다."""
+    s = state()
+    s["groups"][1]["cards"][0].update(source)
+    drafts, posts = tmp_path / "drafts.md", []
+    drafts.write_text(fm.DRAFTS_HEAD + f"\n## 164\n- 프로필: Profile 4\n- 대화: {fm.NEW_CHAT}\n- 제목: 이어받기\n- 새 대화인 까닭: 이어받기: 163 사용량 대기\n"
+                      f"- 까닭: 규칙\n- 승인: {fm.approved_mark()}\n\n```글\n{text}\n```\n", encoding="utf-8")
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    monkeypatch.setattr(fm, "mark_teacher", lambda c: c)
+    monkeypatch.setattr(fm, "check_send", lambda *_a, **_k: "")
+    monkeypatch.setattr(fm.time, "sleep", lambda _s: None)
+    real = fm.wait_result
+    monkeypatch.setattr(fm, "wait_result", lambda h, q, _t: result or real(h, q, 0.01))
+
+    def call(m, _p, body=None):
+        if m == "POST":
+            posts.append(body)
+            seq = len(s["log"]) + 1
+            if body["action"] == "new_chat":
+                s["log"].append({"seq": seq, "hwnd": 14, "text": "📌 164: 새 대화로 맡기기 — (30분까지 기다림)", "done": False})
+            else:
+                s["log"].append({"seq": seq, "hwnd": 0, "text": "닫음 1개 — 163 T118", "done": True})
+        return s
+    monkeypatch.setattr(fm, "call", call)
+    fm.cmd_send(["164"] + (["--dry-run"] if dry else []))
+    return s, lambda: [p for p in posts if p["action"] == "work_done"]
+
+
+DONE_163 = {"action": "work_done", "group": "투자", "number": "T118", "only": "163", "why": "164 이 이어받음"}
+
+
+@pytest.mark.parametrize("source", [{}, {"work_no": "T118", "work_closed": False}])
+def test_handover_sent_records_the_previous_account(tmp_path, monkeypatch, capsys, source):
+    _s, done = _handover(tmp_path, monkeypatch, result="✉ 첫 메시지를 보냈습니다", **source)
+    assert done() == [DONE_163]
+    out = capsys.readouterr().out
+    assert "python foreman.py done 164 T118" in out and "닫음 1개 — 163 T118" in out
+
+
+@pytest.mark.parametrize("extra", [
+    {"result": "⚠ 입력칸 못 찾음 · 글은 안 넣음"}, {"dry": True},
+    {"result": "✉ 첫 메시지를 보냈습니다", "work_no": "T99"},
+    {"result": "✉ 첫 메시지를 보냈습니다", "work_no": "T118", "work_closed": True},
+    {"result": "✉ 첫 메시지를 보냈습니다", "text": "이어서 봐 주세요."},
+])
+def test_handover_not_sent_or_other_work_records_nothing(tmp_path, monkeypatch, capsys, extra):
+    _s, done = _handover(tmp_path, monkeypatch, **extra)
+    assert done() == []
+    out = capsys.readouterr().out
+    assert ("foreman.py done" in out) == ("✉" in extra.get("result", "") and "text" not in extra)
+
+
+@pytest.mark.parametrize("final, count", [("📌 164: '이어받기' 첫 메시지를 보냈습니다", 1), ("새 대화 건너뜀 — 프로젝트 모름", 0)])
+def test_held_handover_is_recorded_once_after_it_is_really_sent(tmp_path, monkeypatch, capsys, final, count):
+    s, done = _handover(tmp_path, monkeypatch)
+    assert "python foreman.py done 164 T118" in capsys.readouterr().out
+    fm.settle_waiting()
+    assert done() == []                      # 아직 매니저가 들고 있다
+    s["log"].append({"seq": 50, "hwnd": 14, "text": final, "done": True})
+    fm.settle_waiting()
+    fm.settle_waiting()
+    assert done() == [DONE_163] * count
+
+
+@pytest.mark.parametrize("dry,result", [(True, ""), (False, "✉ 첫 메시지를 보냈습니다")])
+def test_send_scene_note_prints_once_for_trial_and_real_send(tmp_path, monkeypatch, capsys, dry, result):
+    _handover(tmp_path, monkeypatch, text="로그인 화면에 확인 칸을 추가해 주세요.", dry=dry, result=result)
+    assert capsys.readouterr().out.count("⚠ 화면 일인데") == 1

@@ -13,7 +13,7 @@
 찾는 곳
 - 녹음: 카톡 받은 파일 폴더(.env PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR, 기본 <내 문서>/카카오톡 받은 파일)
   + .env PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR(휴대폰이 녹음을 자동으로 올리는 구글 드라이브 폴더, ; 로 여럿).
-  '통화 녹음…' 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
+  '통화 녹음…'·'그림책 …'(아기 책 읽어 준 녹음) 은 빼고, 처음 실행한 날 7일 전보다 오래된 파일도 뺀다. AUDIO_DIR 폴더는 처음 본 날 이미 있던 녹음을
   건너뛴다(휴대폰 동기화가 옛 녹음을 한꺼번에 올려도 클로바 한도를 쓰지 않게). 같은 이름·크기 녹음은 한 번만.
   AUDIO_DIR 폴더 안 `_처리됨.txt`(이름|크기 줄)를 여러 PC 가 함께 써서, 다른 PC 가 이미 맡은 녹음은 건너뛴다.
 - Windows 녹음기: <내 문서>/소리 녹음(영어 윈도우는 Sound Recordings, 다르면 .env PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR).
@@ -46,9 +46,10 @@ SKILLS = SKILL_DIR.parent
 sys.path.insert(0, str(next(p / "_shared" for p in SKILL_DIR.parents if (p / "_shared" / "skill_env.py").is_file())))
 from skill_env import data_dir, documents_dir, env_values, load_env  # noqa: E402
 
-AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac"}
+AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".amr", ".ogg", ".flac", ".webm"}
 TEXT_EXT = {".txt", ".docx"}
-SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording")
+SKIP_AUDIO_PREFIX = ("통화 녹음", "통화녹음", "Call recording",
+                     "그림책 ")   # 아기에게 읽어 준 책 — personal-storybook-reader 가 쓴다
 SPEAKER_LINE = re.compile(r"^\S.{0,24}?\s\d{1,2}:\d{2}(?::\d{2})?\s*$")   # 클로바 노트: '참석자 1 00:15'
 
 NOTE_PROMPT = """너는 교사의 옵시디언 볼트에 넣을 노트 초안을 만든다. 파일 @{file} 은 녹음을 받아쓴 글이다(받아쓰기 오류가 있을 수 있다). 원래 녹음 파일 이름: {name}
@@ -505,6 +506,11 @@ def strip_title_tag(title: str) -> str:
     return rest if len(rest) >= 8 else title
 
 
+def blank_my_thought(md: str) -> str:
+    """'내 생각'은 선생님 자리 — AI 가 채워 와도 비운다(ISSUE-015)."""
+    return re.sub(r"^## 내 생각[^\n]*\n.*?(?=^## |\Z)", "## 내 생각\n-\n", md, flags=re.M | re.S)
+
+
 def draft_title(md: str) -> str:
     _fm, body = split_frontmatter(md)
     m = re.search(r"^#\s+(.+)$", body, re.M)
@@ -527,7 +533,7 @@ def summarize(transcript: Path, it: dict, ask=None) -> None:
     draft = data_dir() / "drafts" / f"{it['no']:04d}.md"
     draft.parent.mkdir(parents=True, exist_ok=True)
     md = re.sub(r"^#\s+(.+)$", lambda m: "# " + strip_title_tag(m.group(1).strip()), md, count=1, flags=re.M)
-    draft.write_text(md, encoding="utf-8")
+    draft.write_text(blank_my_thought(md), encoding="utf-8")
     it.update(draft=str(draft), title=draft_title(md), domain=fm.get("domain", ""), note_kind=fm.get("kind", ""),
               sensitive=fm.get("민감", "").lower() == "true", status="대기")
 
@@ -618,9 +624,19 @@ def whisper_text(audio: Path) -> Path:
 # ──────────────────────────── 명령 ────────────────────────────
 
 def open_clova(log=print, account: int = 1):
-    import clova as clova_mod  # 크롬·websockets 는 필요할 때만
+    shared_dir = str(SKILLS / "util-transcribe")
+    sys.path.insert(0, shared_dir)
+    try:
+        import clova as clova_mod  # 크롬·websockets 는 필요할 때만
+    finally:
+        sys.path.remove(shared_dir)
     profile = data_dir() / ("chrome_clova" if account == 1 else f"chrome_clova_{account}")
-    return clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1]).open()
+    c = clova_mod.Clova(profile, log, login=naver_login(account), port=clova_mod.PORTS[account - 1])
+    try:
+        return c.open()
+    except clova_mod.NeedLogin as e:
+        e.clova = c
+        raise
 
 
 def naver_login(account: int = 1) -> tuple[str, str] | None:
@@ -646,7 +662,8 @@ def audio_minutes(p: Path) -> float | None:
     """녹음 길이(분). ffprobe 가 없거나 못 읽으면 None(길이를 모르는 채로 올려 본다)."""
     try:
         r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return float(r.stdout.strip()) / 60
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -671,9 +688,16 @@ def clova_step(st: dict, log=print, factory=None, app_notes: bool = False, wait_
                 log(f"  안 올림({it['source']}): {it['error']}")
     openers = {1: factory} if callable(factory) else factory or {
         n: (lambda log, n=n: open_clova(log, n)) for n in clova_accounts()}
+    available = set(openers)
+    for it in recs:
+        if (it["status"] == "클로바 변환 중" and it.get("account", 1) not in available
+                or it["status"] == "클로바 대기" and it.get("account") is not None and it["account"] not in available):
+            it["error"] = f"기록된 계정{it.get('account', 1)}번이 현재 계정 목록에 없어요. PERSONAL_KNOWLEDGE_INBOX__NAVER 설정을 확인해 주세요."
+            log(f"클로바 노트 대기({it['source']}): {it['error']}")
     first = next(iter(openers))
     for n, opener in openers.items():
-        waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)]
+        waiting = [it for it in recs if it["status"] == "클로바 대기" and not too_long(it)
+                   and (it.get("account") is None or it["account"] in available)]
         mine = [it for it in recs if it["status"] == "클로바 변환 중" and it.get("account", 1) == n]
         if waiting or mine or (app_notes and n == first):
             _clova_account(st, n, opener, waiting, mine, log, app_notes and n == first, wait_minutes)
@@ -692,15 +716,42 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
         return
     try:
         notes = c.recent_notes()
-        by_name = {norm_stem(x.get("noteName", "")): x for x in notes}
+        # 이름이 같은 노트가 여럿이면 소리가 든 노트를 고른다(길이 0 인 빈 노트가 가리지 않게)
+        by_name = {norm_stem(x.get("noteName", "")): x for x in sorted(notes, key=lambda x: bool(x.get("audioDuration")))}
         try:
             left, refill = c.remaining()
         except Exception:  # noqa: BLE001 — 남은 시간을 못 읽으면 예전처럼 그냥 올려 본다
             left, refill = None, ""
         uploaded = False
+        tf_path = SKILLS / "util-transcribe" / "transcribe_file.py"
+        import importlib.util
+        tf_spec = importlib.util.spec_from_file_location("my_skills_util_transcribe_file", tf_path)
+        tf = importlib.util.module_from_spec(tf_spec); tf_spec.loader.exec_module(tf)
         for it in waiting:
             same = by_name.get(norm_stem(it["source"]))
+            if it.get("path") and Path(it["path"]).is_file():
+                saved_id, saved_account = tf.lookup(Path(it["path"]))
+                if saved_id:
+                    if saved_account is not None and saved_account != n:
+                        continue
+                    same = next((x for x in notes if x.get("noteId") == saved_id), {"noteId": saved_id, "audioDuration": 1})
             need = it.get("minutes")
+            # 올리다 실패하면 클로바에 0분짜리 빈 노트가 남는다(2026-12-24) → '이미 올림'으로 보지 않고 한 번만 다시 올림
+            same_state = c.status(same) if same else ""
+            if same and same_state in {"FAIL", "ERROR"}:
+                if it.get("failed_retry_used"):
+                    it["error"] = f"{who} 올리기·전사가 두 번 실패했어요 — python collect.py whisper 로 받아쓰세요"
+                    log(f"  {it['source']}: {it['error']}")
+                    continue
+                it["failed_retry_used"] = True
+                same = None
+            if same and it.get("upload_tries") and not same.get("audioDuration") and same_state in {"FAIL", "ERROR"}:
+                if it["upload_tries"] > 1:
+                    it["error"] = f"{who} 올리기가 두 번 실패해 빈 노트만 남음 — python collect.py whisper 로 받아쓰기"
+                    log(f"  {it['source']}: {it['error']}")
+                    continue
+                log(f"  앞서 올리다 실패한 빈 노트가 있어 다시 올려요({who}): {it['source']}")
+                same = None
             if same:  # 휴대폰에서 올렸거나 이미 올라간 녹음 — 다시 올리지 않음
                 it["note_id"] = same["noteId"]
             elif it.get("path") and Path(it["path"]).is_file():
@@ -709,7 +760,10 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
                     log(f"  {it['source']}: {it['error']}")
                     continue
                 try:
-                    it["note_id"] = c.upload(Path(it["path"]))
+                    it["upload_tries"] = it.get("upload_tries", 0) + 1
+                    save_state(st)  # 올리다 PC 가 꺼져도 다음 실행이 알 수 있게 먼저 적음
+                    it["note_id"] = tf.upload_only(Path(it["path"]), client=c, account=n)
+                    it.pop("upload_tries")
                     uploaded = True
                     if left is not None:
                         left -= need or 0
@@ -737,7 +791,8 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
             for it in mine:
                 if it["status"] != "클로바 변환 중":
                     continue
-                state, text = c.transcript(it["note_id"])
+                state, text = (tf.transcript_with_client(Path(it["path"]), it["note_id"], client=c, account=n)
+                               if it.get("path") and Path(it["path"]).is_file() else c.transcript(it["note_id"]))
                 if state == "DONE":
                     out = data_dir() / "transcripts" / f"{safe_name(Path(it['source']).stem)}.txt"
                     out.parent.mkdir(parents=True, exist_ok=True)
@@ -755,6 +810,7 @@ def _clova_account(st: dict, n: int, opener, waiting: list[dict], mine: list[dic
 
 
 def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> None:
+    meeting_minutes_on = cfg("MEETING_MINUTES", "0").lower() in {"1", "true", "yes", "on"}
     engine = cfg("AUDIO", "clova").lower()
     kakao, *extra = audio_dirs()
     for d in extra:
@@ -772,6 +828,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
             continue
         it = add_item(st, kind="녹음", source=a.name, path=str(a), title=a.stem, status="클로바 대기",
                       size=a.stat().st_size, recorded=recorded_on(a, [kakao, *extra]))
+        if meeting_minutes_on:
+            it["minutes_eligible"] = True
         st["files"][file_key(a)] = it["no"]
         log(f"새 녹음: {a.name}")
         if engine == "whisper":
@@ -780,6 +838,8 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         copy = recorder_copy(src)
         it = add_item(st, kind="녹음", source=copy.name, path=str(copy), title=src.stem, status="클로바 대기",
                       size=copy.stat().st_size, recorded=datetime.fromtimestamp(src.stat().st_mtime).strftime("%Y-%m-%d"))
+        if meeting_minutes_on:
+            it["minutes_eligible"] = True
         st["files"][file_key(src)] = it["no"]
         log(f"새 녹음(Windows 녹음기): {src.name}")
         if engine == "whisper":
@@ -812,7 +872,10 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         if it and it.get("transcript"):  # 이미 받아쓴 글이 있는 녹음(클로바에서 자동으로 가져옴 등)
             continue
         src = copy_source(t)
+        is_new = it is None
         it = it or add_item(st, kind="녹음", source=t.name, title=t.stem)
+        if is_new and meeting_minutes_on:
+            it["minutes_eligible"] = True
         it.update(transcript=str(src), status="요약 대기")
         st["files"][file_key(t)] = it["no"]
         log(f"클로바 받아쓰기: {t.name}")
@@ -847,6 +910,148 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
         save_state(st)
 
     auto_inbox(st, log)  # 준비된 것은 모두 00_Inbox 로 — 거르기·옮기기는 인박스에서
+
+    # 회의록 작업은 볼트·하루기록·Keep 작업이 모두 끝난 뒤 시도한다.
+    if meeting_minutes_on:
+        save_state(st)
+        for it in st["items"]:
+            if (it.get("kind") != "녹음" or it.get("hint") or not it.get("minutes_eligible")
+                    or it.get("note_kind") != "회의" or it.get("minutes_status") == "완료"
+                    or it.get("minutes_status") == "중단"):
+                continue
+            if int(it.get("minutes_attempts", 0)) >= 3:
+                it["minutes_status"] = "중단"
+                continue
+            try:
+                if not it.get("transcript") or not Path(it["transcript"]).is_file():
+                    raise FileNotFoundError("회의 전사본을 찾을 수 없어요.")
+                audio = Path(it.get("path", ""))
+                source_hash = hashlib.sha256(audio.read_bytes()).hexdigest() if audio.is_file() else None
+                minutes_mod = _load_minutes_module()
+                folder = minutes_mod.run(Path(it["transcript"]), source_hash=source_hash)
+                it["minutes_status"] = "완료"
+                it["minutes_path"] = str(folder)
+                it.pop("minutes_error", None)
+                try:
+                    _update_meeting_index(minutes_mod, folder, it)
+                except (OSError, UnicodeError) as index_error:
+                    # 목록 파일 문제는 완료된 정리 작업을 다시 돌릴 이유가 아니다.
+                    log(f"  회의 목록 갱신 실패(정리는 완료): {str(index_error)[:120]}")
+                log(f"  회의 정리 완료: {folder.name}")
+            except Exception as exc:  # noqa: BLE001 — 회의 정리 실패가 prep 결과를 되돌리지 않게
+                it["minutes_attempts"] = int(it.get("minutes_attempts", 0)) + 1
+                it["minutes_error"] = str(exc)[:500]
+                it["minutes_status"] = "중단" if it["minutes_attempts"] >= 3 else "다음 실행 재시도"
+                try:
+                    minutes_mod = _load_minutes_module()
+                    folder = Path(it.get("minutes_path") or (minutes_mod._shared_minutes_root() / "minutes" /
+                                   f"{it.get('recorded','날짜 확인 필요')}-{it.get('title','회의')}"))
+                    _update_meeting_index(minutes_mod, folder, it, failure=it["minutes_error"],
+                                          stopped=it["minutes_status"] == "중단")
+                except Exception:
+                    pass
+                log(f"  회의 정리 실패({it.get('source','')}), {it['minutes_attempts']}/3: {str(exc)[:120]}")
+            finally:
+                save_state(st)
+
+
+def _load_minutes_module():
+    import importlib.util
+    path = SKILLS / "admin-meeting-board" / "minutes.py"
+    spec = importlib.util.spec_from_file_location("inbox_meeting_minutes", path)
+    if not spec or not spec.loader:
+        raise RuntimeError("회의 정리 기능을 불러오지 못했어요.")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = "", stopped: bool = False) -> None:
+    root = minutes_mod._shared_minutes_root()
+    if not root:
+        return
+    index = root / "회의 목록.md"
+    entries: dict[str, tuple[str, str]] = {}
+    if index.is_file():
+        raw = index.read_bytes()
+        for encoding in ("utf-8-sig", "cp949"):
+            try:
+                previous = raw.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            previous = ""
+        for line in previous.splitlines():
+            match = re.match(r"- \[(.*?)\] (.*?) — (.*?) — (.*)$", line)
+            if match:
+                day, title, status, summary = match.groups()
+                entries[title] = (day, line)
+    minutes_root = root / "minutes"
+    folders = [p for p in minutes_root.iterdir() if p.is_dir()] if minutes_root.is_dir() else []
+    if folder.is_dir() and folder not in folders:
+        folders.append(folder)
+    folders.sort(key=lambda p: p.resolve() == folder.resolve())
+    for found in folders:
+        hash_file = found / "source.sha256"
+        digest = hash_file.read_text(encoding="utf-8").strip() if hash_file.is_file() else ""
+        key = digest if re.fullmatch(r"[0-9a-f]{64}", digest) else found.name
+        entries.pop(found.name, None)
+        decision_file = found / "결정할 것.md"
+        counts = {"모인 것": 0, "고를 것": 0, "확인할 것": 0, "말없이 넘어간 것": 0}
+        section = ""
+        table_header_seen = False
+        if decision_file.is_file():
+            raw = decision_file.read_bytes()
+            try:
+                decision_text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                decision_text = raw.decode("cp949", "replace")
+            decision_lines = decision_text.splitlines()
+            has_silent_headings = any(row.startswith("### ") for row in decision_lines)
+            has_disagreement_headings = any(re.match(r"\*\*[^*]+\*\*", row) for row in decision_lines)
+            has_consensus_table = any(row.startswith("|") for row in decision_lines)
+            for line in decision_lines:
+                if line.startswith("## "):
+                    section = line[3:].strip()
+                    table_header_seen = False
+                elif line.startswith("|"):
+                    if re.match(r"\|[-:\s|]+\|$", line):
+                        continue
+                    if section.startswith("뜻이 모인 것"):
+                        if not table_header_seen:
+                            table_header_seen = True
+                            continue
+                        if line.strip("| ").split("|")[0].strip().rstrip(".") != "없음":
+                            counts["모인 것"] += 1
+                elif line.startswith("- ") or re.match(r"^\d+\. ", line):
+                    content = line[2:] if line.startswith("- ") else re.sub(r"^\d+\. ", "", line)
+                    if content.strip().rstrip(".") == "없음":
+                        continue
+                    if section.startswith("뜻이 모인 것") and not has_consensus_table:
+                        counts["모인 것"] += 1
+                    elif section.startswith("의견이 갈린 것") and not has_disagreement_headings:
+                        counts["고를 것"] += 1
+                    elif section.startswith(("이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것")):
+                        counts["확인할 것"] += 1
+                    elif section.startswith("말없이 넘어간 것") and not has_silent_headings:
+                        counts["말없이 넘어간 것"] += 1
+                elif line.startswith("### ") and section.startswith("말없이 넘어간 것"):
+                    counts["말없이 넘어간 것"] += 1
+                elif re.match(r"\*\*[^*]+\*\*", line) and section.startswith("의견이 갈린 것"):
+                    counts["고를 것"] += 1
+        if found.resolve() == folder.resolve() and failure:
+            status = f"멈춤 ({failure})" if stopped else "다음 21:00 에 이어서"
+        elif (found / "정리본.md").is_file() and decision_file.is_file():
+            status = "완료"
+        else:
+            status = "다음 21:00 에 이어서"
+        day = found.name[:10] if re.match(r"20\d{2}-\d{2}-\d{2}", found.name) else str(item.get("recorded") or "날짜 확인 필요")
+        summary = (f"모인 것 {counts['모인 것']} · 고를 것 {counts['고를 것']} · "
+                   f"확인할 것 {counts['확인할 것']} · 말없이 넘어간 것 {counts['말없이 넘어간 것']}")
+        entries[key] = (day, f"- [{day}] {found.name} — {status} — {summary}")
+    rows = [value[1] for _, value in sorted(entries.items(), key=lambda pair: pair[1][0], reverse=True)]
+    index.write_text("# 회의 목록\n\n" + "\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
 
 
 def judge_keep(st: dict, notes: list[dict], ask=None, log=print) -> None:
@@ -982,7 +1187,7 @@ def note_md(it: dict) -> str:
     return "---\n" + "\n".join(lines) + "\n---\n" + rest
 
 
-HANDOFF = """옵시디언 볼트(GitLab changsu4231/obsidian-vault)에 녹음 요약 노트 {n}개를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
+HANDOFF = """옵시디언 볼트(GitLab home-group5760246/obsidian-vault)에 녹음 요약 노트 {n}개를 넣어 주세요. 먼저 볼트 CLAUDE.md → PKM_Rules/작업자_가이드.md 를 읽고 그 규칙대로 합니다.
 
 붙인 파일은 선생님이 녹음한 것을 받아써 AI 가 요약한 노트 초안입니다: {names}
 받아쓰기라 틀린 낱말이 있을 수 있습니다 — 뜻이 의심되면 지어내 고치지 말고 '선생님 확인'에 적어 주세요.
@@ -1119,13 +1324,15 @@ def main(argv=None) -> int:
     if args.cmd == "schedule":
         return schedule(args.time)
     if args.cmd == "clova-login":
-        import clova as clova_mod
+        import clova as clova_mod  # The compatibility module exports the shared implementation.
         try:
             c = open_clova(account=args.account)
             left, refill = c.remaining()
             print(f"계정{args.account} 로그인돼 있어요. 최근 노트 {len(c.recent_notes())}개, 남은 받아쓰기 {left:.0f}분({refill} 다시 채워짐).")
-        except clova_mod.NeedLogin:
-            print("열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
+            c.close()
+        except clova_mod.NeedLogin as e:
+            e.clova.reveal()
+            print(f"{e}\n열린 크롬 창에서 네이버에 로그인해 주세요('로그인 상태 유지' 체크). 끝나면 창은 닫아도 돼요.")
         return 0
 
     st = load_state()

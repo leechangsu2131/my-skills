@@ -45,6 +45,35 @@ def test_find_key_exact_and_browser():
     assert sp.find_key({"browser": "chrome", "name": "185"}, {"A": "185", "B": "185"}) is None
 
 
+REAL = {"Profile 1": "185 (kim185@example.com)", "Profile 2": "1850 (kim1850@example.com)",
+        "edge:Profile 1": "Edge · 네이버 공문서", "edge:Profile 2": "Edge · 개인 (lee@example.com)",
+        "edge:Profile 3": "Edge · 내 Chrome"}
+SIDS = {"edge:acct:lee@example.com": "edge:Profile 2", "edge:acct:n@example.com": "edge:Profile 1"}
+
+
+def _key(browser, name, project="", ids=None, profiles=REAL):
+    return sp.find_key({"browser": browser, "name": name, "project": project}, profiles, ids or {}, SIDS.get)
+
+
+def test_find_key_reads_real_profile_names():
+    assert _key("chrome", "185") == "Profile 1"
+    assert _key("edge", "네이버") == "edge:Profile 1"   # 낱말
+    assert _key("edge", "개인") == "edge:Profile 2"     # 이메일을 뗀 이름
+    assert _key("edge", "C") is None and _key("edge", "185") is None and _key("chrome", "네이버") is None
+    assert _key("edge", "네이버", profiles={**REAL, "edge:Profile 4": "Edge · 네이버 사진"}) is None
+
+
+def test_find_key_prefers_the_account_that_has_the_project():
+    ids = {"edge:acct:lee@example.com": {"한글 문서 작성": "a"}, "acct:c@example.com": {"한글 문서 작성": "b"},
+           "group:수업": {"한글 문서 작성": "c"}}
+    assert _key("edge", "한멜", "한글 문서 작성", ids) == "edge:Profile 2"
+    two = {**ids, "edge:acct:n@example.com": {"한글문서 작성": "d"}}
+    assert _key("edge", "한멜", "한글 문서 작성", two) is None
+    assert _key("edge", "네이버", "한글 문서 작성", two) == "edge:Profile 1"   # 여럿이면 이름으로
+    away = {"edge:acct:away@example.com": {"보고서 작성": "a"}}
+    assert _key("edge", "네이버", "보고서 작성", away) is None   # 주인이 이 PC 에 없음
+
+
 def test_project_id_never_guesses():
     row = {"project": "보고서 작성"}
     assert sp.project_id(row, {"깃허브 관리": "a", "보고서작성": "b"}) == "b"
@@ -69,6 +98,8 @@ def mgr(qapp, tmp_path, monkeypatch):
     doc = tmp_path / "specialists.md"
     doc.write_text(TABLE, encoding="utf-8")
     monkeypatch.setattr(sp, "DOC", doc)
+    monkeypatch.setattr(sp, "read_library", lambda *a: {"repos": {}, "by_group": {}, "skills": [], "used": {}})
+    settings.remove("specialty_open")
     m = _make_manager(tmp_path, monkeypatch)
     m.cfg["project_ids"] = {"acct:b@example.com": {"보고서 작성": PID, "깃허브": "x"}}
     m.cfg["chat_history"] = {"acct:a@example.com": {"https://claude.ai/chat/c1": {"title": "수납장", "seen": "2026-12-24T12:37"}}}
@@ -82,18 +113,22 @@ def mgr(qapp, tmp_path, monkeypatch):
         settings.setValue("right_tab", previous_tab)
 
 
+def _job(tab, n):
+    return tab.tree.topLevelItem(0).child(n)
+
+
 def _pick(tab, n):
     tab.refresh()
-    tab.tree.setCurrentItem(tab.tree.topLevelItem(n))
+    tab.tree.setCurrentItem(_job(tab, n))
     return tab.rows()[n]
 
 
 def test_tab_is_last_and_shows_rows(mgr):
-    assert [mgr.right_tabs.tabText(i) for i in range(mgr.right_tabs.count())] == ["작업", "할 일", "미리보기", "담당"]
+    assert [mgr.right_tabs.tabText(i) for i in range(mgr.right_tabs.count())] == ["작업", "할 일", "미리보기", "담당·스킬"]
     tab = mgr.specialty_tab
     tab.refresh()
-    assert [tab.tree.topLevelItem(i).text(2) for i in range(3)] == ["닫힘", "이 PC 에 없음", "닫힘"]
-    assert tab.tree.topLevelItem(0).child(0).text(0) == "수납장"
+    assert [_job(tab, i).text(2) for i in range(3)] == ["닫힘", "이 PC 에 없음", "닫힘"]
+    assert _job(tab, 0).child(0).text(0) == "수납장"
 
 
 def test_timer_only_while_shown(mgr, monkeypatch):

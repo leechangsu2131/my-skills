@@ -1,7 +1,7 @@
 // Code.gs 서버 규칙 시험 (가짜 시트/서비스). 실행: node scripts/test_server.js  (저장소 루트에서)
 // 시험하는 것: PIN(해시·잠금), 기물 대여(수량·기간 겹침·상태·분류), 반납·취소, 내 신청, 공간 승인대기·반려·취소, 관리자.
 const fs=require('fs'), crypto=require('crypto'); let code=fs.readFileSync('assets/apps_script/Code.gs','utf8');
-class Sheet{constructor(r){this.rows=r;this.hidden=false}getLastRow(){return this.rows.length}appendRow(r){this.rows.push(r.slice())}hideSheet(){this.hidden=true}
+class Sheet{constructor(r){this.rows=r;this.hidden=false}getLastRow(){return this.rows.length} getLastColumn(){return Math.max(0,...this.rows.map(r=>r.length))}appendRow(r){this.rows.push(r.slice())}hideSheet(){this.hidden=true}
  getRange(r,c,nr=1,nc=1){const s=this;return{getValues:()=>Array.from({length:nr},(_,i)=>Array.from({length:nc},(_,j)=>{const row=s.rows[r-1+i]||[];return row[c-1+j]===undefined?'':row[c-1+j]})),
   setValue:v=>{(s.rows[r-1]=s.rows[r-1]||[])[c-1]=v},setValues:vs=>{vs.forEach((vr,i)=>vr.forEach((v,j)=>{(s.rows[r-1+i]=s.rows[r-1+i]||[])[c-1+j]=v}))},setNumberFormat(){},clearContent(){for(let j=0;j<nc;j++)(s.rows[r-1]=s.rows[r-1]||[])[c-1+j]=''}}}}
 const RD=Date; const D=(y,m,d,h=0,mi=0)=>new RD(y,m-1,d,h,mi);

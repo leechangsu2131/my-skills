@@ -60,7 +60,8 @@ def run(args: list[str]) -> int:
     if not exe:
         print("claude 명령을 찾지 못했습니다.")
         return 1
-    return subprocess.run([exe, *args], env=env).returncode
+    below = 0x00004000 if os.name == "nt" else 0   # 작업자는 한 단계 뒤(ISSUE-252)
+    return subprocess.run([exe, *args], env=env, creationflags=below).returncode
 
 
 def main(argv: list[str]) -> int:

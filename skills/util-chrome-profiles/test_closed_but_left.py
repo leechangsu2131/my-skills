@@ -8,7 +8,7 @@ import atomic_file
 import chrome_profiles as cp
 from test_auto_resume_slots import CHAT_1, CHAT_2, CHAT_3, _add_closed, _add_win
 from test_chrome_profiles_ui import qapp  # noqa: F401
-from test_spare_windows import _fill, _waiting, mgr  # noqa: F401
+from test_spare_windows import _fill, _press, _waiting, _why, mgr  # noqa: F401
 
 STOPPED = "확인했습니다. 이어서 고치겠습니다."
 
@@ -16,28 +16,24 @@ STOPPED = "확인했습니다. 이어서 고치겠습니다."
 # ───── ISSUE-211 ─────
 def test_button_count_matches_what_gets_closed(mgr, monkeypatch):  # noqa: F811
     _fill(mgr, monkeypatch)
-    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 5, url=CHAT_3)
+    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 1900, url=CHAT_3)
     assert cp.reply_finish_state(STOPPED)[0] == "midway"
-    count, asked = mgr.spare_count(), []
-    monkeypatch.setattr(mgr, "_ask_close_choice", lambda spare, *_a: asked.append(spare) or "spare")
+    count, seen = mgr.spare_count(), _press(mgr, monkeypatch)
     mgr.close_spare_windows()
-    assert count == len(asked[0]) == 3 and sorted(mgr.closed) == [1, 5, 6]
+    checked = [h for h, _n, close, _w in seen[0][0] if close]
+    assert count == len(checked) == 3 and sorted(mgr.closed) == [1, 5, 6]
     assert mgr.spare_count() == 0   # 닫고 나면 단추에도 안 남음
     assert "남긴 창: 질문 1 · 일하는 중 1" in mgr.statusBar().currentMessage()
 
 
 def test_dialog_marks_windows_that_never_said_done(mgr, monkeypatch):  # noqa: F811
     _fill(mgr, monkeypatch)
-    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 5, url=CHAT_3)
-    shown = []
-
-    def cancel(box):
-        shown.append(box.informativeText())
-        box.show()
-        box.escapeButton().click()
-    monkeypatch.setattr(cp.QMessageBox, "exec", cancel)
-    assert mgr._ask_close_choice([1, 5, 6], [1, 2, 3, 5, 6], {}) == ""
-    assert shown[0].count("마쳤다는 말 없이 멈춤") == 1
+    _add_win(mgr, 6, "Profile 6", STOPPED, time.time() - 1900, url=CHAT_3)
+    _add_win(mgr, 7, "Profile 7", STOPPED, time.time() - 5, url=CHAT_3)
+    seen = _press(mgr, monkeypatch, "")
+    mgr.close_spare_windows()
+    assert _why(seen)[6] == "멈춘 지 오래됨" and _why(seen)[7] == "방금 멈춤" and _why(seen)[1] == "끝남"
+    assert mgr.closed == []
 
 
 @pytest.mark.parametrize("still, hurry, closes", [(300, True, False), (700, True, True), (700, False, False), (1900, False, True)])
@@ -55,6 +51,88 @@ def test_working_or_asking_window_is_never_room(mgr, monkeypatch):  # noqa: F811
     monkeypatch.setattr(mgr, "paused_windows", lambda *_: [])
     mgr._free_slots(2, hurry=True)
     assert mgr.closed == []
+
+
+# ───── ISSUE-258 — 부탁이 남은 창은 자리를 비울 때도 안 닫음 ─────
+ASKS = "커밋까지 마쳤습니다. 화면에서 단추를 한 번 눌러 주세요."   # 표시는 끝남, 답 끝은 부탁
+DONE = "모두 고치고 커밋까지 마쳤습니다."
+
+
+@pytest.fixture
+def room(mgr, monkeypatch):  # noqa: F811
+    """(매니저, 남긴 258 신호 줄). 일시 중지 창 없음, 확인 신호는 진짜 confirm_signal 로."""
+    lines = []
+    cp.reset_confirm_signals()
+    monkeypatch.setattr(cp, "automation_log", lambda text, *_a: lines.append(text) if "ISSUE-258" in text else None)
+    monkeypatch.setattr(mgr, "paused_windows", lambda *_: [])
+    yield mgr, lines
+    cp.reset_confirm_signals()
+
+
+@pytest.mark.parametrize("hurry", [True, False])
+def test_window_asking_teacher_is_not_room(room, hurry):
+    m, lines = room
+    _add_win(m, 6, "Profile 6", ASKS, time.time() - 9000, url=CHAT_1)
+    done = []
+    m._free_slots(1, hurry=hurry, on_done=done.append)
+    assert m.closed == [] and done == [[]] and len(lines) == 1
+
+
+def test_finished_window_is_room_before_older_asking_one(room):
+    m, lines = room
+    _add_win(m, 6, "Profile 6", ASKS, time.time() - 9000, url=CHAT_1)
+    _add_win(m, 7, "Profile 7", DONE, time.time() - 3000, url=CHAT_2)
+    m._free_slots(1, hurry=True)
+    assert m.closed == [7] and lines == []   # 원하는 만큼 비웠으면 신호 없음
+
+
+def test_merge_waiting_window_is_not_room(room, monkeypatch):
+    m, lines = room
+    _add_win(m, 6, "Profile 6", DONE, time.time() - 9000, url=CHAT_1)
+    monkeypatch.setattr(m, "merge_waits", lambda: [{"sid": "sid:Profile 6"}])
+    m._free_slots(1, hurry=True)
+    assert m.closed == [] and "합치기 기다림" in lines[0]
+
+
+def test_request_arriving_while_reading_input_keeps_window(room, monkeypatch):
+    m, lines = room
+    _add_win(m, 6, "Profile 6", DONE, time.time() - 9000, url=CHAT_1)
+
+    def read(hwnd):
+        m.replies[hwnd] = {**m.replies[hwnd], "chat": {"messages": [{"who": "Claude", "text": ASKS}], "streaming": False}}
+        return ""
+    monkeypatch.setattr(cp, "read_input_draft", read)
+    done = []
+    m._free_slots(1, hurry=True, on_done=done.append)
+    assert m.closed == [] and done == [[]] and len(lines) == 1
+
+
+def test_all_asking_closes_nothing_and_signals_once(room):
+    m, lines = room
+    for i in (6, 7):
+        _add_win(m, i, f"Profile {i}", ASKS, time.time() - 9000, url=CHAT_1)
+    done = []
+    m._free_slots(2, hurry=True, on_done=done.append)
+    assert m.closed == [] and done == [[]]
+    m._free_slots(2, hurry=True)   # 20초 뒤 다시 — 같은 글은 안 남김
+    assert len(lines) == 1 and "Profile 6 (질문)" in lines[0] and "Profile 7 (질문)" in lines[0] and "단추" not in lines[0]
+
+
+@pytest.mark.parametrize("text, paused", [(ASKS, True), (DONE + " 더 할 일이 있으면 말씀해 주세요.", False)])
+def test_paused_and_polite_ending_still_close(room, monkeypatch, text, paused):
+    m, lines = room
+    _add_win(m, 6, "Profile 6", text, time.time() - 9000, url=CHAT_1)
+    monkeypatch.setattr(m, "paused_windows", lambda *_: [6] if paused and 6 in m.windows else [])
+    m._free_slots(1, hurry=True)
+    assert m.closed == [6] and lines == []
+
+
+def test_one_by_one_start_keeps_window_asking_teacher(room):
+    m, _lines = room
+    m.cfg["claude_sids"] = [m.sid("Profile 6"), m.sid("Profile 7")]
+    _add_win(m, 6, "Profile 6", ASKS, time.time() - 9000, url=CHAT_1)
+    _add_win(m, 7, "Profile 7", DONE, time.time() - 9000, url=CHAT_2)
+    assert m.one_by_one_idle_windows() == [7]
 
 
 # ───── ISSUE-212 ─────

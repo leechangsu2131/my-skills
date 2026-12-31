@@ -35,6 +35,44 @@ STATUS_UNDEF = "신호 미정"
 # ok/bad 정규식은 실제 코드의 automation_log·record_event 문구에서만 가져온다(추측 금지).
 # ok 가 비어 있으면 로그를 남기지 않는 기능 = '신호 미정'(총괄·선생님이 화면으로 확인).
 SIGNALS: dict[int, dict[str, object]] = {
+    280: {"what": "첫 매니저 점검이 끝까지 도는지", "ok": [r"첫 점검 마침"], "bad": [r"켤 때 첫 점검 오류 — 그대로 켬"], "since": "2026-12-28"},
+    281: {"what": "읽기 권한 문구를 읽고 허용 단추를 누르는지", "ok": [r"읽기 권한 요청 읽고 허용"], "bad": [], "since": "2026-12-28"},
+    282: {"what": "이어 보내기 성공·중복 재시도 방지", "ok": [r"창 뒤 이어 보내기 성공"], "bad": [], "since": "2026-12-28"},
+    283: {"what": "이 PC 전용 명령 폴더 저장", "ok": [r"이 PC 폴더 따로 저장"], "bad": [], "since": "2026-12-28"},
+    284: {"what": "세로줄 작업을 실제 대화와 분리", "ok": [r"다른 대화로 작업표시 분리"], "bad": [], "since": "2026-12-28"},
+    285: {"what": "다른 창에서 끝난 일 이어서 방지", "ok": [r"다른 창이 합친 일 끝남 처리"], "bad": [], "since": "2026-12-28"},
+    286: {"what": "총괄이 문서로 끝낸 일 이어서 방지", "ok": [r"총괄이 끝낸 일이라 이어서 뺌: .+"], "bad": [], "since": "2026-12-29"},
+    74: {
+        "what": "읽은 대화 글이 쌓이고, 본문에서 찾아지는지",
+        "ok": [r"확인 신호 — 본문에서 찾음: \d+개 대화 · \d+ms \(ISSUE-74\)"],
+        "bad": [r"대화 글 (?:모음|찾기) 실패 \(ISSUE-074\)"],
+        "since": "2026-12-26",
+    },
+    145: {
+        "what": "작업 줄을 눌러 그 일을 한 대화로 갔는지",
+        "ok": [r"확인 신호 — 작업에서 대화로: \S+ → .+ \(ISSUE-145\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    146: {
+        "what": "대화 제목에 해당 그룹 작업표의 짧은 이름을 붙임",
+        "ok": [r"대화 이름에 작업 이름 붙임: [A-Z]{1,2}\d+(?:-\d+)? .+"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    256: {
+        "what": "신고 입력 창 바로 앞으로 가져옴 · 명령 창 결과를 대화에 보내고 확인",
+        "ok": [r"확인 신호 — 신고 창 바로 앞으로: \d+ ms \(ISSUE-256\)",
+               r"확인 신호 — 명령 창 결과 보냄: .+ \(ISSUE-256\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    271: {
+        "what": "안 쓰고 남은 프로그램 정리 또는 고른 프로그램 닫기",
+        "ok": [r"확인 신호 — (?:남은 프로그램 닫음: \d+개|고르신 프로그램 닫음: \d+개) \(ISSUE-271\)"],
+        "bad": [r"남은 프로그램 정리 못 함 \(ISSUE-271\)"],
+        "since": "2026-12-27",
+    },
     97: {
         "what": "화면 확인: 다시 연 창이 답을 쓰는 중이었을 때 끝난 뒤 '다음'을 안 보내는지",
         "ok": [r"확인 신호 — .*\(ISSUE-97\)"],
@@ -429,7 +467,7 @@ SIGNALS: dict[int, dict[str, object]] = {
         "since": "2026-12-25 07:24",   # 청소 멈칫·읽기 고리를 없앤 판부터(ISSUE-235·240)
     },
     211: {
-        "what": "다 쓴 창 닫기 — 단추의 수만큼 닫고, 남긴 까닭을 알림",
+        "what": "일괄 닫기(다 쓴 창) — 단추의 수만큼 닫고, 남긴 까닭을 알림",
         "ok": [r"확인 신호 — 다 쓴 창 \d+개 닫음 · 남긴 창 .+ \(ISSUE-211\)"],
         "bad": [],
         "since": "2026-12-24",
@@ -554,6 +592,72 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [r"^코드 블록 실행\n[^\n]*\(반중력[^\n]* · 실패\("],
         "since": "2026-12-25",
     },
+    161: {
+        "what": "'소진된 것 모두 이어서' 단추가 다른 계정이 이어받은 일을 빼는지",
+        "ok": [r"확인 신호 — 손뗌: .+ 이어받음.* \(ISSUE-161\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    254: {
+        "what": "담당·스킬 한 화면이 읽히고, 스킬을 붙여 맡기거나 드라이브에 담는지",
+        "ok": [r"확인 신호 — (?:담당·스킬 탭: 담당 [1-9]|스킬 붙여 맡김: |스킬 드라이브에 담음: ).* \(ISSUE-254\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    253: {
+        "what": "폰으로 깨우면 원격이 저절로 켜지고, 다시 켜질 때 잠들지 않는지",
+        "ok": [r"확인 신호 — (?:폰으로 깨어나 원격 켬|폰 쓰임 없어 절전 허락|다시 켜기 전 손 안 댄 시간 0 으로) \(ISSUE-253\)"],
+        "bad": [],
+        "since": "2026-12-26 08:50",
+    },
+    252: {
+        "what": "화면이 멈춘 바퀴를 한 시간마다 세고 어느 단계인지 남기는지",
+        "ok": [r"확인 신호 — (?:한 시간|\d+분 동안) 화면 멈춤: 200ms 넘음 \d+번 · 최대 \d+ms · 가장 잦은 단계 .+ \(ISSUE-252\)"],
+        "bad": [],
+        "since": "2026-12-26 08:50",
+    },
+    251: {
+        "what": "노는 계정에 검토 맡기기 · 다른 그룹에 보내기",
+        "ok": [r"확인 신호 — (?:검토 맡김|다른 그룹에 보냄): .+ → .+ \(ISSUE-251\)"],
+        "bad": [],
+        "since": "2026-12-26 08:50",
+    },
+    250: {
+        "what": "세로줄 맨 위 두 번 누르기 · 답 온 줄 표시",
+        "ok": [r"확인 신호 — (?:세로줄 맨 위 더블클릭 → 매니저 창|답 옴 표시: .+) \(ISSUE-250\)"],
+        "bad": [],
+        "since": "2026-12-26 08:50",
+    },
+    249: {
+        "what": "처음 보는 권한 문구도 '모두 허용'이면 누르는지",
+        "ok": [r"확인 신호 — 새 문구 권한 허용: .+ · .+ \(ISSUE-249\)"],
+        "bad": [],
+        "since": "2026-12-26 08:50",
+    },
+    247: {
+        "what": "할 일을 답 카드 단추·Ctrl+Alt+M 로 반중력에 맡겨 결과를 받는지",
+        "ok": [r"확인 신호 — 시험 맡기기 끝: .+ — 해 봄 .+ \(ISSUE-241\)"],
+        "bad": [r"확인 신호 — 시험 맡기기 끝: .+ — 못 함"],
+        "since": "2026-12-26 05:50",
+    },
+    246: {
+        "what": "끝난 답에 적힌 선생님 할 일이 세로줄에 보이고, 이미 합쳐진 부탁은 빠지는지",
+        "ok": [r"확인 신호 — (?:끝난 답에서 선생님 할 일 보임|끝난 부탁 뺌|할 일 했음 누름): .+ \(ISSUE-246\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    244: {
+        "what": "맡기기·답 보내기·이름 바꾸기 동안 매니저 화면이 살아 있는지(가장 오래 멈춘 시간 0.5초 아래)",
+        "ok": [r"확인 신호 — .+ 동안 화면 안 멈춤: .+ 화면 최대 [1-4]?\d{1,2}ms \(ISSUE-244\)"],
+        "bad": [r"확인 신호 — .+ 동안 화면 안 멈춤: .+ 화면 최대 (?:[5-9]\d\d|\d{4,})ms"],
+        "since": "2026-12-25",
+    },
+    243: {
+        "what": "바뀐 창·앞 창을 먼저 읽고, 새 일 적는 화면은 프로젝트 이름으로 계속 보이는지",
+        "ok": [r"확인 신호 — (?:먼저 읽음: |새 일 시작하는 곳: |주소를 못 넣어 한 번 더).+ \(ISSUE-243\)"],
+        "bad": [],
+        "since": "2026-12-25",
+    },
     242: {
         "what": "웹 작업자가 못 하는 일을 이 PC 의 코덱스가 이어받기",
         "ok": [r"확인 신호 — 이어받기 끝: .+ \(ISSUE-242\)"],
@@ -596,6 +700,77 @@ SIGNALS: dict[int, dict[str, object]] = {
         "bad": [],
         "since": "2026-12-25",
     },
+    257: {
+        "what": "메모리가 모자라면 알리고, 일 안 하는 창을 골라 한 번에 닫기",
+        "ok": [r"확인 신호 — 일 안 하는 창 닫음: \d+개 .+ \(ISSUE-257\)",
+               r"확인 신호 — 메모리 모자람 알림: \d+% · 닫을 만한 창 \d+개 \(ISSUE-257\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    258: {
+        "what": "저절로 자리를 비울 때도 부탁·합치기 기다림이 남은 창은 닫지 않기",
+        "ok": [r"확인 신호 — 자리 비우기 — 부탁이 남아 안 닫음: .+ \(ISSUE-258\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    259: {
+        "what": "'하나씩 이어서'에서 부탁이 남은 창은 열어 두고 다음 계정으로",
+        "ok": [r"확인 신호 — 하나씩 이어서 — 부탁이 남아 열어 둠: .+ \(ISSUE-259\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    260: {
+        "what": "창을 닫아도 할 일이 세로줄에 남고, 대화를 열거나 했음으로 뺄 수 있는지",
+        "ok": [
+            r"확인 신호 — 창을 닫아도 할 일 남김: .+ \(ISSUE-260\)",
+            r"확인 신호 — 닫힌 창의 할 일에서 대화 열기: .+ \(ISSUE-260\)",
+        ],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    261: {
+        "what": "메모리가 모자라면 세로줄에 남긴 부탁 창도 닫기",
+        "ok": [r"확인 신호 — 메모리가 모자라 부탁 남은 창도 닫음: \d+개 — 할 일은 세로줄에 \(ISSUE-261\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    262: {
+        "what": "날짜가 적힌 주간 한도 안내를 풀리는 날짜로 기록",
+        "ok": [r"확인 신호 — 날짜가 적힌 한도 알아봄: .+ — .+까지 \(ISSUE-262\)"],
+        "bad": [],
+        "since": "2026-12-26",
+    },
+    264: {
+        "what": "다시 켤 때 새 판이 절전 막기를 잡은 뒤에 앞 판이 끝남",
+        "ok": [r"확인 신호 — 절전 막기 넘겨줌 — \d+ms 뒤 새 판이 잡음 \(ISSUE-264\)"],
+        "bad": [r"절전 막기 못 넘겨줌 \(ISSUE-264\)"],
+        "since": "2026-12-26",
+    },
+    267: {
+        "what": "메모리 자리가 나서 보류한 계정을 자동으로 이어서 했는지",
+        "ok": [r"메모리 자리 나서 이어 감: .+ · \d+분 기다림",
+               r"메모리 자리 만들려고 다 끝난 창 \d+개 닫음 → .+ 이어 감"],
+        "bad": [],
+        "since": "2026-12-27",
+    },
+    270: {
+        "what": "맡기는 글을 붙인 뒤 다른 창으로 가셔도 그 자리에서 단추로 보내는지",
+        "ok": [r"확인 신호 — 앞 창이 바뀌어도 단추로 보냄 \(ISSUE-270\)"],
+        "bad": [r"글을 못 넣음 · 붙인 뒤 다른 창으로 넘어감"],
+        "since": "2026-12-27",
+    },
+    272: {
+        "what": "안내 팝업이 화면 왼쪽 아래에 뜸",
+        "ok": [r"확인 신호 — 안내를 왼쪽 아래에 띄움 \(ISSUE-272\)"],
+        "bad": [],
+        "since": "2026-12-27",
+    },
+    273: {
+        "what": "세로줄에서 열린·닫힌 답할 일을 바로 치움",
+        "ok": [r"확인 신호 — 세로줄에서 바로 치움: .+ \(ISSUE-273\)"],
+        "bad": [],
+        "since": "2026-12-27",
+    },
 }
 
 
@@ -618,6 +793,8 @@ class CheckResult:
     last_sample: str
     last_bad_time: str = ""
     last_bad_sample: str = ""
+    recovered_count: int = 0      # 도중에 실패했지만 스스로 다시 해서 된 것(156·157)
+    ok_after_bad: int = 0         # 마지막 오류 뒤로 된 횟수
 
 
 def default_data_dir() -> Path:
@@ -756,6 +933,42 @@ def _match_snippet(patterns: list[re.Pattern[str]], entry: LogEntry) -> str:
     return _short_snippet(entry.text)
 
 
+def _outcome_identity(text: str) -> str:
+    match = re.search(r"(?:실패|성공)\s+([^\n·]+?)(?:\s+[—–-]\s*|\s*$)", text)
+    return match.group(1).strip() if match else ""
+
+
+def _conversation_key(text: str) -> str:
+    match = re.search(r"(?:claude\.ai/chat/|chatgpt\.com/c/)([\w-]+)", text)
+    return match.group(1) if match else ""
+
+
+def _within_two_minutes(first: LogEntry, second: LogEntry) -> bool:
+    from datetime import datetime
+    try:
+        delta = (datetime.strptime(second.time, "%Y-%m-%d %H:%M:%S")
+                 - datetime.strptime(first.time, "%Y-%m-%d %H:%M:%S")).total_seconds()
+        return 0 <= delta <= 120
+    except ValueError:
+        return False
+
+
+def _is_recovered(issue: int, bad: LogEntry, later: list[LogEntry], events: list[tuple[LogEntry, bool]]) -> bool:
+    for success in later:
+        if not _within_two_minutes(bad, success):
+            continue
+        if issue == 156:
+            identity = _outcome_identity(bad.text)
+            if identity and identity == _outcome_identity(success.text):
+                return True
+        elif issue == 157:
+            bad_chat, success_chat = _conversation_key(bad.text), _conversation_key(success.text)
+            next_event = next(((entry, is_ok) for entry, is_ok in events if entry.time > bad.time), None)
+            if (bad_chat and bad_chat == success_chat) or (next_event and next_event[0] is success and next_event[1]):
+                return True
+    return False
+
+
 def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry]) -> CheckResult:
     what = str(spec.get("what") or "")
     since = str(spec.get("since") or "")
@@ -781,14 +994,25 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
         )
 
     ok_hits: list[LogEntry] = []
-    bad_hits: list[LogEntry] = []
+    all_bad: list[LogEntry] = []
     for entry in entries:
         if since and entry.time[:len(since)] < since:
             continue
         if bad_pats and _match_any(bad_pats, entry.text):
-            bad_hits.append(entry)
+            all_bad.append(entry)
         elif _match_any(ok_pats, entry.text):
             ok_hits.append(entry)
+
+    bad_hits = []
+    recovered_count = 0
+    events = sorted([(entry, False) for entry in all_bad] + [(entry, True) for entry in ok_hits],
+                    key=lambda item: item[0].time)
+    for bad in all_bad:
+        later = [entry for entry in ok_hits if entry.time > bad.time]
+        if issue in (156, 157) and _is_recovered(issue, bad, later, events):
+            recovered_count += 1
+        else:
+            bad_hits.append(bad)
 
     if bad_hits:
         last_bad = bad_hits[-1]
@@ -803,6 +1027,8 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
             last_sample=_match_snippet(bad_pats, last_bad),
             last_bad_time=last_bad.time,
             last_bad_sample=_match_snippet(bad_pats, last_bad),
+            recovered_count=recovered_count,
+            ok_after_bad=sum(entry.time > last_bad.time for entry in ok_hits),
         )
     if ok_hits:
         last_ok = ok_hits[-1]
@@ -815,6 +1041,7 @@ def evaluate_issue(issue: int, spec: dict[str, object], entries: list[LogEntry])
             bad_count=0,
             last_time=last_ok.time,
             last_sample=_match_snippet(ok_pats, last_ok),
+            recovered_count=recovered_count,
         )
     return CheckResult(
         issue=issue,
@@ -846,9 +1073,12 @@ def summarize(results: list[CheckResult]) -> dict[str, int]:
 def format_count(r: CheckResult) -> str:
     if r.status == STATUS_UNDEF:
         return f"bad {r.bad_count}" if r.bad_count else "-"
+    count = f"ok {r.ok_count} / bad {r.bad_count}" if r.bad_count else str(r.ok_count)
     if r.bad_count:
-        return f"ok {r.ok_count} / bad {r.bad_count}"
-    return str(r.ok_count)
+        count += f" · 마지막 오류 뒤로 된 횟수 {r.ok_after_bad}"
+    if r.recovered_count:
+        count += f" · 스스로 다시 해서 됨 {r.recovered_count}"
+    return count
 
 
 def format_table(results: list[CheckResult]) -> str:

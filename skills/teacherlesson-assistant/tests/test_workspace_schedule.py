@@ -10,6 +10,16 @@ sys.path.insert(0, str(ROOT))
 import workspace_schedule  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def isolate_timetable(monkeypatch, tmp_path):
+    """이 PC 의 실제 neis_week.json·OneDrive 계획 파일이 섞이지 않게 빈 경로로 막는다."""
+    import term_replan
+    import timetable
+    monkeypatch.setattr(term_replan, "neis_file", lambda: tmp_path / "no_neis.json")
+    monkeypatch.setattr(term_replan, "plan_dir", lambda: None)
+    monkeypatch.setattr(timetable, "changes_file", lambda: None)
+
+
 def test_supabase_range_is_requested_once_and_fills_empty_days(monkeypatch):
     calls = []
     rows = {"2026-11-30": [{"period": 2, "subject": "사회", "title": "가짜 차시"}]}

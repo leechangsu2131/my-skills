@@ -49,7 +49,7 @@ NOT_WORKERS = {"README", "orchestrator"}
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 TEACHER_MARK = "🛑"
 
-CLAIM_HOURS = 2      # '검토중' 표시가 이 시간 안이면 다른 작업자는 그 PR 을 건너뜀
+CLAIM_MINUTES = 30   # '검토중' 표시가 이 시간 안이면 다른 작업자는 그 PR 을 건너뜀(12-28 표시만 하고 멈춰 2시간 막힘 → 줄임)
 EASY_MAX_FILES = 6   # 쉬운 일(쓴 사람이 바로 합침) 상한 — 일지 파일은 세지 않음
 EASY_MAX_LINES = 80
 EASY_RE = re.compile(r"\[쉬운 일\]|^[ \t]*쉬운 일[ \t]*(?:$|[—–:：-])", re.M)   # '쉬운 일 — …'·'쉬운 일:' 만, '쉬운 일 아님'은 아님
@@ -60,7 +60,7 @@ PEER_BRANCHES = ("task/", "fix/", "docs/", "feature/", "refactor/")
 
 # 합치는 규칙·도구·CI 를 바꾸는 PR 은 작업자끼리 합치지 않는다(스스로 규칙을 바꾸지 못하게)
 RULE_FILES = (".github/", ".claude/", "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTRIBUTING.md", ".gitignore",
-              "docs/WORKER_GUIDE.md", "docs/ORCHESTRATION.md", "docs/WORKER_INSTRUCTIONS.md", "WORKER_START.md",
+              "docs/WORKER_GUIDE.md", "docs/worker/", "docs/bundles/README.md", "docs/ORCHESTRATION.md", "docs/WORKER_INSTRUCTIONS.md", "WORKER_START.md",
               "tools/claim_task.py", "tools/pr_queue.py", "tools/merge_ready.py", "tools/check_privacy.py",
               "tools/sync_work.py", "tools/start_worker.ps1", "tools/resolve_conflicts.py",
               "tools/build_catalog.py")  # build_catalog 는 CI 와 --review 가 실행함
@@ -68,6 +68,7 @@ RULE_NAMES = ("conftest.py", "pytest.ini", "pyproject.toml", "setup.cfg", "tox.i
 RISKY_EXT = (".pdf", ".hwp", ".hwpx", ".xlsx", ".xls", ".xlsm", ".docx", ".doc", ".pptx", ".zip", ".7z", ".sqlite", ".db",
              ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp3", ".wav", ".m4a", ".mp4", ".mov")
 ENV_FILE = re.compile(r"(^|/)\.env($|\.(?!example$))")
+BUNDLE_FILE = re.compile(r"^docs/bundles/(?!readme\.md$)[^/]+\.md$", re.I)   # 묶음 쪽지 — 계획도 검토를 거쳐 작업자끼리 합침
 TASKS_ROW = re.compile(r"^[+-]\|\s*[A-Z]\d+\s*\|")
 
 
@@ -136,7 +137,9 @@ def detect_repo(cwd: Path | str | None = None) -> str | None:
 
 def tasks_text(cwd: Path | str | None = None) -> str:
     run(["git", "fetch", "--quiet", "origin", "main"], cwd=cwd)
-    return run(["git", "show", "origin/main:docs/TASKS.md"], cwd=cwd).stdout
+    names = run(["git", "ls-tree", "--name-only", "origin/main", "docs/bundles/"], cwd=cwd).stdout.splitlines()
+    return "\n".join(run(["git", "show", f"origin/main:{n}"], cwd=cwd).stdout   # 묶음 쪽지의 P·결정 대기도 지키게
+                     for n in ["docs/TASKS.md", *(n for n in names if BUNDLE_FILE.match(n))])
 
 
 # ───────────────────────── 모양 ─────────────────────────
@@ -284,9 +287,9 @@ def approvals(pr: Pr) -> list[Review]:
 
 
 def review_claimed_by(pr: Pr, me: str | None, now: datetime) -> str | None:
-    """다른 작업자가 CLAIM_HOURS 안에 '검토중' 이라고 표시했으면 그 이름."""
+    """다른 작업자가 CLAIM_MINUTES 안에 '검토중' 이라고 표시했으면 그 이름."""
     for who, when in sorted(pr.claims, key=lambda c: c[1], reverse=True):
-        if who != me and who not in pr.authors and now - when < timedelta(hours=CLAIM_HOURS):
+        if who != me and who not in pr.authors and now - when < timedelta(minutes=CLAIM_MINUTES):
             return who
     return None
 
@@ -331,6 +334,19 @@ def tasks_patch_only_status_rows(patch: str) -> bool:
     return True
 
 
+def bundle_loosened(patch: str) -> bool:
+    """묶음 쪽지에서 이미 있던 교사 몫(P 등급·결정 대기)을 풀거나 지웠는지."""
+    rows = [(l[0], _row_cells(l)) for l in patch.splitlines() if TASKS_ROW.match(l)]
+    new = {c[0]: c[-1] for sign, c in rows if sign == "+"}
+    for sign, c in rows:
+        if sign != "-":
+            continue
+        after = new.get(c[0], "")
+        if ("결정" in c[-1] and "결정" not in after) or (_grade(c[-1]) == "P" and _grade(after) != "P"):
+            return True
+    return False
+
+
 def is_rule_file(name: str) -> bool:
     low = name.lower()
     if low.rsplit("/", 1)[-1] in RULE_NAMES:
@@ -350,6 +366,11 @@ def path_blockers(files: list[dict]) -> list[str]:
             if n.lower() == "docs/tasks.md":
                 if n != name or f.get("status") != "modified" or not tasks_patch_only_status_rows(f.get("patch") or ""):
                     out.append("docs/TASKS.md 에서 상태 칸 말고 다른 곳을 바꿈 — 교사 PC 가 합쳐요")
+            elif BUNDLE_FILE.match(n):
+                if n != name or f.get("status") not in ("added", "modified"):
+                    out.append(f"묶음 쪽지({n})를 지우거나 옮김 — 교사 PC 가 합쳐요")
+                elif f.get("status") == "modified" and bundle_loosened(f.get("patch") or ""):
+                    out.append(f"묶음 쪽지({n})에서 교사 몫(P·결정 대기)을 풂 — 교사 PC 가 합쳐요")
             elif is_rule_file(n):
                 out.append(f"규칙·도구·CI 파일({n}) 을 바꿈 — 교사 PC 가 합쳐요")
             if ENV_FILE.search(n):
@@ -389,6 +410,8 @@ def easy_blockers(pr: Pr) -> list[str]:
                 skills.add(parts[1])
             elif not name.lower().endswith(".md"):
                 why.append(f"스킬 폴더 밖 코드({name})")
+            if BUNDLE_FILE.match(name) and not tasks_patch_only_status_rows(f.get("patch") or ""):
+                why.append(f"묶음 계획({name}) — 쓴 사람 말고 다른 사람이 검토")
         if TEST_FILE_RE.search(f.get("previous_filename") or f["filename"]) and f.get("status") in ("removed", "renamed"):
             why.append(f"시험 파일을 지우거나 이름을 바꿈({f.get('previous_filename') or f['filename']})")
         added_skip = [ln for ln in (f.get("patch") or "").splitlines()
@@ -414,6 +437,9 @@ def named_merger(pr: Pr) -> str | None:
     return m.group(1) if m else None
 
 
+CONFLICT_MSG = "main 과 충돌 — 작성자가 main 을 합쳐 풀어야 해요"
+
+
 def merge_blockers(pr: Pr, me: str | None, tasks: str, now: datetime) -> list[str]:
     """합칠 수 없는 이유들(비면 합쳐도 됨). me 가 None 이면 '누가 합치든' 기준."""
     why = []
@@ -430,7 +456,7 @@ def merge_blockers(pr: Pr, me: str | None, tasks: str, now: datetime) -> list[st
     if status and "결정 대기" in status:
         why.append(f"{num} 는 '{status}'")
     if pr.mergeable is False:
-        why.append("main 과 충돌 — 작성자가 main 을 합쳐 풀어야 해요")
+        why.append(CONFLICT_MSG)
     elif pr.mergeable is None:
         why.append("GitHub 가 아직 합칠 수 있는지 계산 중 — 잠시 뒤")
     if pr.ci == "failure":
@@ -599,7 +625,7 @@ def review(api, pr: Pr, me: str, tasks: str, now: datetime, repo_dir: Path = ROO
         return 2
     other = review_claimed_by(pr, me, now)
     if other and not force:
-        print(f"❌ #{pr.number} 은 {other} 가 {CLAIM_HOURS}시간 안에 검토 중이라고 표시했어요. 다른 PR 을 보세요(--next). 그래도 하려면 --force.")
+        print(f"❌ #{pr.number} 은 {other} 가 {CLAIM_MINUTES}분 안에 검토 중이라고 표시했어요. 다른 PR 을 보세요(--next). 그래도 하려면 --force.")
         return 1
     if claim:
         try:
@@ -711,11 +737,124 @@ def comment(api, pr: Pr, me: str, verdict: str, text: str) -> int:
 
 # ───────────────────────── 합치기 ─────────────────────────
 
-def merge(api, pr: Pr, me: str, tasks: str, now: datetime, check_only: bool = False) -> int:
+def _is_worklog_path(path: str) -> bool:
+    return path.startswith("docs/worklog/") and path.endswith(".md")
+
+
+def _worklog_conflict_check(wt: Path, files: list[str]) -> tuple[list[tuple[str, str, str]], str]:
+    """충돌 파일이 모두 docs/worklog/*.md 이고 줄 더하기뿐인지 검사한다."""
+    others = [f for f in files if not _is_worklog_path(f)]
+    if others:
+        return [], f"일지 말고 다른 파일도 충돌함: {', '.join(others)}"
+    from resolve_conflicts import is_worklog_append_only
+    resolved_inputs: list[tuple[str, str, str]] = []
+    for path in files:
+        has_base = run(["git", "cat-file", "-e", f":1:{path}"], cwd=wt).returncode == 0
+        base = run(["git", "show", f":1:{path}"], cwd=wt).stdout if has_base else None
+        ours_r = run(["git", "show", f":2:{path}"], cwd=wt)
+        theirs_r = run(["git", "show", f":3:{path}"], cwd=wt)
+        if ours_r.returncode != 0 or theirs_r.returncode != 0:
+            return [], f"충돌 내용을 못 읽음: {path}"
+        if not is_worklog_append_only(base, ours_r.stdout, theirs_r.stdout):
+            return [], f"일지 줄을 고치거나 지운 충돌이라 자동으로 풀지 않음: {path}"
+        resolved_inputs.append((path, ours_r.stdout, theirs_r.stdout))
+    return resolved_inputs, ""
+
+
+def try_resolve_worklog_conflict(pr: Pr, me: str, repo_dir: Path, check_only: bool = False) -> tuple[str, str]:
+    """충돌이 docs/worklog/*.md 줄 더하기뿐이면 임시 worktree 에서 풀고 푸시한다."""
+    from resolve_conflicts import merge_worklog
+    tmp = Path(tempfile.mkdtemp(prefix="pr-worklog-"))
+    wt = tmp / "wt"
+    try:
+        # 받을 곳까지 적는다 — main 만 받는 복제본(--single-branch·--depth)은 이름만 적으면 origin/<가지> 가 안 생김
+        got = run(["git", "fetch", "--quiet", "origin", *(f"+refs/heads/{b}:refs/remotes/origin/{b}" for b in ("main", pr.branch))],
+                  cwd=repo_dir)
+        if got.returncode != 0:
+            return "refused", f"원격 가지(main·{pr.branch})를 못 받음: {got.stderr.strip()[:200]}"
+        added = run(["git", "worktree", "add", "--detach", str(wt), f"origin/{pr.branch}"], cwd=repo_dir)
+        if added.returncode != 0:
+            return "refused", f"임시 작업 폴더를 못 만들었어요: {added.stderr.strip()[:200]}"
+        run(["git", "-c", f"user.name={me}", "-c", f"user.email={me}@example.invalid",
+             "merge", "--no-commit", "--no-ff", "origin/main"], cwd=wt)
+        unmerged = [f for f in run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=wt).stdout.splitlines() if f]
+        if not unmerged:
+            run(["git", "merge", "--abort"], cwd=wt)
+            return "refused", "로컬 병합에서 충돌 파일이 나오지 않음 — GitHub 계산이 늦은 것일 수 있어요"
+        inputs, err = _worklog_conflict_check(wt, unmerged)
+        if err:
+            run(["git", "merge", "--abort"], cwd=wt)
+            return "refused", err
+        if check_only:
+            run(["git", "merge", "--abort"], cwd=wt)
+            return "check_ok", ", ".join(unmerged)
+        for path, ours, theirs in inputs:
+            target = wt / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(merge_worklog(ours, theirs), encoding="utf-8", newline="\n")
+            if run(["git", "add", path], cwd=wt).returncode != 0:
+                run(["git", "merge", "--abort"], cwd=wt)
+                return "refused", f"git add 실패: {path}"
+        commit = run(["git", "-c", f"user.name={me}", "-c", f"user.email={me}@example.invalid",
+                      "commit", "-m", f"merge: main into {pr.branch} (resolve worklog append-only conflict)"], cwd=wt)
+        if commit.returncode != 0:
+            return "refused", f"충돌 해결 커밋 실패: {commit.stderr.strip()[:200]}"
+        new_sha = run(["git", "rev-parse", "HEAD"], cwd=wt).stdout.strip()
+        pushed = run(["git", "push", "origin", f"HEAD:{pr.branch}"], cwd=wt)
+        if pushed.returncode != 0:
+            return "refused", f"충돌 해결 커밋 푸시 실패: {pushed.stderr.strip()[:200]}"
+        return "resolved", new_sha
+    finally:
+        if wt.exists():
+            run(["git", "worktree", "remove", "--force", str(wt)], cwd=repo_dir)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def merge(api, pr: Pr, me: str, tasks: str, now: datetime, check_only: bool = False, repo_dir: Path = ROOT) -> int:
     why = merge_blockers(pr, me, tasks, now)
     ok, line = privacy_check(pr.files)
     if not ok:
         why.append(f"개인정보·비밀값 점검에 걸림({line})")
+    authors = ", ".join(sorted(pr.authors))
+    reviewers = ", ".join(sorted({r.reviewer for r in approvals(pr)})) or "없음(쉬운 일)"
+    other_why = [w for w in why if w != CONFLICT_MSG]
+    worklog_resolved_sha = ""
+    if CONFLICT_MSG in why and not other_why:
+        status, detail = try_resolve_worklog_conflict(pr, me, repo_dir, check_only=check_only)
+        if status == "check_ok":
+            print(f"✅ #{pr.number} 는 docs/worklog/*.md 줄 더하기 충돌만 있어 자동으로 풀고 합칠 수 있어요(확인만 함): {detail}")
+            return 0
+        if status == "resolved":
+            worklog_resolved_sha = detail
+            print(f"ℹ #{pr.number} 의 docs/worklog/*.md 줄 더하기 충돌을 자동으로 풀어 푸시했어요(새 커밋 {worklog_resolved_sha[:7]}).")
+            if any(r.reviewer == me for r in approvals(pr)):   # 검토한 사람이 합칠 때만 — 코드는 그대로라 같은 검토를 새 커밋에 이어 적는다
+                try:
+                    api.post(f"issues/{pr.number}/comments", body=f"[검토:{me}] 통과 — 일지 줄 충돌만 도구가 풀었고 나머지는 "
+                             f"검토한 {pr.head_sha[:7]} 에 main 을 합친 것 (커밋 {worklog_resolved_sha[:7]})")
+                except ApiError as e:
+                    print(f"⚠ 검토를 새 커밋에 이어 적지 못했어요({e}) — 합칠 때 다시 검토해 주세요.")
+            try:
+                fresh_item = api.get(f"pulls/{pr.number}")
+                fresh = load_pr(api, fresh_item)
+            except ApiError as e:
+                print(f"⚠ 새 커밋 상태를 못 읽어 합치지 않았어요({e}). 자동 검사(CI)가 새 커밋을 기다려야 하면 통과 뒤 다시 --merge 해 주세요.")
+                return 1
+            if fresh.head_sha != worklog_resolved_sha:   # GitHub 가 아직 앞 커밋의 검사 결과를 준다
+                fresh.ci = "pending"
+            if fresh.mergeable is False:
+                print(f"❌ 새 커밋({worklog_resolved_sha[:7]}) 뒤에도 충돌이 남았어요 — 직접 확인해 주세요.")
+                return 1
+            if fresh.ci == "failure":
+                print(f"❌ 새 커밋({worklog_resolved_sha[:7]})의 자동 검사(CI)가 실패했어요({fresh.ci_note}) — 고친 뒤 다시.")
+                return 1
+            if fresh.ci in ("pending", "none") or fresh.mergeable is None:
+                print(f"⏳ 자동 검사(CI)가 새 커밋({worklog_resolved_sha[:7]})을 기다려야 해요(CI: {fresh.ci}, mergeable: {fresh.mergeable}). "
+                      f"통과하면 다시 `python tools/pr_queue.py --merge {pr.number} --name {me}` 로 합쳐 주세요(검토한 사람이 아니면 재검토가 필요함).")
+                return 1
+            pr = fresh
+            why = []
+        else:
+            why.append(f"자동 해결 안 함 — {detail}")
     if why:
         print(f"❌ #{pr.number} 는 지금 합칠 수 없어요 — 아무것도 바꾸지 않았어요:")
         for w in why:
@@ -724,18 +863,18 @@ def merge(api, pr: Pr, me: str, tasks: str, now: datetime, check_only: bool = Fa
     if check_only:
         print(f"✅ #{pr.number} 는 합칠 수 있어요(확인만 함). 합치려면 --check 를 빼고 다시.")
         return 0
-    authors = ", ".join(sorted(pr.authors))
-    reviewers = ", ".join(sorted({r.reviewer for r in approvals(pr)})) or "없음(쉬운 일)"
-    title = f"merge: {pr.branch} (PR #{pr.number}, 작성 {authors}, 검토 {reviewers}, 합침 {me})"
+    suffix = " [일지 충돌 자동 해결]" if worklog_resolved_sha else ""
+    title = f"merge: {pr.branch} (PR #{pr.number}, 작성 {authors}, 검토 {reviewers}, 합침 {me}){suffix}"
+    merge_sha = worklog_resolved_sha or pr.head_sha
     try:
-        api.put(f"pulls/{pr.number}/merge", merge_method="merge", sha=pr.head_sha, commit_title=title)
+        api.put(f"pulls/{pr.number}/merge", merge_method="merge", sha=merge_sha, commit_title=title)
     except ApiError as e:
         print(f"❌ 합치기가 거절됐어요(그새 새 커밋이 올라왔거나 충돌일 수 있어요): {e}")
         return 1
     print(f"✅ #{pr.number} 를 합쳤어요.")
     print("남은 일(합친 사람이): 그 일(%s)이 TASKS 에서 아직 '열림' 이고 이 PR 로 일 전체가 끝났으면(작성자 일지가 'PR 올림'), "
           "표의 그 줄 상태만 '완료(<날짜> 합침)' 으로 고치는 작은 PR 을 올려요(PR 설명에 `작업자: %s`, 표 줄만 바꾸면 다른 작업자가 합칠 수 있음). "
-          "중간 단계('합칠 준비')면 그대로 두세요. 합친 기록은 합치기 커밋 제목과 PR 댓글에 남아 일지는 따로 안 써도 돼요. 브랜치는 지우지 않아요(교사 PC 가 정리)."
+          "중간 단계('합칠 준비')거나 묶음 쪽지(docs/bundles)의 일이면 그대로 두세요(쪽지 일은 도구가 합친 PR 로 끝난 것을 앎). 합친 기록은 합치기 커밋 제목과 PR 댓글에 남아 일지는 따로 안 써도 돼요. 브랜치는 지우지 않아요(교사 PC 가 정리)."
           % (task_number(pr.branch) or pr.branch, me))
     return 0
 

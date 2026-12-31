@@ -8,11 +8,11 @@
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -67,7 +67,18 @@ def test_find_ffmpeg_without_setting_uses_path_search(cfg):
 
 
 def test_find_ffmpeg_nothing_found_is_none():
-    assert ae.find_ffmpeg({}, which=lambda n: None) is None
+    assert ae.find_ffmpeg({}, which=lambda n: None, bundled=lambda: None) is None
+
+
+def test_find_ffmpeg_falls_back_to_bundled_only_after_path():
+    assert ae.find_ffmpeg({}, which=lambda n: None, bundled=lambda: "B/ffmpeg.exe") == "B/ffmpeg.exe"
+    assert ae.find_ffmpeg({}, which=lambda n: "/bin/ffmpeg", bundled=lambda: "B/ffmpeg.exe") == "/bin/ffmpeg"
+
+
+@pytest.mark.parametrize("module", [None, types.SimpleNamespace(get_ffmpeg_exe=lambda: (_ for _ in ()).throw(RuntimeError()))])
+def test_bundled_ffmpeg_missing_or_broken_is_none(monkeypatch, module):
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", module)     # None 이면 import 가 실패한다
+    assert ae.bundled_ffmpeg() is None
 
 
 # ── export_path · is_still_recording · build_command ──
@@ -131,7 +142,7 @@ def test_convert_never_touches_the_original(tmp_path):
 
 
 def test_convert_without_ffmpeg_gives_install_help(tmp_path):
-    with pytest.raises(ae.FfmpegMissing, match="winget install Gyan.FFmpeg"):
+    with pytest.raises(ae.FfmpegMissing, match="스스로 깔아요"):
         ae.convert(make_src(tmp_path), "mp3", None, runner=FakeRunner())
 
 
@@ -210,16 +221,16 @@ def test_same_file_requested_twice_at_once_is_converted_once(tmp_path):
 
 # ── 진짜 ffmpeg (있을 때만) ──
 
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg 가 PATH 에 없음")
+@pytest.mark.skipif(ae.find_ffmpeg({}) is None, reason="ffmpeg 가 없음")
 def test_real_ffmpeg_turns_a_small_webm_into_an_mp3(tmp_path):
     src = tmp_path / "2026-11-27" / "1교시_수학.webm"
     src.parent.mkdir()
-    made = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+    made = subprocess.run([ae.find_ffmpeg({}), "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
                            "-c:a", "libopus", str(src)], capture_output=True)
     assert made.returncode == 0, made.stderr
     old = time.time() - 3600
     os.utime(src, (old, old))
-    out = ae.convert(src, "mp3", shutil.which("ffmpeg"))
+    out = ae.convert(src, "mp3", ae.find_ffmpeg({}))
     data = out.read_bytes()
     assert out.name == "1교시_수학.mp3" and len(data) > 1000
     assert data[:3] == b"ID3" or data[0] == 0xFF                      # ID3 머리 또는 MP3 프레임

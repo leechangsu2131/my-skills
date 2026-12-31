@@ -624,7 +624,7 @@ class MinutesTests(unittest.TestCase):
             "[00:00:10] 말한 사람 1: 도서관은 8시 40분에 열면 어떨까요?\n"
             "[00:00:20] 말한 사람 1: 다른 의견 있으세요?\n"
             "[00:00:30] 말한 사람 1: 다음은 운동회 일정입니다.\n", encoding="utf-8")
-        answer = {"silent": [{"topic":"도서관 여는 시각 8시 40분", "proposal_quote":"도서관은 8시 40분에 열면 어떨까요?",
+        answer = {"silent": [{"topic":"도서관 여는 시각 8시 40분", "proposal_quote":"말한 사람 1: 도서관은 8시 40분에 열면 어떨까요?",
                              "question_quote":"다른 의견 있으세요?", "transition_quote":"다음은 운동회 일정입니다.",
                              "established_basis":"제안했고 다른 의견을 물었습니다.",
                              "not_established_basis":"확정하거나 찬성한다는 말은 확인되지 않았습니다.",
@@ -645,6 +645,47 @@ class MinutesTests(unittest.TestCase):
         minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
         result = (folder / "결정할 것.md").read_text(encoding="utf-8")
         self.assertIn("## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)\n- 없음", result)
+
+    def test_silent_source_row_gets_targeted_retry_when_general_split_omits_it(self):
+        folder = self.root / "silent-retry"
+        folder.mkdir()
+        (folder / "정리본.md").write_text(
+            "## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)\n- [00:00:10] 일정 제안\n", encoding="utf-8")
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 일정을 금요일로 제안합니다.\n"
+            "[00:00:20] 말한 사람 1: 다른 의견 있으세요?\n"
+            "[00:00:30] 말한 사람 1: 다음은 예산입니다.\n", encoding="utf-8")
+        calls = []
+        def answer(prompt, _engine):
+            calls.append(prompt)
+            if "후보 단계에서 '말없이 넘어간 것'" in prompt:
+                return json.dumps({"silent": [{"topic":"일정", "proposal_quote":"일정을 금요일로 제안합니다.",
+                    "question_quote":"다른 의견 있으세요?", "transition_quote":"다음은 예산입니다.",
+                    "established_basis":"제안과 의견 질문이 있었습니다.",
+                    "not_established_basis":"확정·찬성 발언은 없습니다.",
+                    "check_message":"일정은 이대로 정한 것으로 알고 진행해도 될까요?", "ids":[1]}]}, ensure_ascii=False)
+            return json.dumps({"discussion":[{"text":"일정 제안", "ids":[1]}]}, ensure_ascii=False)
+        minutes.ensure_decisions(folder, answer)
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertEqual(2, len(calls))
+        self.assertIn("### 일정 (00:00:10)", result)
+
+    def test_verified_silent_candidate_is_preserved_when_decision_model_omits_it(self):
+        folder = self.root / "silent-candidate-fallback"
+        folder.mkdir()
+        (folder / "정리본.md").write_text(
+            "## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)\n- [00:00:10] 일정\n", encoding="utf-8")
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 일정을 금요일로 제안합니다.\n"
+            "[00:00:20] 말한 사람 1: 다른 의견 있으세요?\n"
+            "[00:00:30] 말한 사람 1: 다음은 예산입니다.\n", encoding="utf-8")
+        candidate = {"kind":"말없이 넘어감", "content":"일정", "proposal_quote":"일정을 금요일로 제안합니다.",
+                     "question_quote":"다른 의견 있으세요?", "transition_quote":"다음은 예산입니다."}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps({"discussion":[{"text":"일정", "ids":[1]}]}, ensure_ascii=False),
+                                 silent_candidates=[candidate, {**candidate, "extract_pass":2}])
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("### 일정 (00:00:10)", result)
+        self.assertEqual(1, result.count("### 일정 (00:00:10)"))
 
     def test_unknown_minutes_section_bullet_is_numbered_and_preserved(self):
         folder = self.root / "unknown-section"

@@ -310,10 +310,10 @@ def test_delegate_from_pythonw_uses_python_and_hides_child_window(tmp_path: Path
     assert calls[0][1]["creationflags"] == getattr(minutes.subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
 
-def test_decisions_repairs_out_of_range_time_and_syncs_two_sections(tmp_path: Path):
+def test_decisions_repairs_time_missing_from_transcript_and_syncs_two_sections(tmp_path: Path):
     folder = tmp_path / "meeting"
     folder.mkdir()
-    (folder / "전사.txt").write_text("[00:01:00] 진행자가 월요일로 정했다.\n", encoding="utf-8")
+    (folder / "전사.txt").write_text("[00:01:00] 진행자가 월요일로 정했다.\n[00:10:00] 마친다.\n", encoding="utf-8")
     (folder / "정리본.md").write_text(
         "## 정한 것\n- 오래된 정리\n## 말없이 넘어간 것\n- 오래된 침묵\n## 남은 것\n- 유지\n", encoding="utf-8")
     titles = ("이미 정한 것", "말없이 넘어간 것 (사람마다 다르게 알 수 있음)", "뜻이 모인 것", "의견이 갈린 것",

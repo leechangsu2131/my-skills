@@ -58,6 +58,7 @@
 | 넣은 글이 다르게 읽힘 | 넣는 도중에 창을 건드림 | §1-3, 보내지 말고 멈춤 |
 | 끝난 답이 '답하는 중'으로 읽힘 | 가려진 창은 크롬이 안 그림 | `quiet_view` |
 | 크롬 계열 새 브라우저에서 도구 막대만 읽히고 본문이 비어 보임 | 본체가 `--force-renderer-accessibility` 없이 켜짐. 이 옵션은 본체가 처음 켜질 때만 먹는다 | `chrome_profiles.RENDER_FLAGS` 를 붙여 연다. 이미 켜져 있으면 닫지 말고 "창을 모두 닫고 다시"라고 알린다 (ISSUE-289) |
+| 예약 작업이 까만 창을 띄우거나 입력 초점을 뺏음 | `pythonw`에서 부른 자식 콘솔이 창을 만들거나, 앱 창을 화면 안에 연 것 | 예약은 `pythonw` + `CREATE_NO_WINDOW`; CDP 크롬은 `--window-position=-32000,-32000` 으로 작게 열고 `--disable-backgrounding-occluded-windows`·`--disable-renderer-backgrounding` 을 준다. 사람이 로그인할 때는 주 화면 작업 영역으로 되돌린다 (personal-knowledge-inbox ISSUE-018) |
 
 ## 고치는 법
 고쳐 쓴다. 새 화면에서 되거나 안 된 것은 §3 표에, 까닭을 알아낸 것은 §4 에. 자세한 경위는 그 스킬 ISSUES 에.

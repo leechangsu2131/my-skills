@@ -621,7 +621,8 @@ def send_vault_job(txt: Path, make_text, subject: str, why: str, new_why: str, f
 
     def call(*args) -> str:
         r = run([sys.executable, str(FOREMAN), *args], capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=420, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                errors="replace", timeout=420, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return (r.stdout or "") + (r.stderr or "")
 
     out = call("pick", *words, "--group", VAULT_GROUP)

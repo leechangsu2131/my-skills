@@ -931,7 +931,11 @@ def prep(st: dict, ask=None, log=print, clova=None, app_notes: bool = False) -> 
                 it["minutes_status"] = "완료"
                 it["minutes_path"] = str(folder)
                 it.pop("minutes_error", None)
-                _update_meeting_index(minutes_mod, folder, it)
+                try:
+                    _update_meeting_index(minutes_mod, folder, it)
+                except (OSError, UnicodeError) as index_error:
+                    # 목록 파일 문제는 완료된 정리 작업을 다시 돌릴 이유가 아니다.
+                    log(f"  회의 목록 갱신 실패(정리는 완료): {str(index_error)[:120]}")
                 log(f"  회의 정리 완료: {folder.name}")
             except Exception as exc:  # noqa: BLE001 — 회의 정리 실패가 prep 결과를 되돌리지 않게
                 it["minutes_attempts"] = int(it.get("minutes_attempts", 0)) + 1
@@ -967,6 +971,21 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
         return
     index = root / "회의 목록.md"
     entries: dict[str, tuple[str, str]] = {}
+    if index.is_file():
+        raw = index.read_bytes()
+        for encoding in ("utf-8-sig", "cp949"):
+            try:
+                previous = raw.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            previous = ""
+        for line in previous.splitlines():
+            match = re.match(r"- \[(.*?)\] (.*?) — (.*?) — (.*)$", line)
+            if match:
+                day, title, status, summary = match.groups()
+                entries[title] = (day, line)
     minutes_root = root / "minutes"
     folders = [p for p in minutes_root.iterdir() if p.is_dir()] if minutes_root.is_dir() else []
     if folder.is_dir() and folder not in folders:
@@ -976,12 +995,18 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
         hash_file = found / "source.sha256"
         digest = hash_file.read_text(encoding="utf-8").strip() if hash_file.is_file() else ""
         key = digest if re.fullmatch(r"[0-9a-f]{64}", digest) else found.name
+        entries.pop(found.name, None)
         decision_file = found / "결정할 것.md"
-        counts = {"모인 것": 0, "고를 것": 0, "확인할 것": 0}
+        counts = {"모인 것": 0, "고를 것": 0, "확인할 것": 0, "말없이 넘어간 것": 0}
         section = ""
         table_header_seen = False
         if decision_file.is_file():
-            for line in decision_file.read_text(encoding="utf-8").splitlines():
+            raw = decision_file.read_bytes()
+            try:
+                decision_text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                decision_text = raw.decode("cp949", "replace")
+            for line in decision_text.splitlines():
                 if line.startswith("## "):
                     section = line[3:].strip()
                     table_header_seen = False
@@ -995,6 +1020,8 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
                     elif section == "의견이 갈린 것": counts["고를 것"] += 1
                     elif section in {"이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"}:
                         counts["확인할 것"] += 1
+                    elif section.startswith("말없이 넘어간 것"):
+                        counts["말없이 넘어간 것"] += 1
         if found.resolve() == folder.resolve() and failure:
             status = f"멈춤 ({failure})" if stopped else "다음 21:00 에 이어서"
         elif (found / "정리본.md").is_file() and decision_file.is_file():
@@ -1002,7 +1029,8 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
         else:
             status = "다음 21:00 에 이어서"
         day = found.name[:10] if re.match(r"20\d{2}-\d{2}-\d{2}", found.name) else str(item.get("recorded") or "날짜 확인 필요")
-        summary = f"모인 것 {counts['모인 것']} · 고를 것 {counts['고를 것']} · 확인할 것 {counts['확인할 것']}"
+        summary = (f"모인 것 {counts['모인 것']} · 고를 것 {counts['고를 것']} · "
+                   f"확인할 것 {counts['확인할 것']} · 말없이 넘어간 것 {counts['말없이 넘어간 것']}")
         entries[key] = (day, f"- [{day}] {found.name} — {status} — {summary}")
     rows = [value[1] for _, value in sorted(entries.items(), key=lambda pair: pair[1][0], reverse=True)]
     index.write_text("# 회의 목록\n\n" + "\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")

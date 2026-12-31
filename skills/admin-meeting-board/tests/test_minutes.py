@@ -616,5 +616,49 @@ class MinutesTests(unittest.TestCase):
         self.assertIn("행사 일정", result)
         self.assertIn("정리본 번호 분류 1/1", (folder / "점검.md").read_text(encoding="utf-8"))
 
+    def test_silent_candidate_is_separate_and_quote_checked(self):
+        folder = self.root / "2026-12-30-말없이"
+        folder.mkdir()
+        (folder / "정리본.md").write_text("## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)\n- [00:00:10] 도서관 여는 시각 8시 40분\n", encoding="utf-8")
+        (folder / "전사.txt").write_text(
+            "[00:00:10] 말한 사람 1: 도서관은 8시 40분에 열면 어떨까요?\n"
+            "[00:00:20] 말한 사람 1: 다른 의견 있으세요?\n"
+            "[00:00:30] 말한 사람 1: 다음은 운동회 일정입니다.\n", encoding="utf-8")
+        answer = {"silent": [{"topic":"도서관 여는 시각 8시 40분", "proposal_quote":"도서관은 8시 40분에 열면 어떨까요?",
+                             "question_quote":"다른 의견 있으세요?", "transition_quote":"다음은 운동회 일정입니다.",
+                             "established_basis":"제안했고 다른 의견을 물었습니다.",
+                             "not_established_basis":"확정하거나 찬성한다는 말은 확인되지 않았습니다.",
+                             "check_message":"도서관은 8시 40분에 여는 것으로 정해진 것으로 알고 진행해도 될까요?", "ids":[1]}]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)", result)
+        self.assertIn("### 도서관 여는 시각 8시 40분 (00:00:10)", result)
+        self.assertIn("- 확인할 말: \"도서관은 8시 40분에 여는 것으로 정해진 것으로 알고 진행해도 될까요?\"", result)
+
+    def test_bad_silent_quote_is_not_rendered(self):
+        folder = self.root / "bad-silent"
+        folder.mkdir()
+        (folder / "정리본.md").write_text("## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)\n- 일정 제안\n", encoding="utf-8")
+        (folder / "전사.txt").write_text("[00:00:10] 말한 사람 1: 일정 제안입니다.\n", encoding="utf-8")
+        answer = {"silent": [{"topic":"일정", "proposal_quote":"일정 제안입니다.", "transition_quote":"없는 전환 문장",
+                             "check_message":"일정으로 진행해도 될까요?", "ids":[1]}]}
+        minutes.ensure_decisions(folder, lambda *_: json.dumps(answer, ensure_ascii=False))
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("## 말없이 넘어간 것 (사람마다 다르게 알 수 있음)\n- 없음", result)
+
+    def test_unknown_minutes_section_bullet_is_numbered_and_preserved(self):
+        folder = self.root / "unknown-section"
+        folder.mkdir()
+        (folder / "정리본.md").write_text("## 새 절 이름\n- [00:00:10] 이 줄도 분류 대상\n", encoding="utf-8")
+        (folder / "전사.txt").write_text("[00:00:10] 말한 사람 1: 이 줄도 분류 대상입니다.\n", encoding="utf-8")
+        prompts = []
+        def answer(prompt, _engine):
+            prompts.append(prompt)
+            return "{}"
+        minutes.ensure_decisions(folder, answer)
+        result = (folder / "결정할 것.md").read_text(encoding="utf-8")
+        self.assertIn("1. [새 절 이름]", prompts[0])
+        self.assertIn("이 줄도 분류 대상", result)
+
 if __name__ == "__main__":
     unittest.main()

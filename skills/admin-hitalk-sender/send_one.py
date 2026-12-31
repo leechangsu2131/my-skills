@@ -389,6 +389,33 @@ def fill(screen, name: str, body: str, again: bool = False) -> dict:
                 raise Blocked("body_differs", "글이 다 들어가지 않아 칸을 비웠습니다.")
             raise Blocked("body_differs", "칸의 글이 넣으려던 글과 다릅니다. 지우지 않았으니 하이톡에서 확인해 주세요.")
 
+    last_blocked = None
+
+    def send_ready() -> bool:
+        nonlocal last_blocked
+        try:
+            screen.send_control()
+            return True
+        except Blocked as e:
+            if e.code != "button_off":
+                raise
+            last_blocked = e
+            return False
+
+    try:
+        ready = wait_for(send_ready, WAIT_HEADER)
+    except Blocked:
+        if in_room(screen, title) and same_text(screen.draft() or "", body):
+            screen.clear_draft()
+            state_path().unlink(missing_ok=True)
+        raise
+    if not ready:
+        # 글을 넣은 뒤 보내기 단추가 안 켜지면 우리가 넣은 글은 되돌리고 filled 라고 하지 않는다.
+        if in_room(screen, title) and same_text(screen.draft() or "", body):
+            screen.clear_draft()
+            state_path().unlink(missing_ok=True)
+        raise last_blocked
+
     state = {"student": name, "to": title, "body": body, "key": key, "again": again,
              "at": datetime.now().isoformat(timespec="seconds")}
     state_path().write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
@@ -473,6 +500,16 @@ def candidate_ports() -> list[int]:
     return list(dict.fromkeys([9222, remote_port()]))
 
 
+def wake_tab(driver) -> None:
+    """가려진 탭에서 타이머·상태 갱신이 멈추지 않게 한다(탭을 앞으로 꺼내지 않음)."""
+    for method, params in (
+        ("Emulation.setFocusEmulationEnabled", {"enabled": True}),
+        ("Page.setWebLifecycleState", {"state": "active"}),
+    ):
+        with contextlib.suppress(Exception):
+            driver.execute_cdp_cmd(method, params)
+
+
 def open_screen() -> Screen:
     if hs.SELENIUM_IMPORT_ERROR is not None:
         raise Blocked("no_selenium", f'selenium이 없습니다: python -m pip install -r "{hs.REQUIREMENTS_PATH}"')
@@ -502,6 +539,7 @@ def open_screen() -> Screen:
                 continue
             if driver.current_window_handle != handle:
                 driver.switch_to.window(handle)
+            wake_tab(driver)
             return Screen(driver)
         except Blocked:
             raise

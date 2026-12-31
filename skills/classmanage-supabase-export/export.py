@@ -17,12 +17,25 @@ def get_supabase_data():
         print("❌ .env 설정 (SUPABASE_URL, SUPABASE_KEY)이 존재하지 않습니다.")
         return []
     
+    page_size = 1000
     headers = {'apikey': key, 'Authorization': f'Bearer {key}'}
-    res = requests.get(f'{url}/rest/v1/{table}?select=*', headers=headers)
-    if not res.ok:
-        print("❌ Failed to fetch data:", res.status_code, res.text)
-        return []
-    return res.json()
+    records = []
+    offset = 0
+    while True:
+        page_headers = {**headers, 'Range': f'{offset}-{offset + page_size - 1}'}
+        res = requests.get(
+            f'{url}/rest/v1/{table}?select=*&order=id.asc',
+            headers=page_headers,
+        )
+        if not res.ok:
+            raise RuntimeError(f"Supabase 조회 실패({res.status_code}); {len(records)}건만 읽혀 전체 자료로 돌려주지 않았습니다.")
+        page = res.json()
+        if not isinstance(page, list):
+            raise RuntimeError("Supabase 응답이 목록이 아니어서 조회를 멈췄습니다.")
+        records.extend(page)
+        if len(page) < page_size:
+            return records
+        offset += page_size
 
 def _split_name_text(text):
     """JSON 이 아닌 이름 글을 나눈다.

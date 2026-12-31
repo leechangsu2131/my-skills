@@ -17,7 +17,7 @@
 
 ## 📌 백로그
 
-_없음_
+- `fill_hwpx.py` 의 `para_text` 가 `<hp:fwSpace/>`·`<hp:lineBreak/>` 뒤 글을 놓치는 것 고치기(`itertext()`, 가짜 서식 시험 추가) — 지금은 요령으로만 피함(→ ISSUE-012)
 
 ## 🟢 해결됨
 

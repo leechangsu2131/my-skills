@@ -1006,22 +1006,38 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
                 decision_text = raw.decode("utf-8-sig")
             except UnicodeDecodeError:
                 decision_text = raw.decode("cp949", "replace")
-            for line in decision_text.splitlines():
+            decision_lines = decision_text.splitlines()
+            has_silent_headings = any(row.startswith("### ") for row in decision_lines)
+            has_disagreement_headings = any(row.startswith("**안건") for row in decision_lines)
+            has_consensus_table = any(row.startswith("|") for row in decision_lines)
+            for line in decision_lines:
                 if line.startswith("## "):
                     section = line[3:].strip()
                     table_header_seen = False
                 elif line.startswith("|"):
-                    if not table_header_seen or re.match(r"\|[-:\s|]+\|$", line):
-                        table_header_seen = True
+                    if re.match(r"\|[-:\s|]+\|$", line):
                         continue
-                    if section == "뜻이 모인 것": counts["모인 것"] += 1
-                elif line.startswith("- ") and line[2:].strip() != "없음":
-                    if section == "뜻이 모인 것": counts["모인 것"] += 1
-                    elif section == "의견이 갈린 것": counts["고를 것"] += 1
-                    elif section in {"이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것"}:
+                    if section.startswith("뜻이 모인 것"):
+                        if not table_header_seen:
+                            table_header_seen = True
+                            continue
+                        counts["모인 것"] += 1
+                elif line.startswith("- ") or re.match(r"^\d+\. ", line):
+                    content = line[2:] if line.startswith("- ") else re.sub(r"^\d+\. ", "", line)
+                    if content.strip().rstrip(".") == "없음":
+                        continue
+                    if section.startswith("뜻이 모인 것") and not has_consensus_table:
+                        counts["모인 것"] += 1
+                    elif section.startswith("의견이 갈린 것") and not has_disagreement_headings:
+                        counts["고를 것"] += 1
+                    elif section.startswith(("이야기만 나오고 안이 없는 것", "먼저 확인하면 결정이 쉬워지는 것")):
                         counts["확인할 것"] += 1
-                    elif section.startswith("말없이 넘어간 것"):
+                    elif section.startswith("말없이 넘어간 것") and not has_silent_headings:
                         counts["말없이 넘어간 것"] += 1
+                elif line.startswith("### ") and section.startswith("말없이 넘어간 것"):
+                    counts["말없이 넘어간 것"] += 1
+                elif line.startswith("**안건") and section.startswith("의견이 갈린 것"):
+                    counts["고를 것"] += 1
         if found.resolve() == folder.resolve() and failure:
             status = f"멈춤 ({failure})" if stopped else "다음 21:00 에 이어서"
         elif (found / "정리본.md").is_file() and decision_file.is_file():

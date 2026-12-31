@@ -44,6 +44,7 @@ python transcribe_file.py <녹음> --out <파일>
 ## 고칠 때
 
   - 예약 작업에서 Clova를 열 때는 창 자르기에 기대지 말고 `--window-position=-32000,-32000` 과 작은 크기를 주며, CDP 백그라운드 렌더링을 켠다. 사람이 로그인할 때는 `reveal()` 에서 기본 화면 작업 영역으로 옮긴다 (→ ISSUE-002).
+  - Chrome 복원 창이 부모를 화면 밖에 둔 뒤에도 보이면 `Default/Preferences` 의 `profile.exit_type` 이 `Crashed` 인지 확인한다. 전용 프로필이 닫혔을 때만 `Normal` 로 정리하고, 시작 중 소유 창도 옮긴다. `reveal()` 직전에는 창 감시를 멈춘다 (→ ISSUE-002).
 
 - 시험에서 `No module named 'imageio_ffmpeg'` 로 4개가 실패 → 터미널의 `python` 이 ffmpeg 없는 다른 파이썬 → 예약 실행이 쓰는 `C:\Python313\python.exe` 로 돌린다(→ ISSUE-001).
 - 전사 재시도는 파일명 대신 SHA-256→노트 ID·계정 번호 기록을 사용한다. 글자만 있는 옛 기록은 지원 계정 프로필에서 노트를 찾아 기록을 보강한다. 업로드 다음 동작보다 먼저 기록을 디스크에 쓴다.

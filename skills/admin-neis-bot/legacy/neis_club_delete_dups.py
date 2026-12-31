@@ -1,3 +1,9 @@
+"""2026-07-24 동아리 중복 삭제 과거 코드 보관본.
+
+실행 가능한 옛 코드는 문자열 안에만 보관한다. 이 파일을 실행해도 아무 작업도 하지 않는다.
+날짜와 기록 내용을 함께 확인하고 APPLY_NEIS 확인을 받는 대체 절차가 마련되기 전까지 사용하지 않는다.
+"""
+_ARCHIVED_SOURCE = r'''
 import io, sys, time, json
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -165,3 +171,5 @@ for attempt in range(30):
 print("DELETE RESULT:")
 print(json.dumps(delete_result, ensure_ascii=True, indent=2))
 driver.quit()
+
+'''

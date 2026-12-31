@@ -122,8 +122,58 @@ def test_get_supabase_data_keeps_tls_verification_enabled(monkeypatch):
 
     monkeypatch.setattr(export.requests, "get", fake_get)
     assert export.get_supabase_data() == [{"id": 1}]
-    assert captured["url"] == "https://example.invalid/rest/v1/fake_table?select=*"
+    assert captured["url"] == "https://example.invalid/rest/v1/fake_table?select=*&order=id.asc"
     assert captured.get("verify", True) is not False
+
+
+@pytest.mark.parametrize("count", [0, 1, 999, 1000, 1001, 2000])
+def test_get_supabase_data_reads_all_pages_in_stable_order(monkeypatch, count):
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
+    monkeypatch.setenv("SUPABASE_KEY", "fake-test-key")
+    monkeypatch.setenv("SUPABASE_TABLE_NAME", "fake_table")
+    monkeypatch.setattr(export, "load_env", lambda: None)
+    requested = []
+
+    class FakeResponse:
+        ok = True
+        def __init__(self, rows):
+            self.rows = rows
+        def json(self):
+            return self.rows
+
+    rows = [{"id": i} for i in range(count)]
+    def fake_get(url, **kwargs):
+        requested.append(kwargs["headers"]["Range"])
+        start = len(requested) * 1000 - 1000
+        return FakeResponse(rows[start:start + 1000])
+
+    monkeypatch.setattr(export.requests, "get", fake_get)
+    result = export.get_supabase_data()
+    assert result == rows
+    assert requested == [f"{start}-{start + 999}" for start in range(0, (count // 1000 + 1) * 1000, 1000)]
+
+
+def test_get_supabase_data_does_not_return_partial_results_on_later_failure(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
+    monkeypatch.setenv("SUPABASE_KEY", "fake-test-key")
+    monkeypatch.setenv("SUPABASE_TABLE_NAME", "fake_table")
+    monkeypatch.setattr(export, "load_env", lambda: None)
+    calls = 0
+
+    class FakeResponse:
+        def __init__(self, ok, rows):
+            self.ok, self.rows, self.status_code = ok, rows, 503
+        def json(self):
+            return self.rows
+
+    def fake_get(url, **kwargs):
+        nonlocal calls
+        calls += 1
+        return FakeResponse(calls == 1, [{"id": i} for i in range(1000)] if calls == 1 else [])
+
+    monkeypatch.setattr(export.requests, "get", fake_get)
+    with pytest.raises(RuntimeError, match="1000건만 읽혀 전체 자료로 돌려주지 않았습니다"):
+        export.get_supabase_data()
 
 
 def test_export_splits_multi_student_record_into_each_sheet(out_dir):

@@ -240,17 +240,11 @@ def process_detail_popup(driver, student_name: str) -> bool:
     });
     if (!pop) return false;
     
-    // 저장(btnUpdateSave) 버튼일 경우에만 콤보박스 세팅 트리거
+    // 접수 상태만 입력한다. 결석 구분은 화면에서 고른 값을 보존한다.
     if ("TARGET_BTN" === "btnUpdateSave") {
         var cmbAbeDclrScCd = pop.lookup("cmbAbeDclrScCd");
         var cmbEduActPrcsStsCd = pop.lookup("cmbEduActPrcsStsCd");
-        if (cmbAbeDclrScCd) {
-            cmbAbeDclrScCd.value = "01"; // 질병결석
-            cmbAbeDclrScCd.redraw();
-            try {
-                cmbAbeDclrScCd.dispatchEvent(new cpr.events.CValueChangeEvent("value-change", {newValue: "01"}));
-            } catch(e) {}
-        }
+        if (!cmbAbeDclrScCd || !cmbAbeDclrScCd.value) return {error: "absence category is blank"};
         if (cmbEduActPrcsStsCd) {
             cmbEduActPrcsStsCd.value = "02"; // 접수
             cmbEduActPrcsStsCd.redraw();
@@ -269,14 +263,75 @@ def process_detail_popup(driver, student_name: str) -> bool:
     """
     
     print("  -> [저장] 클릭...")
-    driver.execute_script(js_click.replace("TARGET_BTN", "btnUpdateSave"))
+    result = driver.execute_script(js_click.replace("TARGET_BTN", "btnUpdateSave"))
+    if isinstance(result, dict) and result.get("error"):
+        print(f"  [중단] {student_name}: 결석 구분이 비어 있어 접수하지 않습니다.")
+        driver.execute_script(js_click.replace("TARGET_BTN", "btnCancel"))
+        return False
+    if result is not True:
+        print(f"  [중단] {student_name}: 상세창이나 저장 단추를 확인하지 못해 접수하지 않았습니다.")
+        return False
     time.sleep(1.5)
     clean_popups(driver, duration_sec=3.0)
     
     print("  -> [닫기] 클릭...")
-    driver.execute_script(js_click.replace("TARGET_BTN", "btnCancel"))
+    closed = driver.execute_script(js_click.replace("TARGET_BTN", "btnCancel"))
     time.sleep(1.5)
-    return True
+    return closed is True
+
+
+def absence_category_display(category: dict) -> str:
+    """검토표에 구분 이름을 표시하고, 알 수 없으면 코드를 그대로 드러낸다."""
+    return str(category.get("label") or category.get("code") or "(빈칸)").strip()
+
+
+def inspect_absence_category(driver) -> dict:
+    """열린 상세창의 현재 선택을 읽고 저장하지 않은 채 닫는다."""
+    result = driver.execute_script("""
+    var pop = cpr.core.Platform.INSTANCE.getAllRunningAppInstances().find(function(ai) {
+        return ai && ai.app && ai.app.id === "edu/sa/eds/eaa/ae/eds_eaaae03_p01";
+    });
+    if (!pop) return {error: "detail popup not found"};
+    var combo = pop.lookup("cmbAbeDclrScCd");
+    if (!combo) return {error: "absence category control not found"};
+    var selected = combo.getSelectedItem ? combo.getSelectedItem() : null;
+    var category = {
+        code: combo.value || "",
+        label: (selected && (selected.label || selected.text)) || combo.displayText || combo.text || ""
+    };
+    var close = pop.lookup("btnCancel");
+    if (!close) return {error: "detail popup close control not found"};
+    close.click();
+    return category;
+    """)
+    if not isinstance(result, dict):
+        return {"error": "absence category could not be read"}
+    return result
+
+
+def inspect_absence_categories(driver, rows: list[dict]) -> tuple[list[dict], list[str]]:
+    """각 상세창을 열어 결석 구분만 읽고 저장 없이 닫는다."""
+    inspected = []
+    failures = []
+    for row in rows:
+        index = row.get("dsIndex")
+        name = row.get("stuFlnm") or f"행 {index}"
+        if not click_student_name(driver, index):
+            failures.append(name)
+            continue
+        category = inspect_absence_category(driver)
+        if category.get("error"):
+            failures.append(name)
+            continue
+        inspected.append({**row, "absenceCategory": category})
+    return inspected, failures
+
+
+def print_absence_category_table(rows: list[dict]) -> None:
+    print("\n=== 결석 구분 확인표 ===")
+    print("학생 | 결석 구분")
+    for row in rows:
+        print(f"{row.get('stuFlnm')} | {absence_category_display(row['absenceCategory'])}")
 
 
 # 3) 일괄 체크 및 승인요청
@@ -476,24 +531,51 @@ def run(args):
         print(f"  -> {r.get('stuFlnm')}")
         
     if args.dry_run:
+        category_rows, failures = inspect_absence_categories(driver, daegi)
+        print_absence_category_table(category_rows)
+        for row in category_rows:
+            if not row["absenceCategory"].get("code"):
+                failures.append(row.get("stuFlnm") or f"행 {row.get('dsIndex')}")
+        if failures:
+            print("[확인 필요] 결석 구분을 읽지 못했거나 빈칸인 대상: " + ", ".join(failures))
         print("\n(Dry-run) 실제 조작 없이 종료합니다.")
         return
         
     if not args.apply or args.confirm != "APPLY_NEIS":
         print("\n실반영하려면 --apply --confirm APPLY_NEIS 옵션이 필요합니다.")
         return
+
+    # 접수 전에 모든 상세창에서 현재 구분을 읽고 표로 보여 준다. 빈칸이나 읽기 실패가
+    # 하나라도 있으면 어떤 학생도 접수하지 않는다.
+    category_rows, failures = inspect_absence_categories(driver, daegi)
+    print_absence_category_table(category_rows)
+    if failures:
+        print("[중단] 결석 구분을 읽지 못한 대상이 있어 아무도 접수하지 않았습니다: " + ", ".join(failures))
+        return
+    missing = [row for row in category_rows if not row["absenceCategory"].get("code")]
+    if missing:
+        names = ", ".join(row.get("stuFlnm") or f"행 {row.get('dsIndex')}" for row in missing)
+        print(f"[중단] 결석 구분이 빈 대상이 있어 아무도 접수하지 않았습니다: {names}")
+        return
         
     # Step 3: 접수대기 건 접수 처리
     if daegi:
         print("\n=== [STEP 3] 접수대기 건 접수 처리 ===")
-        for r in daegi:
+        failed_students = []
+        for r in category_rows:
             name = r.get("stuFlnm")
             idx = r.get("dsIndex")
             print(f"\n  --- {name} (행 {idx}) 처리 ---")
             if click_student_name(driver, idx):
-                process_detail_popup(driver, name)
+                if not process_detail_popup(driver, name):
+                    failed_students.append(name)
             else:
                 print(f"  [오류] {name} 클릭 실패")
+                failed_students.append(name)
+
+        if failed_students:
+            print("[중단] 상세 처리에 실패한 대상이 있어 상신하지 않았습니다: " + ", ".join(failed_students))
+            return
                 
         # 재조회
         click_search(driver)

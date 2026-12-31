@@ -86,6 +86,27 @@ def chrome_exe() -> str:
     raise ClovaError("크롬을 못 찾았어요(.env PERSONAL_KNOWLEDGE_INBOX__CHROME 에 chrome.exe 경로).")
 
 
+def chrome_launch_args(quiet) -> list[str]:
+    """예약 실행은 처음부터 화면 밖에 두고, CDP 작업 중 가림으로 멈추지 않게 연다."""
+    args = ["--window-size=1100,850", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]
+    if quiet:
+        args.append("--window-position=-32000,-32000")
+    return args
+
+
+def reveal_window(quiet, hwnd: int) -> None:
+    """로그인용 창을 주 화면의 작업 영역 안에 놓고 앞으로 보인다."""
+    import win32api
+    import win32con
+    mon = win32api.GetMonitorInfo(win32api.MonitorFromPoint((0, 0), win32con.MONITOR_DEFAULTTOPRIMARY))
+    left, top, right, bottom = mon["Work"]
+    width, height = min(1100, right - left), min(850, bottom - top)
+    quiet.win32gui.SetWindowPos(hwnd, 0, left + max(0, (right - left - width) // 2),
+                                top + max(0, (bottom - top - height) // 2), width, height,
+                                quiet.win32con.SWP_NOACTIVATE | quiet.win32con.SWP_NOZORDER)
+    quiet.reveal(hwnd)
+
+
 def _up(port: int = PORT) -> bool:
     try:
         urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2)
@@ -158,21 +179,27 @@ class Clova:
         if not _up(self.port):
             self.profile.mkdir(parents=True, exist_ok=True)
             caught = quiet.catch(lambda h: bool(self.launched and _window_pid(h) == self.launched.pid), 30) if quiet else None
-            self.launched = subprocess.Popen([chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.port}",
-                                              f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
-                                              "--window-size=1280,1000", HOME])
+            args = [chrome_exe(), "--remote-debugging-address=127.0.0.1", f"--remote-debugging-port={self.port}",
+                    f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
+                    *chrome_launch_args(quiet)]
+            self.launched = subprocess.Popen([*args, HOME])
             end = time.time() + 30
             while not _up(self.port):
                 if time.time() > end:
                     raise ClovaError("전용 크롬이 뜨지 않았어요.")
                 time.sleep(1)
+            hwnd = self._hwnd(quiet) if quiet else 0
+            if hwnd:
+                quiet.win32gui.SetWindowPos(hwnd, 0, -32000, -32000, 1100, 850,
+                                            quiet.win32con.SWP_NOACTIVATE | quiet.win32con.SWP_NOZORDER)
             if caught:
                 caught.wait(2)
         tabs = [t for t in cdp_tab.list_tabs() if "clovanote.naver.com" in t.get("url", "") or "nid.naver.com" in t.get("url", "")]
         tab_id = tabs[0]["id"] if tabs else cdp_tab.Tab.new(HOME).target_id
         hwnd = self._hwnd(quiet) if quiet else 0
         if hwnd:
-            quiet.draw(hwnd)
+            quiet.win32gui.SetWindowPos(hwnd, 0, -32000, -32000, 1100, 850,
+                                        quiet.win32con.SWP_NOACTIVATE | quiet.win32con.SWP_NOZORDER)
         try:
             self.t = _Tab(tab_id, attach_timeout=6)
         except TimeoutError:   # 다른 탭 뒤에서 잠든 탭
@@ -216,7 +243,7 @@ class Clova:
         quiet = _quiet_window()
         hwnd = self._hwnd(quiet) if quiet else 0
         if hwnd:
-            quiet.reveal(hwnd)
+            reveal_window(quiet, hwnd)
 
     # ── 자동 로그인 ──
     def _type(self, selector: str, value: str) -> None:

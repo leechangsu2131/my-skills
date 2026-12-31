@@ -167,6 +167,19 @@ def apply_note(
     # ── 1. 파일 탐색 (old_stem 우선) ──────────────────────────────────────────
     src = find_note(vault, old_stem) or find_note(vault, stem)
 
+    if target_folder:
+        intended_dest = (vault / target_folder / f"{stem}.md").resolve()
+        if intended_dest.exists():
+            other_sources = [
+                p for p in vault.rglob(f"{old_stem}.md")
+                if p.resolve() != intended_dest
+                and not any(part in EXCLUDED_PARTS for part in p.parts)
+            ]
+            if other_sources:
+                result.update(status="ERROR_DEST_EXISTS", path=str(other_sources[0].relative_to(vault)),
+                              message=f"대상 파일이 이미 있어 덮어쓰지 않음: {intended_dest.relative_to(vault)}")
+                return result
+
     if src is None:
         # 볼트에 없음 → 새로 생성
         if not target_folder:
@@ -253,6 +266,10 @@ def apply_note(
     dest_dir = vault / target_folder if target_folder else src.parent
     dest = dest_dir / f"{stem}.md"    # 새 이름(이름변경 시 stem != src.stem)
     need_move = dest.resolve() != src.resolve()
+    if need_move and dest.exists():
+        result.update(status="ERROR_DEST_EXISTS", path=str(src.relative_to(vault)),
+                      message=f"대상 파일이 이미 있어 덮어쓰지 않음: {dest.relative_to(vault)}")
+        return result
 
     # ── 7. dry-run ────────────────────────────────────────────────────────────
     if dry_run:

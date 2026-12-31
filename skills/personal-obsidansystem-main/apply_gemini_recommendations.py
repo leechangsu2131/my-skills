@@ -30,6 +30,7 @@ from pkm_core import (
     update_links_for_note_change,
     write_frontmatter,
     DEFAULT_BACKUP_ROOT,
+    INDEX_SNAPSHOT_EXCLUDED_PARTS,
 )
 
 
@@ -48,6 +49,7 @@ HEADER_BUNDLE = "bundle_file"
 DEST_ACTIONS = {"10_NOTE 승격", "20_THINKING 승격", "30_SYSTEM 승격", "Inbox 보류"}
 ABSORB_ACTION = "기존 노트에 흡수"
 MANUAL_ACTIONS: set[str] = set()  # 흡수 기능이 자동화됨
+STATE_PROCESSED_STATUSES = {"applied", "planned", "manual"}
 VALID_ACTIONS = {
     "유지",
     "제목 수정 후 유지",
@@ -395,6 +397,23 @@ def write_note(path: Path, props: dict, blocks: list, body: str) -> None:
     path.write_text(write_frontmatter(props, blocks, body), encoding="utf-8")
 
 
+def write_note_without_overwrite(path: Path, props: dict, blocks: list, body: str) -> None:
+    """Write a destination note exclusively, then verify the exact contents."""
+    content = write_frontmatter(props, blocks, body)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    created = False
+    try:
+        with path.open("x", encoding="utf-8", newline="") as fp:
+            created = True
+            fp.write(content)
+        if read_text_file(path) != content:
+            raise OSError(f"written note verification failed: {path}")
+    except OSError:
+        if created:
+            path.unlink(missing_ok=True)
+        raise
+
+
 def absorb_into_target(
     vault_path: Path,
     source_path: Path,
@@ -411,13 +430,24 @@ def absorb_into_target(
         target_stem = target_name
 
     # Vault 전체에서 파일명으로 탐색
-    candidates = list(vault_path.rglob(f"{target_stem}.md"))
+    source_path = source_path.resolve()
+    candidates = [
+        p.resolve()
+        for p in vault_path.rglob(f"{target_stem}.md")
+        if p.resolve() != source_path
+        and not any(part in INDEX_SNAPSHOT_EXCLUDED_PARTS for part in p.relative_to(vault_path).parts)
+    ]
     if not candidates:
         return ApplyResult(
             source_path.name, "missing",
             f"흡수 대상 노트를 찾을 수 없음: {target_name}"
         )
-    target_path = candidates[0].resolve()
+    if len(candidates) > 1:
+        return ApplyResult(
+            str(source_path.relative_to(vault_path)), "ambiguous",
+            f"흡수 대상 노트가 여러 개라 멈춤: {target_name} ({len(candidates)}개)"
+        )
+    target_path = candidates[0]
 
     if dry_run:
         return ApplyResult(
@@ -547,41 +577,48 @@ def apply_recommendation(vault_path: Path, rec: Recommendation, dry_run: bool) -
     detail = rec.action or "유지"
     
     # 1. 이동 (이름 변경 포함)
+    cli_moved = destination_path.resolve() == original_note_path
     if destination_path.resolve() != original_note_path:
-        destination_path.parent.mkdir(parents=True, exist_ok=True)
         rel_src = original_note_path.relative_to(vault_path).as_posix()
         rel_dst = destination_path.relative_to(vault_path).as_posix()
         try:
-            subprocess.run(
+            destination_path.parent.mkdir(parents=True, exist_ok=True)
+            move_result = subprocess.run(
                 f'obsidian vault={vault_name} move path="{rel_src}" to="{rel_dst}"',
                 shell=True, check=True, cwd=cwd
             )
+            cli_moved = move_result.returncode == 0 and destination_path.exists() and not original_note_path.exists()
+        except (subprocess.CalledProcessError, OSError):
+            cli_moved = destination_path.exists() and not original_note_path.exists()
+        if cli_moved:
             detail += "; moved via cli"
-        except subprocess.CalledProcessError as e:
-            detail += f"; move failed: {e}"
-            # 이동에 실패하더라도 파일은 기존 경로에 있으므로 destination_path를 원상복구
-            destination_path = original_note_path
-            rel_dst = rel_src
 
-    rel_dst = destination_path.relative_to(vault_path).as_posix()
-
-    # 2. 프로퍼티 업데이트 (CLI 사용)
-    if rec.domain:
-        subprocess.run(f'obsidian vault={vault_name} property:set path="{rel_dst}" name=domain value="{rec.domain}"', shell=True, cwd=cwd)
-    if engine:
-        subprocess.run(f'obsidian vault={vault_name} property:set path="{rel_dst}" name=engine value="{engine}"', shell=True, cwd=cwd)
-    if topic_value is not None:
-        topic_str = str(topic_value).replace("'", '"')
-        subprocess.run(f'obsidian vault={vault_name} property:set path="{rel_dst}" name=topic value=\'{topic_str}\'', shell=True, cwd=cwd)
-    if rec.note_type:
-        subprocess.run(f'obsidian vault={vault_name} property:set path="{rel_dst}" name=type value="{rec.note_type}"', shell=True, cwd=cwd)
-
-    # 3. 본문에 링크 추가
-    if rec.links:
-        # 연결 후보 추가는 CLI의 append를 이용
-        links_text = "\\n\\n#### 🔗 연결 노트\\n" + "\\n".join(f"* [[{c.strip()}]]" for c in rec.links.replace("\\n", ",").split(",") if c.strip())
-        # append CLI 명령 실행
-        subprocess.run(f'obsidian vault={vault_name} append path="{rel_dst}" content="{links_text}"', shell=True, cwd=cwd)
+    if destination_path != original_note_path and not cli_moved:
+        if destination_path.exists():
+            return ApplyResult(
+                rec.source_path, "move_failed",
+                f"move did not complete and destination already exists: {destination_path.relative_to(vault_path).as_posix()}",
+                destination=original_note_path.relative_to(vault_path).as_posix(), fingerprint=rec.fingerprint,
+            )
+        try:
+            write_note_without_overwrite(destination_path, props, blocks, body)
+            original_note_path.unlink()
+            update_links_for_note_change(vault_path, original_note_path, destination_path)
+            detail += "; moved via verified file fallback"
+        except OSError as exc:
+            return ApplyResult(
+                rec.source_path, "move_failed",
+                f"move failed; original kept: {exc}",
+                destination=original_note_path.relative_to(vault_path).as_posix(), fingerprint=rec.fingerprint,
+            )
+    else:
+        try:
+            write_note(destination_path, props, blocks, body)
+        except OSError as exc:
+            return ApplyResult(
+                rec.source_path, "write_failed", f"note write failed: {exc}",
+                destination=original_note_path.relative_to(vault_path).as_posix(), fingerprint=rec.fingerprint,
+            )
 
     return ApplyResult(
         rec.source_path,
@@ -687,7 +724,7 @@ def main() -> int:
         result = apply_recommendation(vault_path, rec, dry_run=args.dry_run)
         results.append(result)
 
-        if result.status in {"applied", "planned", "manual"}:
+        if result.status in STATE_PROCESSED_STATUSES:
             state_entries[rec.source_path] = {
                 "fingerprint": rec.fingerprint,
                 "status": result.status,

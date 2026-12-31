@@ -1022,7 +1022,8 @@ def _update_meeting_index(minutes_mod, folder: Path, item: dict, failure: str = 
                         if not table_header_seen:
                             table_header_seen = True
                             continue
-                        counts["모인 것"] += 1
+                        if line.strip("| ").split("|")[0].strip().rstrip(".") != "없음":
+                            counts["모인 것"] += 1
                 elif line.startswith("- ") or re.match(r"^\d+\. ", line):
                     content = line[2:] if line.startswith("- ") else re.sub(r"^\d+\. ", "", line)
                     if content.strip().rstrip(".") == "없음":

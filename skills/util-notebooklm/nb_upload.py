@@ -449,6 +449,7 @@ def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dic
         return ((t && t.innerText) || '').trim().replace(/\\s+/g, ' ') === name;
       });
       if (cards.length !== 1) return null;
+      cards[0].scrollIntoView({block:'center', behavior:'instant'});  // 자료가 많으면 화면 밖이라 눌리지 않는다
       const r = cards[0].querySelector('[data-testid=\"source-item-more-button\"]')?.getBoundingClientRect();
       return r && r.width && r.height ? {x:r.left+r.width/2,y:r.top+r.height/2} : null;
     })(__SOURCE_NAME__)""".replace("__SOURCE_NAME__", json.dumps(name, ensure_ascii=False))

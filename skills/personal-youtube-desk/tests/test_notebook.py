@@ -816,3 +816,23 @@ def test_first_video_survives_the_play_all_button_that_shares_its_address():
         None,1,SimpleNamespace(read=lambda _h,reader,_d,seconds=4: reader()),SimpleNamespace(VALUE=1,read_controls=lambda _w: controls),
         SimpleNamespace(PatternId=SimpleNamespace(Scroll=1)),nb.yt.get_id,nb.yt.page_reader.playlist_total)
     assert [v["title"] for v in nb.yt.rows_from(links,texts)]==["맨 위 영상","다음 영상"]
+
+
+def test_topic_for_notes_playlist_and_keeps_other_playlists_unchanged():
+    assert nb.topic_for("LLM Wiki 석 달 써 보니 — 옵시디언 + 클로드", "노트,지식관리") == "AI 지식창고(LLM Wiki)"
+    assert nb.topic_for("노션 버리고 옵시디언 갈아탄 이유? 무료 플러그인", "노트,지식관리") == "옵시디언 쓰는 법·플러그인"
+    assert nb.topic_for("기업이 꼭 알아야 할 '온톨로지'의 모든 것", "노트,지식관리") == "RAG·검색·온톨로지"
+    assert nb.topic_for("시맨틱 검색으로 옵시디언 노트 잘 찾기 | QMD", "노트,지식관리") == "RAG·검색·온톨로지"
+    assert nb.topic_for("쏟아지는 일을 처리하는 검증된 프레임워크 | GTD", "노트,지식관리") == "기록·생각·공부법"
+    assert nb.topic_for("핵심만 쏙쏙 빼먹는 AI 독서법", "노트,지식관리") == "기록·생각·공부법"
+    assert nb.topic_for("천재처럼 생각하도록 뇌를 강제하라 | 리처드 파인만", "노트,지식관리") == "기록·생각·공부법"
+    assert nb.topic_for("클로드는 이렇게 쓰는 겁니다: 나만의 'AI 업무 시스템' 4단계 구축법", "노트,지식관리") == "AI 업무 시스템·에이전트"
+    assert nb.topic_for("[Full 버전] 데이터 분석 8시간 무료강의", "노트,지식관리") == "기타"
+    assert nb.topic_for("AI를 활용한 생활기록부 작성하기", "노트,지식관리") == "기타"
+    assert nb.topic_for("알 수 없는 제목", "노트,지식관리") == "기타"
+    # 투자·AI·코딩 결과는 그대로 유지
+    assert nb.topic_for("파이썬 자동화", "AI·코딩") == "AI 에이전트·자동화"
+    assert nb.topic_for("알 수 없는 제목", "AI·코딩") == "생성형 AI·모델"
+    assert nb.topic_for("(시황분석) 계속된 금리인상이 주가를 끌어내린다!!!", "투자") == "매일 시황"
+    assert nb.topic_for("옛날 시골집 지붕의 태양열 온수기", "투자") == "기타"
+

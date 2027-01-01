@@ -1274,7 +1274,10 @@ class Handler(self_update.Tracked, BaseHTTPRequestHandler):
                 return self._json(save_session(body))
             if url.path == "/api/attendance":
                 import attendance
-                return self._json(attendance.add(DATA / "attendance", ROSTER_PATH, body))
+                try:
+                    return self._json(attendance.add(DATA / "attendance", ROSTER_PATH, body))
+                except ValueError as exc:
+                    return self._json({"status": "error", "message": str(exc)}, 400)
             if url.path == "/api/phone-share/start":
                 try:
                     return self._json(phone_share_start())

@@ -2291,6 +2291,64 @@ def test_send_scene_note_prints_once_for_trial_and_real_send(tmp_path, monkeypat
     assert capsys.readouterr().out.count("⚠ 화면 일인데") == 1
 
 
+def test_wait_state_retries_and_preserves_previous_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(fm, "data_dir", lambda _skill: tmp_path)
+    path = tmp_path / "wait_seen.json"
+    path.write_text('{"older": "stamp"}', encoding="utf-8")
+    original = Path.read_text
+    calls = [0]
+
+    def read_text(target, *args, **kwargs):
+        if target == path and calls[0] < 2:
+            calls[0] += 1
+            raise PermissionError("brief lock")
+        return original(target, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(fm.time, "sleep", lambda _delay: None)
+    fm.mark_seen("new", "stamp")
+    assert fm._json_file("wait_seen.json")[1] == {"older": "stamp", "new": "stamp"}
+    fm.add_waited("worker", "stamp", 2)
+    fm.add_waited("worker", "stamp", 3)
+    assert fm._json_file("wait_spent.json")[1]["worker"]["min"] == 5
+    assert calls[0] == 2
+    monkeypatch.setattr(fm.os, "replace", lambda *_args: pytest.fail("같은 표시를 다시 저장했어요"))
+    fm.mark_seen("new", "stamp")
+
+
+def test_wait_state_unreadable_is_not_replaced_and_bad_json_is_preserved(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(fm, "data_dir", lambda _skill: tmp_path)
+    path = tmp_path / "wait_seen.json"
+    path.write_text('{"older": "stamp"}', encoding="utf-8")
+    before = path.read_bytes()
+    original = Path.read_text
+    clock = [0.0]
+
+    def unreadable(target, *args, **kwargs):
+        if target == path:
+            raise PermissionError("held")
+        return original(target, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    monkeypatch.setattr(fm.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(fm.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 4)))
+    fm.mark_seen("new", "stamp")
+    assert path.read_bytes() == before and "저장하지 못했어요" in capsys.readouterr().out
+
+    monkeypatch.setattr(Path, "read_text", original)
+    path.write_text("{partial", encoding="utf-8")
+    fm.mark_seen("new", "stamp")
+    broken = list(tmp_path.glob("wait_seen.json.broken-*"))
+    assert len(broken) == 1 and broken[0].read_text(encoding="utf-8") == "{partial"
+    assert fm._json_file("wait_seen.json")[1] == {"new": "stamp"}
+
+
+def test_wait_state_missing_file_starts_fresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(fm, "data_dir", lambda _skill: tmp_path)
+    fm.add_waited("worker", "stamp", 1)
+    assert fm._json_file("wait_spent.json")[1] == {"worker": {"stamp": "stamp", "min": 1}}
+
+
 @pytest.mark.parametrize("result, sent", [
     ("186 (x): 1분 동안 계속 사용 중이라 하지 않았습니다 — 다시 눌러 주세요", False),
     ("186 (x): 보냈는지 모름 — 그 창을 확인해 주세요", True),

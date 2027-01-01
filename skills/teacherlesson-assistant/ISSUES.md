@@ -4,6 +4,13 @@
 > 2026-11-25 날짜별 메모를 표준 양식(🔵 진행 중 / 📌 백로그 / 🟢 해결됨)으로 다시 엮음. 내용은 줄이지 않고 옮겼고, 번호는 정리 때 붙인 고유 번호이고(순서와 무관), 다른 스킬의 ISSUE 번호와 구분하려고 다른 스킬 것은 스킬 이름을 붙여 적었다.
 > 해결 과정의 날짜별 운영 기록(수업 흐름 만드는 순서 등)은 [WORKLOG.md](WORKLOG.md), 화면 기능·저장 위치는 [README.md](README.md).
 
+### ISSUE-229: 출결 기록을 못 읽었는데 새 기록으로 덮어씀 (2027-01-02)
+- **종류**: 동시 실행
+- **상태**: 🟢 고침 — 읽기 실패·깨진 JSON은 안내 오류로 반환. `os.replace` 저장 실패도 정해진 `ValueError`로 바꿔 기존 기록을 보존.
+- **시험**: `C:\Python313\python.exe -m pytest -q skills/teacherlesson-assistant/tests/test_attendance.py` 10개 통과. `node --check skills/teacherlesson-assistant/web/workspace_features.js` 통과. 읽기 오류는 목록 자리에 표시하고 다시 읽기를 제공; 저장 오류는 폼 메시지로 보이며 입력값은 그대로 남음.
+- **남은 것**: 브라우저에서 화면을 직접 열어 보는 확인은 안 함.
+- → 노하우: `docs/knowhow/shared-state-files.md`
+
 ### ISSUE-068: 신고를 수업 비서 밖에서도 — 나이스 등 지금 보는 창에서 (2026-12-29, 신고 `20261229-134527-report`·제안 `20261229-134620-idea`)
 - **상태**: 📌 시작 전 (적어만 둠)
 - **종류**: 신고 창

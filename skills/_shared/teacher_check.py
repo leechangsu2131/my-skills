@@ -17,8 +17,13 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 from datetime import datetime
 from pathlib import Path
 
@@ -51,12 +56,44 @@ def results_path() -> Path:
     return data_dir("teacher-checks") / "results.json"
 
 
-def load_results(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+def _load_results(path: Path, strict: bool = False) -> dict:
+    end = time.monotonic() + 3
+    while True:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            if time.monotonic() < end:
+                time.sleep(0.005 + (time.monotonic() % 0.02))
+                continue
+            try:
+                os.replace(path, path.with_name(f"{path.name}.broken-{time.strftime('%Y%m%d-%H%M%S')}"))
+            except OSError as exc:
+                if strict:
+                    raise OSError("깨진 교사 확인 결과를 보존하지 못했어요.") from exc
+                return {}
+            return {}
+        except OSError as exc:
+            if time.monotonic() >= end:
+                if strict:
+                    raise OSError("교사 확인 결과를 읽지 못했어요.") from exc
+                return {}
+            time.sleep(0.005 + (time.monotonic() % 0.02))
+            continue
+        if isinstance(data, dict):
+            return data
+        try:
+            os.replace(path, path.with_name(f"{path.name}.broken-{time.strftime('%Y%m%d-%H%M%S')}"))
+        except OSError as exc:
+            if strict:
+                raise OSError("깨진 교사 확인 결과를 보존하지 못했어요.") from exc
+            return {}
         return {}
+
+
+def load_results(path: Path) -> dict:
+    return _load_results(path)
 
 
 def code_rev(skill: str, root: Path = ROOT) -> str:
@@ -93,12 +130,51 @@ def run_check(name: str, check: dict, root: Path = ROOT) -> dict:
 
 
 def save_result(name: str, result: dict, path: Path) -> None:
-    data = load_results(path)
-    data[name] = result
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    with lock_path.open("a+b") as lock:
+        end = time.monotonic() + 3
+        while True:
+            try:
+                lock.seek(0, os.SEEK_END)
+                if lock.tell() == 0:
+                    lock.write(b"0"); lock.flush()
+                lock.seek(0)
+                if msvcrt:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= end:
+                    raise OSError("교사 확인 결과 잠금 실패") from exc
+                time.sleep(0.01 + (time.monotonic() % 0.02))
+        try:
+            data = _load_results(path, strict=True)
+            data[name] = result
+            fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+            tmp = Path(temp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(data, ensure_ascii=False, indent=1))
+                end = time.monotonic() + 3
+                while True:
+                    try:
+                        os.replace(tmp, path); break
+                    except PermissionError as exc:
+                        if time.monotonic() >= end:
+                            raise OSError("교사 확인 결과 저장 실패") from exc
+                        time.sleep(0.01 + (time.monotonic() % 0.02))
+            finally:
+                tmp.unlink(missing_ok=True)
+        finally:
+            lock.seek(0)
+            if msvcrt:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def note(result: dict | None) -> str:
@@ -150,9 +226,13 @@ class Runner:
                     return
                 self.known.pop(name, None)
                 result = run_check(name, check, self.root)
-                save_result(name, result, self.path)
             except Exception as exc:
                 result = {"state": "error", "passed": 0, "total": 0, "failed": [f"{type(exc).__name__}: {exc}"[:120]], "at": "", "rev": ""}
+            if result["state"] != "error":
+                try:
+                    save_result(name, result, self.path)
+                except OSError:
+                    pass   # 시험 결과는 화면에 남기고, 기록 파일 실패는 별도로 알린다.
             self.known[name] = result
         self.on_done(name, result)
 
@@ -162,7 +242,10 @@ def main(argv: list[str]) -> int:
     checks, path = find_checks(), results_path()
     if argv[:1] == ["run"] and len(argv) == 2 and argv[1] in checks:
         result = run_check(argv[1], checks[argv[1]])
-        save_result(argv[1], result, path)
+        try:
+            save_result(argv[1], result, path)
+        except OSError as exc:
+            print(f"⚠ 시험 결과를 저장하지 못했어요: {exc}", file=sys.stderr)
         print(note(result), *result["failed"], sep="\n  ")
         return 0 if result["state"] == "passed" else 1
     old = load_results(path)

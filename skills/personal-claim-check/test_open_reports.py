@@ -3,13 +3,25 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 import open_reports as reports
 
 
+class _FixedDay(date):
+    @classmethod
+    def today(cls):
+        return cls(2026, 12, 31)  # 시험 글(12월)이 늘 '최근 30일' 안이게 — 실제 날짜와 상관없이 같은 결과
+
+
 class ReportToolsTest(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(reports, "date", _FixedDay)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_date_parse_and_bad_date(self):
         self.assertEqual(reports._day("발행일 2026.12.30"), "2026-12-30")
         self.assertEqual(reports._day("2026-13-42"), "")

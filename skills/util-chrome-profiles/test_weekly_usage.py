@@ -1,6 +1,7 @@
 """주간 사용량 기록(ISSUE-292) — 임시 폴더만 쓴다."""
 import json
 from datetime import datetime
+from itertools import permutations
 
 import pytest
 
@@ -15,7 +16,6 @@ ME = "acct:a@x"
 @pytest.fixture(autouse=True)
 def _fresh_cache():
     wu._last_seen.clear()
-    wu._lower.clear()
     wu._unreadable.clear()
 
 
@@ -82,7 +82,7 @@ def test_stale_window_after_reset_is_ignored(tmp_path):
     assert wu.view(wu.load(path)["a"], NOW)["pct"] is None
 
 
-def test_same_value_is_not_rewritten_and_one_lower_read_is_ignored(tmp_path):
+def test_same_value_is_not_rewritten_and_lower_value_is_ignored(tmp_path):
     path = tmp_path / wu.FILE_NAME
     assert wu.record(path, "a", 77, None, NOW)
     before = path.read_bytes()
@@ -92,36 +92,30 @@ def test_same_value_is_not_rewritten_and_one_lower_read_is_ignored(tmp_path):
     assert wu.record(path, "a", 80, None, datetime(2027, 1, 1, 12))["pct"] == 80
 
 
-def test_wrong_high_value_is_replaced_after_two_lower_reads(tmp_path):
-    path = tmp_path / wu.FILE_NAME
-    wu.record(path, "a", 99, None, datetime(2027, 1, 1, 11))
-    assert wu.record(path, "a", 40, None, datetime(2027, 1, 2, 9)) is None
-    assert wu.record(path, "a", 40, None, datetime(2027, 1, 2, 9, 30)) is None   # 30분 '넘게'
-    entry = wu.record(path, "a", 41, None, datetime(2027, 1, 2, 9, 31))
-    assert (entry["pct"], entry["corrected_at"]) == (41, "2027-01-02T09:31")
-    assert wu.record(path, "a", 45, None, datetime(2027, 1, 2, 12))["corrected_at"] == "2027-01-02T09:31"
-    # 다른 PC 사본에 남은 옛 99% 는 되살아나지 않는다
-    (tmp_path / "weekly_usage-PC2.json").write_text(json.dumps(
-        {"a": {"pct": 99, "read_at": "2027-01-01T11:00", "reset": None}}), encoding="utf-8")
-    assert wu.load(path)["a"]["pct"] == 45
-
-
-def test_higher_read_between_keeps_the_high_value(tmp_path):
+def test_lower_value_never_replaces_high_in_same_week(tmp_path):
     path = tmp_path / wu.FILE_NAME
     wu.record(path, "a", 91, None, datetime(2027, 1, 1, 9))
-    for minute in (0, 20, 40):   # 옛 창(50)과 지금 창(91)이 번갈아 읽힘
-        assert wu.record(path, "a", 50, None, datetime(2027, 1, 1, 10, minute)) is None
-        assert wu.record(path, "a", 91, None, datetime(2027, 1, 1, 10, minute + 1)) is None
+    for hour in (10, 11, 20):   # 안 고쳐진 옛 창만 남아 여러 번 읽혀도
+        assert wu.record(path, "a", 50, None, datetime(2027, 1, 1, hour)) is None
     assert wu.load(path)["a"]["pct"] == 91
 
 
-def test_note_confirms_lower_value_despite_cache(tmp_path):
-    pauses = tmp_path / "pauses.json"
-    result = lambda pct: {"text": f"주간 한도의 {pct}%를 사용했습니다", "url": "claude.ai/chat/1"}
-    assert wu.note(pauses, ME, result(99), now=datetime(2027, 1, 1, 9))
-    for minute in (0, 11, 22):
-        assert wu.note(pauses, ME, result(40), now=datetime(2027, 1, 1, 10, minute)) is None
-    assert wu.note(pauses, ME, result(40), now=datetime(2027, 1, 1, 10, 33))["pct"] == 40
+@pytest.mark.parametrize("entries, want", [
+    ([(99, "2027-01-01T11:00"), (70, "2027-01-03T12:00"), (45, "2027-01-02T12:00")], 99),
+    ([(91, "2026-12-20T09:00"), (30, "2026-12-29T09:00"), (60, "2027-01-01T09:00")], 60),
+    ([(77, "2026-12-20T09:00"), (77, "2027-01-01T09:00"), (50, "2027-01-01T10:00")], 50),
+])
+def test_three_files_give_same_result_in_any_order(tmp_path, entries, want):
+    names = [wu.FILE_NAME, "weekly_usage-PC2.json", "weekly_usage-PC3.json"]
+    results = []
+    for i, order in enumerate(permutations(entries)):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        for name, (pct, read_at) in zip(names, order):
+            (folder / name).write_text(json.dumps({"a": {"pct": pct, "read_at": read_at, "reset": None}}), encoding="utf-8")
+        results.append(wu.load(folder / wu.FILE_NAME)["a"])
+    assert all(r == results[0] for r in results)
+    assert results[0]["pct"] == want
 
 
 @pytest.mark.parametrize("second_pct, second_at, want", [
@@ -157,10 +151,14 @@ def test_other_or_unknown_address_is_not_written(tmp_path, url):
     assert not (tmp_path / wu.FILE_NAME).exists()
 
 
-@pytest.mark.parametrize("key", ["Profile 1", "Default", "@other", "memo:1"])
+@pytest.mark.parametrize("key", ["Profile 1", "Default", "edge:Profile 1", "@other", "memo:1"])
 def test_profile_without_known_email_is_not_written(tmp_path, key):
     assert wu.note(tmp_path / "pauses.json", key, {"text": BAN, "url": "claude.ai/new"}) is None
     assert not (tmp_path / wu.FILE_NAME).exists()
+
+
+def test_edge_account_is_written(tmp_path):
+    assert wu.note(tmp_path / "pauses.json", "edge:acct:a@x", {"text": BAN, "url": "claude.ai/new"})["pct"] == 77
 
 
 def test_note_stores_numbers_only(tmp_path):

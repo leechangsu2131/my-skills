@@ -4,8 +4,7 @@
     「주간 한도의 77%를 사용했습니다」                 → 쓴 77%
     「주간 메시지 한도에 도달했습니다. 한도는 12월 27일 오전 10:00에 초기화됩니다.」 → 쓴 100%, 초기화 시각
 
-적는 곳: pauses.json 과 같은 공유 폴더의 weekly_usage.json — {계정 키: {pct, read_at, reset, corrected_at?}}. 대화 글은 안 적는다.
-corrected_at 은 잘못 적힌 높은 값을 낮춘 시각 — 다른 PC 사본의 옛 높은 값이 되살아나지 않게.
+적는 곳: pauses.json 과 같은 공유 폴더의 weekly_usage.json — {계정 키: {pct, read_at, reset}}. 대화 글은 안 적는다.
 reset 은 안내에서 **실제로 읽은** 시각만 적는다. 지난 뒤의 7일 뒤 시각은 볼 때마다 셈하고 '추정'으로 표시한다.
 
 보는 법: python weekly_usage.py <weekly_usage.json 경로>
@@ -16,6 +15,7 @@ import json
 import re
 import sys
 from datetime import datetime, timedelta
+from functools import reduce
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -26,8 +26,6 @@ FILE_NAME = "weekly_usage.json"
 WEEK = timedelta(days=7)
 SOON = timedelta(hours=48)
 MAX_AHEAD = timedelta(days=8)   # 주간 초기화는 7일 안 — 더 먼 날짜는 옛 안내가 다음 해로 넘어간 것
-CONFIRM_LOWER = timedelta(minutes=30)   # 같은 주에 더 낮은 값이 이만큼 떨어져 두 번 읽히면 앞 값이 틀린 것
-RECHECK = timedelta(minutes=10)   # 같은 글을 다시 읽어도 이 뒤에는 파일을 다시 본다(낮은 값 두 번째 확인)
 TAIL_CHARS, TAIL_LINES = 6000, 60   # 안내는 입력칸 근처에 뜬다. 화면 스레드에서 도니 끝부분만 본다
 
 # 줄 **전체**가 안내 꼴일 때만 읽는다. 대화 속 인용·설명은 앞뒤에 다른 말이 붙는다 — 애매하면 안 적는다
@@ -41,8 +39,7 @@ _LIMIT_LINE = re.compile(
     rf"\s*한도는\s*{_WHEN}에\s*초기화(?:됩니다|되며)\.?"
     r"(?:,?\s*또는\s*업그레이드하여\s*더\s*높은\s*한도를\s*이용하실\s*수\s*있습니다\.?)?")
 
-_last_seen: dict[tuple[str, str], tuple] = {}   # (경로, 계정) → (읽은 값, 파일을 본 시각)
-_lower: dict[tuple[str, str], tuple] = {}       # 같은 주에 더 낮은 값을 처음 읽음 → (적힌 값의 표지, 그 시각)
+_last_seen: dict[tuple[str, str], tuple] = {}   # 같은 값을 다시 읽으면 파일도 안 연다
 _unreadable: set[str] = set()                   # '못 읽음'을 이미 로그에 남긴 파일
 
 
@@ -101,25 +98,22 @@ def _same_week(older: dict, newer: dict) -> bool:
 
 def combine(a: dict | None, b: dict) -> dict:
     """두 기록을 하나로 — 적을 때와 두 PC 를 합칠 때 모두 이 규칙.
-    같은 주: 높은 값(같으면 먼저 읽은 것). 다만 낮은 쪽이 상대를 읽은 뒤에 '고친'(corrected_at) 값을 이어받았으면 낮은 쪽.
+    같은 주: 높은 값(같으면 먼저 읽은 것). 쓴 양은 줄지 않는다.
     다른 주: 새로 읽은 쪽. 다만 초기화 시각 없이 똑같은 % 면 열어 둔 옛 창으로 보고 앞 기록."""
     if not isinstance(a, dict) or not _time(a.get("read_at")):
         return b
-    older, newer = sorted((a, b), key=lambda e: _time(e["read_at"]))
+    older, newer = sorted((a, b), key=_order)
     if _same_week(older, newer):
-        if (newer.get("corrected_at") or "") > older["read_at"]:
-            win = newer
-        else:
-            win = newer if newer["pct"] > older["pct"] else older
+        win = newer if newer["pct"] > older["pct"] else older
     else:
         stale = newer["pct"] == older["pct"] and newer.get("reset") in (None, older.get("reset"))
         win = older if stale else newer
     resets = [e["reset"] for e in (older, newer) if _time(e.get("reset"))]
-    out = {"pct": win["pct"], "read_at": win["read_at"], "reset": max(resets) if resets else None}
-    fixed = [e["corrected_at"] for e in (older, newer) if e.get("corrected_at")]
-    if fixed:
-        out["corrected_at"] = max(fixed)
-    return out
+    return {"pct": win["pct"], "read_at": win["read_at"], "reset": max(resets) if resets else None}
+
+
+def _order(entry: dict) -> tuple:
+    return (_time(entry["read_at"]), entry["pct"], entry.get("reset") or "")
 
 
 def _read(path: Path) -> dict | None:
@@ -135,12 +129,13 @@ def _read(path: Path) -> dict | None:
 
 def load(path: Path) -> dict:
     """계정 키 → {pct, read_at, reset}. OneDrive 충돌 사본(weekly_usage-<PC>.json)도 합쳐 읽는다."""
-    out: dict = {}
-    for p in [path, *sorted(path.parent.glob(f"{path.stem}-*{path.suffix}"))]:
+    found: dict[str, list] = {}
+    for p in [path, *path.parent.glob(f"{path.stem}-*{path.suffix}")]:
         for key, entry in (_read(p) or {}).items():
             if isinstance(entry, dict) and _time(entry.get("read_at")) and isinstance(entry.get("pct"), int):
-                out[key] = combine(out.get(key), entry)
-    return out
+                found.setdefault(key, []).append(entry)
+    # 읽은 시각 순으로 접는다 — 파일이 셋 이상이어도 파일 순서와 상관없이 같은 결과
+    return {key: reduce(combine, sorted(entries, key=_order), None) for key, entries in found.items()}
 
 
 def record(path: Path, key: str, pct: int, reset: datetime | None = None, now: datetime | None = None) -> dict | None:
@@ -154,17 +149,6 @@ def record(path: Path, key: str, pct: int, reset: datetime | None = None, now: d
         old = None
     seen = {"pct": pct, "read_at": now.isoformat(timespec="minutes"),
             "reset": reset.isoformat(timespec="minutes") if reset else None}
-    slot = (str(path), key)
-    if old and pct < old["pct"] and _same_week(old, seen):
-        sig = (old["pct"], old["read_at"])
-        first = _lower.get(slot)
-        if not first or first[0] != sig:
-            _lower[slot] = (sig, now)
-            return None
-        if now - first[1] <= CONFIRM_LOWER:
-            return None
-        seen["corrected_at"] = seen["read_at"]
-    _lower.pop(slot, None)   # 높은 값이 다시 읽히면 낮은 값 확인은 처음부터
     entry = combine(old, seen)
     if entry == old:
         return None
@@ -184,9 +168,9 @@ def _is_claude(url) -> bool:
 
 def note(pause_path: Path, key: str, result: dict, log=None, now: datetime | None = None) -> dict | None:
     """매니저가 창 하나를 읽은 결과를 넘기는 자리. 새로 적었을 때만 기록을 돌려준다. 실패해도 매니저를 안 멈춘다.
-    key 는 'acct:이메일'만 — 이메일을 모르는 프로필은 폴더 이름이라 다른 PC 의 다른 계정과 섞인다."""
+    key 는 'acct:이메일'·'edge:acct:이메일'만 — 이메일을 모르는 프로필은 폴더 이름이라 다른 PC 의 다른 계정과 섞인다."""
     try:
-        if not str(key).startswith("acct:") or not _is_claude(result.get("url")):
+        if not str(key).startswith(("acct:", "edge:acct:")) or not _is_claude(result.get("url")):
             return None
         now = now or datetime.now()
         found = parse(result.get("text"), result.get("pause_line"), now)
@@ -194,7 +178,7 @@ def note(pause_path: Path, key: str, result: dict, log=None, now: datetime | Non
             return None
         path = Path(pause_path).with_name(FILE_NAME)
         last = _last_seen.get((str(path), key))
-        if last and last[0] == found and now - last[1] < RECHECK:
+        if last == found:
             return None
         if _read(path) is None:
             if str(path) not in _unreadable and log:
@@ -203,7 +187,7 @@ def note(pause_path: Path, key: str, result: dict, log=None, now: datetime | Non
             return None
         _unreadable.discard(str(path))
         entry = record(path, key, *found, now=now)
-        _last_seen[(str(path), key)] = (found, now)
+        _last_seen[(str(path), key)] = found
         return entry
     except (OSError, ValueError, TypeError, KeyError):
         return None   # 못 적으면 _last_seen 에 안 남아 다음 읽기에 다시 해 본다

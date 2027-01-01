@@ -688,6 +688,12 @@ def test_lines_appearing_one_by_one_are_one_slide(tmp_path):
 
 # ── 건너뛰라는 줄 · 구간 · --all ──────────────────────────────
 
+def test_words_about_skipping_are_not_skip_lines():
+    assert parsed("- 12:42 이 단계를 건너뛰면 생기는 문제 표\n- 13:00 사진을 찍지 않는 이유 그래프") == [
+        (762, "이 단계를 건너뛰면 생기는 문제 표"), (780, "사진을 찍지 않는 이유 그래프")]
+    assert parsed("05:00 표. 00:00~01:39 구간은 넘어가셔도 됩니다.") == [(300, "표")]
+
+
 def test_skip_lines_are_dropped_but_ad_charts_stay():
     text = """00:00~01:39는 예고편과 광고라 건너뛰셔도 됩니다.
 

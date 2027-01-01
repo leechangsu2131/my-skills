@@ -19,6 +19,7 @@
 - **이어받은 실제 확인·최종 시험(2027-01-01)**: 지정 노트북 `--check` 종료 0, 소스 1개, 공유 `제한됨`. 카드에는 `data-source-id`·`id`가 없고 제목 클릭은 본문 미리보기를 열지 않았다. 본문 끝, 교체, 나머지 업로드는 확인·실행하지 않았다. `C:\Python313\python.exe -m pytest skills/personal-youtube-desk/tests skills/util-notebooklm -q` — 209 passed, 5 subtests passed (35.08초). `python tools/build_catalog.py --check` 종료 코드 0, 기존 경고만.
 - → 노하우: SKILL.md '고칠 때'에 fetch/build/upload·이름 검사 규칙을 기록.
 
+- **이름 기반 교체(2027-01-01)**: `nb_upload.py` 에 이름이 정확히 하나인 소스 삭제만 남기고, `notebook.py upload` 는 해시 앞 6자를 붙인 임시 업로드 이름을 쓴다. 레거시 `올림.json` 이름:해시도 읽고 새 이름·옛 삭제 대상을 먼저 기록해 끊긴 실행을 잇는다. 전체 시험 213 passed, 3 subtests passed. 실제 첫 업로드는 새 소스가 추가되어 2개가 됐지만 `--check` 에서 옛·새 이름이 모두 깨진 문자로 읽혀 기대와 달랐다. 옛 소스는 삭제하지 않았고 나머지 묶음은 중단했다. 새 소스 이름 불일치의 원인은 확인하지 못함. 같은 이름 교체를 세 번 시도하다 막힌 뒤 이름을 다르게 올리는 방식으로 바꿨다.
 ### ISSUE-002: 최근 저장한 재생목록 영상 여러 편 점검 (2026-12-27)
 - **상태**: 🔵 진행 중
 - **종류**: 재생목록 정렬·점검 기록

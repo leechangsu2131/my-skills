@@ -427,53 +427,6 @@ def _source_name_count(snapshot: dict, name: str) -> int:
     return sum(1 for source in snapshot.get("sources", []) if source.strip() == name)
 
 
-def _named_source_identities(client: CDP, name: str) -> list[str]:
-    """업로드 전 카드의 고유 DOM 식별자를 기록해, 뒤에 추가된 카드와 구분한다."""
-    cards = client.js("""(name => [...document.querySelectorAll('.single-source-container')].filter(c => {
-      const t = c.querySelector('.source-title, [class*="source-title"]');
-      return ((t && t.innerText) || '').trim().replace(/\\s+/g, ' ') === name;
-    }).map(c => c.getAttribute('data-source-id') || c.getAttribute('id') || '').filter(Boolean))(""" + json.dumps(name, ensure_ascii=False) + ")") or []
-    return [str(value) for value in cards]
-
-
-def _source_text_key(value: str) -> str:
-    lines = []
-    for line in value.splitlines():
-        line = line.strip()
-        if not line or line == "---":
-            continue
-        line = re.sub(r"^#{1,6}\s+", "", line)
-        line = re.sub(r"^[-*]\s+", "", line)
-        lines.append(line)
-    return "\n".join(lines)
-
-
-def _source_body_matches(client: CDP, name: str, identity: str, expected: str) -> bool:
-    """소스 미리보기에서 새 파일 본문 전체를 읽을 수 있을 때만 True."""
-    rect = client.js("""((name, identity) => {
-      const c = [...document.querySelectorAll('.single-source-container')].find(c => {
-        const t = c.querySelector('.source-title, [class*="source-title"]');
-        return ((t && t.innerText) || '').trim().replace(/\\s+/g, ' ') === name &&
-          (c.getAttribute('data-source-id') || c.getAttribute('id') || '') === identity;
-      });
-      const e = c?.querySelector('.source-title, [class*="source-title"]');
-      const r = e?.getBoundingClientRect();
-      return r && r.width && r.height ? {x:r.left+r.width/2,y:r.top+r.height/2} : null;
-    })(""" + json.dumps(name, ensure_ascii=False) + "," + json.dumps(identity, ensure_ascii=False) + ")")
-    if not rect or not _click_visible_rect(client, """(() => __RECT__)()""".replace("__RECT__", json.dumps(rect))):
-        return False
-    expected_key = _source_text_key(expected)
-    if not expected_key:
-        return False
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        text = client.js("document.body?.innerText || ''") or ""
-        if expected_key in _source_text_key(text):
-            return True
-        time.sleep(0.5)
-    return False
-
-
 def _click_visible_rect(client: CDP, rect_expression: str) -> bool:
     client.call("Page.captureScreenshot", {"format": "png"})
     time.sleep(0.5)
@@ -485,28 +438,26 @@ def _click_visible_rect(client: CDP, rect_expression: str) -> bool:
     return True
 
 
-def _remove_one_named_source(client: CDP, name: str, expected_total: int, old_identity: str) -> dict:
-    """업로드 전에 기록한 옛 카드의 고유 ID만 제거하고 남은 이름을 다시 읽는다."""
+
+def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dict:
+    """Remove a source only when its exact name occurs once, then verify disappearance."""
+    if _source_name_count(_snapshot(client), name) != 1:
+        raise RuntimeError(f"Source {name!r} is not unique; nothing was removed.")
     menu_rect = """(name => {
-      const cards = [...document.querySelectorAll('.single-source-container')];
-      const matches = cards.filter(c => {
-        const t = c.querySelector('.source-title, [class*="source-title"]');
-        return ((t && t.innerText) || '').trim().replace(/\\s+/g, ' ') === name &&
-          (c.getAttribute('data-source-id') || c.getAttribute('id') || '') === __OLD_ID__;
+      const cards = [...document.querySelectorAll('.single-source-container')].filter(c => {
+        const t = c.querySelector('.source-title, [class*=\"source-title\"]');
+        return ((t && t.innerText) || '').trim().replace(/\\s+/g, ' ') === name;
       });
-      if (matches.length !== 1) return null;
-      const r = matches[0].querySelector('[data-testid="source-item-more-button"]')?.getBoundingClientRect();
+      if (cards.length !== 1) return null;
+      const r = cards[0].querySelector('[data-testid=\"source-item-more-button\"]')?.getBoundingClientRect();
       return r && r.width && r.height ? {x:r.left+r.width/2,y:r.top+r.height/2} : null;
-    })(__SOURCE_NAME__)"""
-    menu_rect = menu_rect.replace("__OLD_ID__", json.dumps(old_identity, ensure_ascii=False)).replace(
-        "__SOURCE_NAME__", json.dumps(name, ensure_ascii=False)
-    )
+    })(__SOURCE_NAME__)""".replace("__SOURCE_NAME__", json.dumps(name, ensure_ascii=False))
     if not _click_visible_rect(client, menu_rect):
-        raise RuntimeError(f"옛 소스 '{name}'를 정확히 골라 제거할 수 없어 남겼습니다.")
+        raise RuntimeError(f"Could not select the unique source {name!r}.")
     time.sleep(0.25)
-    remove_rect = """(() => {const e=document.querySelector('[data-testid="source-item-remove"]');const r=e?.getBoundingClientRect();return r&&r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null})()"""
+    remove_rect = """(() => {const e=document.querySelector('[data-testid=\"source-item-remove\"]');const r=e?.getBoundingClientRect();return r&&r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null})()"""
     if not _click_visible_rect(client, remove_rect):
-        raise RuntimeError(f"옛 소스 '{name}' 삭제 항목을 찾지 못해 남겼습니다.")
+        raise RuntimeError(f"Could not find the remove action for {name!r}.")
     native_dialog = False
     try:
         client.call("Page.handleJavaScriptDialog", {"accept": True}, timeout=2)
@@ -516,26 +467,24 @@ def _remove_one_named_source(client: CDP, name: str, expected_total: int, old_id
     if not native_dialog:
         confirm_click = """(() => {
           const d = [...document.querySelectorAll('mat-dialog-container')].find(e =>
-            (e.innerText||'').includes(__SOURCE_NAME__) && (e.innerText||'').includes('영구적으로 삭제')
+            (e.innerText||'').includes(__SOURCE_NAME__) && (e.innerText||'').includes('\\uC601\uAD6C\uC801\uC73C\uB85C \uC0AD\uC81C')
           );
-          const b = d && [...d.querySelectorAll('button')].find(e => (e.innerText||'').trim() === '삭제');
+          const b = d && [...d.querySelectorAll('button')].find(e => (e.innerText||'').trim() === '\uC0AD\uC81C');
           if (!b) return false; b.click(); return true;
         })()""".replace("__SOURCE_NAME__", json.dumps(name, ensure_ascii=False))
         confirmed = False
         for _ in range(10):
-            confirmed = bool(client.js(confirm_click))
-            if confirmed:
+            if client.js(confirm_click):
+                confirmed = True
                 break
             time.sleep(0.2)
         if not confirmed:
-            raise RuntimeError(f"옛 소스 '{name}' 삭제 확인 단추를 못 눌러 남겼습니다.")
-    # let the removal save before refreshing; reloading directly after the modal click can
-    # cancel the in-flight request in a hidden tab.
+            raise RuntimeError(f"Could not confirm deletion of {name!r}.")
     time.sleep(3)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         snap = _snapshot(client)
-        if len(snap["sources"]) == expected_total and _source_name_count(snap, name) == 1 and snap["spinners"] == 0:
+        if len(snap["sources"]) == expected_total and _source_name_count(snap, name) == 0 and snap["spinners"] == 0:
             return snap
         time.sleep(1)
     client.call("Page.reload")
@@ -544,10 +493,10 @@ def _remove_one_named_source(client: CDP, name: str, expected_total: int, old_id
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         snap = _snapshot(client)
-        if len(snap["sources"]) == expected_total and _source_name_count(snap, name) == 1 and snap["spinners"] == 0:
+        if len(snap["sources"]) == expected_total and _source_name_count(snap, name) == 0 and snap["spinners"] == 0:
             return snap
         time.sleep(1)
-    raise RuntimeError(f"옛 소스 '{name}' 제거 뒤 읽기 확인이 안 되어 중단했습니다.")
+    raise RuntimeError(f"Removal of {name!r} was not confirmed.")
 
 
 def _create_notebook(client: CDP, title: str) -> str:
@@ -624,11 +573,15 @@ def run(args: argparse.Namespace) -> int:
     duplicate_names = sorted({path.name for path in files if sum(1 for other in files if other.name == path.name) > 1})
     if duplicate_names:
         raise RuntimeError("올릴 파일 이름이 서로 겹칩니다: " + ", ".join(duplicate_names))
-    if not args.check:
-        if not files or any(not path.is_file() for path in files):
-            raise RuntimeError("올릴 파일 경로를 확인해 주세요.")
-    elif files:
-        raise RuntimeError("--check 는 파일을 받지 않습니다.")
+    delete_source = getattr(args, "delete_source", None)
+    if args.check:
+        if files or delete_source:
+            raise RuntimeError("--check does not accept files or a delete name.")
+    elif delete_source:
+        if files:
+            raise RuntimeError("--delete-source does not accept upload files.")
+    elif not files or any(not path.is_file() for path in files):
+        raise RuntimeError("Check the upload file paths.")
 
     chosen: tuple[int, str, CDP] | None = None
     open_ports = []
@@ -685,6 +638,19 @@ def run(args: argparse.Namespace) -> int:
             raise RuntimeError(f"열린 노트북 제목('{snap['title']}')이 요청한 이름('{args.title}')과 다릅니다.")
         if not _share_is_restricted(client):
             raise RuntimeError("노트북 공유가 '제한됨'이 아니어서 멈췄습니다.")
+        if getattr(args, "delete_source", None):
+            name = args.delete_source
+            if snap["spinners"]:
+                raise RuntimeError("Source processing is still active; nothing was removed.")
+            count = _source_name_count(snap, name)
+            if count == 0:
+                print(f"Source is already absent: {name}")
+                return 0
+            if count != 1:
+                raise RuntimeError(f"Source {name!r} appears {count} times; nothing was removed.")
+            _remove_one_named_source(client, name, len(snap["sources"]) - 1)
+            print(f"Removed and verified one source: {name}")
+            return 0
         if args.check:
             if snap["spinners"]:
                 raise RuntimeError(f"읽기 확인 실패: 소스 {len(snap['sources'])}개, 진행 중 {snap['spinners']}개")
@@ -708,47 +674,11 @@ def run(args: argparse.Namespace) -> int:
             )
             return 0
         before_count = len(snap["sources"])
-        existing = set(snap["sources"])
-        collisions = [path.name for path in files if any(path.name == s or path.name in s for s in existing)]
-        replace = bool(getattr(args, "replace", False))
-        replace_names = [path.name for path in files if _source_name_count(snap, path.name)] if replace else []
-        if replace:
-            multiple_old = [name for name in replace_names if _source_name_count(snap, name) != 1]
-            if multiple_old:
-                raise RuntimeError("같은 이름의 기존 소스가 하나가 아니어서 바꾸지 않습니다: " + ", ".join(multiple_old))
-            old_identities = {name: _named_source_identities(client, name) for name in replace_names}
-            unidentified = [name for name, ids in old_identities.items() if len(ids) != 1 or len(set(ids)) != 1]
-            if unidentified:
-                raise RuntimeError("기존 소스 카드를 고유하게 가릴 수 없어 아무것도 지우지 않습니다: " + ", ".join(unidentified))
-        unsafe = [name for name in collisions if name not in replace_names]
-        if unsafe:
-            raise RuntimeError("같은 이름의 소스가 이미 있습니다: " + ", ".join(unsafe))
+        collisions = [path.name for path in files if _source_name_count(snap, path.name)]
+        if collisions:
+            raise RuntimeError("A source with this exact name already exists: " + ", ".join(collisions))
         _click_upload_and_set_files(client, files)
         after_snap = _wait_sources(client, [path.name for path in files], expected_total=before_count + len(files))
-        if replace:
-            # 소스 총수 증가와 각 요청 이름의 중복을 모두 읽은 뒤에만 옛 소스를 건드린다.
-            for path in files:
-                old_count = _source_name_count(snap, path.name)
-                now_count = _source_name_count(after_snap, path.name)
-                if old_count and now_count < old_count + 1:
-                    raise RuntimeError(f"새 소스 '{path.name}' 읽힘을 확인하지 못해 옛것을 남겼습니다.")
-                if now_count < 1:
-                    raise RuntimeError(f"새 소스 '{path.name}'가 목록에 없어 옛것을 남겼습니다.")
-            for path in files:
-                if _source_name_count(snap, path.name):
-                    identities = _named_source_identities(client, path.name)
-                    old_identity = old_identities[path.name][0]
-                    new_identities = [value for value in identities if value != old_identity]
-                    if len(new_identities) != 1:
-                        raise RuntimeError(f"새 소스 '{path.name}' 카드를 정확히 하나 고르지 못해 두 소스 모두 남겼습니다.")
-                    expected_text = path.read_text(encoding="utf-8")
-                    if not _source_body_matches(client, path.name, new_identities[0], expected_text):
-                        raise RuntimeError(f"새 소스 '{path.name}' 본문 전체가 파일과 같은지 확인하지 못해 옛 소스를 남겼습니다.")
-                    after_snap = _remove_one_named_source(client, path.name, len(after_snap["sources"]) - 1, old_identities[path.name][0])
-                    remaining_ids = _named_source_identities(client, path.name)
-                    if remaining_ids != new_identities or not _source_body_matches(client, path.name, remaining_ids[0], expected_text):
-                        raise RuntimeError(f"'{path.name}' 교체 뒤 남은 본문이 파일과 같은지 확인하지 못했습니다.")
-        # 새 노트북은 파일을 다 읽은 뒤 제목이 자동으로 바뀔 수 있으므로 다시 확인·지정한다.
         _ensure_title_after_upload(client, args.title)
         if not _share_is_restricted(client):
             raise RuntimeError("업로드 뒤 공유 상태가 '제한됨'이 아니어서 중단했습니다.")
@@ -771,7 +701,7 @@ def main() -> int:
     parser.add_argument("--create", action="store_true", help="노트북이 없을 때만 새로 만든다")
     parser.add_argument("--check", action="store_true", help="실제 노트북을 읽기만 확인")
     parser.add_argument("--expect-sources", type=int, default=None, help="--check 때 기대하는 소스 개수(없으면 개수만 알림)")
-    parser.add_argument("--replace", action="store_true", help="같은 이름의 새 소스를 읽힘 확인한 뒤에만 기존 소스 하나를 제거")
+    parser.add_argument("--delete-source", help="remove one source only when exactly one source has this exact name")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     try:

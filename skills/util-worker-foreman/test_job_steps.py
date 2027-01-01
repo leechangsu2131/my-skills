@@ -1,6 +1,7 @@
 import json
 import subprocess
-from datetime import datetime, timezone
+import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import job_steps as js
@@ -70,16 +71,16 @@ def test_new_test_file_is_copied_to_main_and_environment_failure_is_env(tmp_path
     (work/"new_test.py").write_text("from pathlib import Path\nassert Path('app.py').read_text() == \"print('after')\\n\"\n",encoding="utf-8")
     git(work,"add","."); git(work,"commit","-m","new test"); git(work,"push","-u","origin","task/T113-new")
     sha=git(work,"rev-parse","HEAD")
-    got=obj.run_tests({"test":["C:/Python313/python.exe","new_test.py"],"test_files":["new_test.py"],"fails_on_main":True},sha,"task/T113-new")
+    got=obj.run_tests({"test":[sys.executable,"new_test.py"],"test_files":["new_test.py"],"fails_on_main":True},sha,"task/T113-new")
     assert got[0]=="ok"
-    env=obj.run_tests({"test":["C:/Python313/python.exe","-c","import absent_jobsteps_package"],"test_files":["new_test.py"],"fails_on_main":True},sha,"task/T113-new")
+    env=obj.run_tests({"test":[sys.executable,"-c","import absent_jobsteps_package"],"test_files":["new_test.py"],"fails_on_main":True},sha,"task/T113-new")
     assert env[0]=="env"
 
 
 def test_fetch_branch_has_no_destination_ref(tmp_path, monkeypatch):
     work=repo(tmp_path); obj=minimal(tmp_path,work); calls=[]; original=js.git
     monkeypatch.setattr(js,"git",lambda path,*args,**kw:(calls.append(args),original(path,*args,**kw))[1])
-    obj.run_tests({"test":["C:/Python313/python.exe","app.py"]},git(work,"rev-parse","HEAD"),"task/T113-x")
+    obj.run_tests({"test":[sys.executable,"app.py"]},git(work,"rev-parse","HEAD"),"task/T113-x")
     assert ("fetch","origin","refs/heads/task/T113-x") in calls
 
 
@@ -87,7 +88,8 @@ def test_worker_reply_uses_real_who_text_and_message_time():
     obj=object.__new__(js.Runner); obj.clock=lambda:datetime.now().timestamp(); obj.repo=Path(".")
     obj.ho=type("HO",(),{"card_by_worker":staticmethod(lambda *a:{"hwnd":7})})
     obj.fm=type("FM",(),{"is_busy":staticmethod(lambda c:False),"message_time":staticmethod(js.fm.message_time),"call":staticmethod(lambda *a:{"messages":[{"who":"Claude","text":"끝났습니다 오후 5:26"}]})})
-    sent=(datetime.now().replace(hour=17,minute=20,second=0,microsecond=0).astimezone()).isoformat()
+    reply_at=js.fm.message_time("끝났습니다 오후 5:26",datetime.now().astimezone())
+    sent=(reply_at-timedelta(minutes=6)).isoformat()
     assert obj.worker_done_after_send({"worker":"165"},{"last_send":sent},{})
 
 
@@ -159,7 +161,7 @@ def test_retry_same_sha_waits_for_finished_answer_and_ten_minutes():
 def test_runner_full_retry_flow(tmp_path):
     work=repo(tmp_path); folder=tmp_path/"flow"; folder.mkdir(); (folder/"T113.md").write_text("first prompt",encoding="utf-8")
     test_code="from pathlib import Path\nassert Path('app.py').read_text().startswith(\"print('after')\")\n"
-    job={"tid":"T113","worker":"165","subject":"task","prompt_file":"T113.md","allow":["app.py","new_test.py"],"test":["C:/Python313/python.exe","new_test.py"],"test_files":["new_test.py"],"fails_on_main":True}
+    job={"tid":"T113","worker":"165","subject":"task","prompt_file":"T113.md","allow":["app.py","new_test.py"],"test":[sys.executable,"new_test.py"],"test_files":["new_test.py"],"fails_on_main":True}
     (folder/"jobs.json").write_text(json.dumps({"group":"test","parallel":1,"gap_seconds":0,"poll_seconds":0,"jobs":[job]}),encoding="utf-8")
     stage=[0]
     class Manager:

@@ -70,11 +70,11 @@ def test_unreadable_or_corrupt_day_is_not_replaced(tmp_path, monkeypatch):
     monkeypatch.setattr(attendance.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(attendance.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 0.3)))
     body = {"date": "2026-11-30", "student_name": "학생A", "kind": "지각"}
-    with pytest.raises(ValueError, match="오늘 출결 기록을 읽지 못했어요"):
+    with pytest.raises(ValueError, match="출결 기록을 읽지 못했어요"):
         attendance.add(data, roster, body)
     assert path.read_text(encoding="utf-8") == original
     clock[0] = 10
-    with pytest.raises(ValueError, match="오늘 출결 기록을 읽지 못했어요"):
+    with pytest.raises(ValueError, match="출결 기록을 읽지 못했어요"):
         attendance.get(data, roster, "2026-11-30")
 
 

@@ -50,11 +50,11 @@ def _read(path: Path) -> list[dict]:
             return []
         except (OSError, ValueError) as exc:
             if time.monotonic() >= end:
-                raise ValueError("오늘 출결 기록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.") from exc
+                raise ValueError("출결 기록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.") from exc
             time.sleep(0.005 + (time.monotonic() % 0.02))
             continue
         if not isinstance(value, list):
-            raise ValueError("오늘 출결 기록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.")
+            raise ValueError("출결 기록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.")
         return value
 
 

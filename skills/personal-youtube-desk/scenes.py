@@ -1,6 +1,6 @@
-"""영상 장면 캡처 — AI 답에서 시각을 뽑아 그래프·표가 나온 장면을 찍는다 (T303, ISSUE-005).
+"""영상 장면 캡처 — AI 답에서 시각을 뽑아 그래프·표가 나온 장면을 찍는다 (T303·T309, ISSUE-005).
 
-`yt.py scenes <주소|id> (--from <글 파일> | --clip | 시각…)` · `--keep "1,3b,5"`
+`yt.py scenes <주소|id> (--from <글 파일> | --clip | 시각… | --all)` · `--keep "1,3-2b,5"`
 부품은 cv2·numpy 만 쓴다. 영상 받기·폴더 찾기는 yt.py 것을 인자(yt)로 받아 쓴다.
 """
 from __future__ import annotations
@@ -25,6 +25,18 @@ SAME_CHANGED = 0.08     # 달라진 화소 비율이 이 아래이고
 SAME_EDGES = 0.30       # 어긋난 윤곽 비율이 이 아래면 같은 장면
 SURE_MIN = 0.30         # 그래프지만 이 아래면 '확인 필요'
 HOLD_SEC = 3            # 물은 시각 뒤 이만큼 더 떠 있는 장면을 '말과 함께·뒤에 나온 장면'으로 본다
+LIVE_MAX = 0.45         # 글·선이 있는 칸 가운데 움직이는 칸이 이보다 많으면 사람 화면(점수·얼굴로는 안 갈린다)
+MOVED_PIXELS = 0.02     # 한 칸에서 달라진 화소가 이보다 많으면 '움직이는 칸'
+GRID = (12, 6)          # 움직임·같은 장을 볼 칸 수(가로, 세로)
+SAME_BLOCKS = 0.08      # 안 움직이는 칸 가운데 어긋난 칸이 이 아래면 같은 슬라이드
+PEOPLE_RUN = 3          # 이만큼 잇달아 움직여야 '되풀이되는 사람 화면'의 본보기
+FROZEN_MAX = 6          # 이보다 짧게 멈춘 장만 사람 화면 본보기와 견준다
+BACK_DIFF = 12          # 작은 그림(coarse)의 평균 밝기 차가 이 아래면 '같은 배경'
+BACK_APART = 5          # 같은 배경이 이보다 오래 떨어져 다시 나오면 한 번 더 나온 것
+BACK_TIMES = 3          # 영상에서 이만큼 되풀이되고
+BACK_LIVE = 0.22        # 그 장들의 움직임 가운데값이 이 이상이면 발표자(잰 값: 슬라이드 95% 0.17, 발표자 가운데 0.38)
+SCAN_FULL_MAX = 300     # 작은 화질이 없을 때 이보다 짧은 영상은 큰 것을 바로 훑는다
+GAP_MIN = 30            # --all: 이보다 길게 슬라이드가 없으면 「슬라이드 없음」으로 적는다
 CROP = (0.06, 0.70)     # 점수를 볼 세로 범위 — 위 제목 띠와 아래 자막·속보 띠는 뺀다
 SCORE_WIDTH = 960       # 점수를 잴 가로 크기(더 줄이면 작은 눈금 글자가 사라진다)
 
@@ -56,6 +68,19 @@ def _seconds(value: str) -> int:
     for bit in bits:
         total = total * 60 + bit
     return total
+
+
+SKIP_RE = re.compile(  # 찍지 말라는 말만. '건너뛰면 생기는 문제' 같은 설명은 남긴다
+    r"건너\s*뛰(?:셔|세요|시면|시길|어도|면\s*(?:됩|돼|됨|되))|(?:넘기|넘어가)셔도"
+    r"|(?:캡처|찍)(?:할|하실|을|으실)?\s*(?:필요|것)[은는이가]?\s*없"
+    r"|(?:찍|캡처하)지\s*(?:마|않(?:아도|으셔))"
+)
+SKIP_WORDS = re.compile(r"예고편?|광고|협찬|인트로|오프닝|부분|구간|화면|영상|입니다|이며|이라|과|와|및|은|는|[\s·,/()~\-]")
+
+
+def _skip_desc(desc: str) -> bool:
+    """'예고편과 광고' 처럼 설명이 예고편·광고뿐인 줄. '광고 매출 추이'는 남긴다."""
+    return bool(re.search(r"예고편|광고", desc)) and not SKIP_WORDS.sub("", desc)
 
 
 def _times(line: str) -> list[re.Match]:
@@ -115,6 +140,12 @@ def _paren_after(line: str, pos: int) -> str | None:
     return line[start:]
 
 
+def _end(m: re.Match) -> int | None:
+    """구간의 끝 시각. 시각 하나거나 끝이 앞서면 None."""
+    end = _seconds(m["end"]) if m["end"] else 0
+    return end if end > _seconds(m["start"]) else None
+
+
 def _line_items(line: str) -> list[dict]:
     line = _strip_marker(line)
     found = _times(line)
@@ -145,7 +176,8 @@ def _line_items(line: str) -> list[dict]:
                 tail = re.sub(r"[(（\[]\s*$", "", tail.rstrip())
             desc = _clean(tail) or _clean(head)
         around = before[-6:] + after[:6] if len(found) > 1 else line
-        items.append({"seconds": _seconds(m["start"]), "desc": desc, "star": any(c in around for c in STARS)})
+        items.append({"seconds": _seconds(m["start"]), "end": _end(m), "desc": desc,
+                      "star": any(c in around for c in STARS)})
     return items
 
 
@@ -175,15 +207,24 @@ def _row_items(cells: list[str]) -> list[dict]:
     order = list(range(first + 1, len(cells))) + list(range(first - 1, -1, -1))
     desc = own if len(own) > 3 else next((useful(i) for i in order if useful(i)), "")
     star = any(s in c for c in cells for s in STARS)
-    return [{"seconds": _seconds(m["start"]), "desc": desc, "star": star} for i in time_cells for m in _times(cells[i])]
+    return [{"seconds": _seconds(m["start"]), "end": _end(m), "desc": desc, "star": star}
+            for i in time_cells for m in _times(cells[i])]
 
 
 def parse_scene_text(text: str) -> list[dict]:
-    """AI 답 전체 → [{seconds, desc, star}] (시각 순, 같은 시각은 하나, 설명은 긴 쪽)."""
+    """AI 답 전체 → [{seconds, end, desc, star}] (시각 순, 같은 시각은 하나, 설명은 긴 쪽).
+
+    「건너뛰셔도」처럼 찍지 말라는 문장과 설명이 예고편·광고뿐인 시각은 뺀다.
+    """
     lines = [_plain(x) for x in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
     found: dict[int, dict] = {}
     for n, line in enumerate(lines):
         stripped = line.strip()
+        if SKIP_RE.search(stripped):  # 표 줄은 통째로, 글은 그 문장만
+            if "\t" in stripped or stripped.startswith("|"):
+                continue
+            line = " ".join(x for x in re.split(r"(?<=[.!?。])\s+", stripped) if not SKIP_RE.search(x))
+            stripped = line.strip()
         if "\t" in stripped:
             items = _row_items(stripped.split("\t"))
         elif stripped.startswith("|"):
@@ -195,11 +236,14 @@ def parse_scene_text(text: str) -> list[dict]:
             if following and not _times(following) and not following.strip().startswith(("|", "#")):
                 items[0]["desc"] = _clean(_strip_marker(following))
         for item in items:
+            if _skip_desc(item["desc"]):
+                continue
             old = found.get(item["seconds"])
             if old is None:
                 found[item["seconds"]] = item
             else:
                 old["star"] = old["star"] or item["star"]
+                old["end"] = max(old["end"] or 0, item["end"] or 0) or None
                 if len(item["desc"]) > len(old["desc"]):
                     old["desc"] = item["desc"]
     return [found[k] for k in sorted(found)]
@@ -329,6 +373,243 @@ def _same_scene(a, b) -> bool:
     return miss / total < SAME_EDGES
 
 
+def _features(frame) -> dict:
+    """움직임·같은 장을 볼 작은 그림: 회색, 윤곽, 글·선이 있는 칸."""
+    import cv2
+    import numpy as np
+
+    height = max(1, round(frame.shape[0] * 480 / frame.shape[1]))
+    small = cv2.resize(frame, (480, height), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(small[int(height * CROP[0]): int(height * CROP[1])], cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray, 25, 60)
+    return {"gray": gray, "edges": edges, "content": _cells(edges > 0) > 0.01,
+            "coarse": cv2.resize(gray, (48, 20), interpolation=cv2.INTER_AREA).astype(np.int16)}
+
+
+def _cells(mask):
+    """참/거짓 그림 → 칸마다 참의 비율."""
+    import cv2
+    import numpy as np
+
+    return cv2.resize(mask.astype(np.float32), GRID, interpolation=cv2.INTER_AREA)
+
+
+def _motion(a: dict, b: dict) -> tuple[float, object]:
+    """(글·선이 있는 칸 가운데 움직인 칸의 비율, 움직인 칸)."""
+    import cv2
+    import numpy as np
+
+    moved = _cells(cv2.absdiff(a["gray"], b["gray"]) > 20) > MOVED_PIXELS
+    content = a["content"] | b["content"]
+    total = int(np.count_nonzero(content))
+    return (float(np.count_nonzero(moved & content)) / total if total >= 2 else 0.0), moved
+
+
+def _live(feats: list[dict], i: int) -> tuple[float, object]:
+    """앞뒤 장 가운데 덜 움직인 쪽 — 화면이 바뀌는 자리(컷)를 움직임으로 치지 않는다."""
+    import numpy as np
+
+    near = [_motion(feats[i], feats[j]) for j in (i - 1, i + 1) if 0 <= j < len(feats)]
+    return min(near, key=lambda x: x[0]) if near else (0.0, np.zeros(GRID[::-1], bool))
+
+
+def _differing(a: dict, b: dict, skip) -> tuple[int, int]:
+    """skip(움직이는 칸)을 빼고 (윤곽이 어긋난 칸 수, 견준 칸 수)."""
+    import cv2
+    import numpy as np
+
+    kernel = np.ones((3, 3), np.uint8)
+    ea, eb = a["edges"] > 0, b["edges"] > 0
+    miss = (ea & (cv2.dilate(b["edges"], kernel) == 0)) | (eb & (cv2.dilate(a["edges"], kernel) == 0))
+    used = (a["content"] | b["content"]) & ~skip
+    wrong = used & (_cells(miss) > 0.25 * np.maximum(_cells(ea | eb), 0.01))
+    return int(np.count_nonzero(wrong)), int(np.count_nonzero(used))
+
+
+def _same_slide(a: dict, b: dict, skip) -> bool:
+    import numpy as np
+
+    wrong, used = _differing(a, b, skip)
+    if used < 4:
+        return float(np.mean(np.abs(a["coarse"] - b["coarse"]))) < 6
+    return wrong / used < SAME_BLOCKS
+
+
+def _built_on(old: dict, new: dict, skip) -> bool:
+    """old 의 글·선이 new 에 거의 다 남아 있으면 True(한 줄씩 나타나는 슬라이드)."""
+    import cv2
+    import numpy as np
+
+    kernel = np.ones((3, 3), np.uint8)
+    keep = cv2.resize((~skip).astype(np.uint8), old["edges"].shape[::-1], interpolation=cv2.INTER_NEAREST) > 0
+    mine = (old["edges"] > 0) & keep
+    total = np.count_nonzero(mine)
+    return total > 100 and np.count_nonzero(mine & (cv2.dilate(new["edges"], kernel) == 0)) / total < 0.05
+
+
+def _is_person_screen(run: dict, people: list[tuple[dict, object]]) -> bool:
+    """잠깐 멈춘 장이, 영상에서 되풀이되는 '움직이는 사람 화면'의 배경과 같으면 사람 화면."""
+    import numpy as np
+
+    if run["count"] > FROZEN_MAX:
+        return False
+    hits = 0
+    for feat, moved in people:
+        if float(np.mean(np.abs(run["feat"]["coarse"] - feat["coarse"]))) >= 14:
+            continue
+        wrong, used = _differing(run["feat"], feat, moved | run["moved"])
+        hits += used >= 2 and wrong / used < SAME_BLOCKS
+        if hits >= 3:
+            return True
+    return False
+
+
+class Backdrop:
+    """영상 전체에서 되풀이되는 '움직이는 배경' = 앉아서 말하는 발표자.
+
+    얌전한 발표자는 한 장의 움직임(LIVE_MAX)으로는 안 갈린다. 같은 배경의 장을 영상 전체에서 모아
+    여러 번 되풀이되는지와 그 장들이 대체로 움직이는지를 함께 본다. 오래 띄운 슬라이드는 한 번만
+    나오고, 여러 번 돌아오는 슬라이드는 움직이지 않아 남는다.
+    """
+
+    def __init__(self, seen: list[tuple[float, object, float]]):  # (시각, coarse, 움직임)
+        import numpy as np
+
+        self.at = np.array([x[0] for x in seen], float)
+        self.coarse = np.array([x[1] for x in seen], np.int16)
+        self.live = np.array([x[2] for x in seen], float)
+
+    def is_person(self, coarse) -> bool:
+        import numpy as np
+
+        if not len(self.at):
+            return False
+        same = np.abs(self.coarse - coarse).mean(axis=(1, 2)) < BACK_DIFF
+        at = self.at[same]
+        if not len(at) or 1 + np.count_nonzero(np.diff(at) > BACK_APART) < BACK_TIMES:
+            return False
+        return float(np.median(self.live[same])) >= BACK_LIVE
+
+
+def with_motion(frames):
+    """(시각, 장면) → (시각, 장면, 특징, 움직임, 움직인 칸). 움직임은 앞뒤 장 가운데 덜 움직인 쪽."""
+    def measured(at, frame, feat, neighbours):
+        ratio, moved = min((_motion(feat, other) for other in neighbours), key=lambda x: x[0],
+                           default=(0.0, feat["content"] & False))
+        return at, frame, feat, ratio, moved
+
+    waiting, before = None, None
+    for at, frame in frames:
+        feat = _features(frame)
+        if waiting:
+            yield measured(*waiting, [f for f in (before, feat) if f is not None])
+            before = waiting[2]
+        waiting = (at, frame, feat)
+    if waiting:
+        yield measured(*waiting, [before] if before is not None else [])
+
+
+def scan_backdrop(frames) -> Backdrop:
+    return Backdrop([(at, feat["coarse"], ratio) for at, _, feat, ratio, _ in with_motion(frames)])
+
+
+def read_frames(cap, start: float, end: float | None = None, step: float = 1):
+    """start~end 초를 step 간격으로 (시각, 장면). 한 번만 건너뛰고 차례로 읽는다."""
+    import cv2
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    position, n = round(start * fps), 0
+    cap.set(cv2.CAP_PROP_POS_FRAMES, position)
+    while True:
+        at = start + n * step
+        index, n = round(at * fps), n + 1
+        if (end is not None and at > end) or (total and index >= total):
+            return
+        while position < index:
+            if not cap.grab():
+                return
+            position += 1
+        ok, frame = cap.read()
+        position += 1
+        if not ok or frame is None:
+            return
+        yield index / fps, frame
+
+
+def find_slides(frames, backdrop: Backdrop | None = None) -> tuple[list[dict], list[tuple[float, float]]]:
+    """(시각, 장면) 흐름에서 서로 다른 슬라이드를 모두.
+
+    ([{at, frame, score, moved}] 나온 순서, [(처음, 끝)] 슬라이드가 떠 있던 때). 장면은 흐름으로 받아
+    슬라이드 대표 장만 들고 있는다(긴 영상). 같은 슬라이드가 여러 번 나오면 가장 오래 떠 있던 때를 쓴다
+    — 예고편에서 스친 장은 본편과 하나가 된다. backdrop 은 영상 전체에서 잰 배경(없으면 받은 장들로 만든다).
+    """
+    runs, people, streak, run, seen = [], [], [], None, []
+
+    def close():
+        nonlocal run
+        if run and run["count"] >= 2:
+            run["score"] = frame_score(run["frame"])
+            if run["score"] >= GRAPH_MIN:
+                runs.append(run)
+        run = None
+
+    def handle(at, frame, feat, ratio, moved):
+        nonlocal run, streak
+        if ratio > LIVE_MAX:  # 사람이 움직이거나 화면이 바뀌는 중
+            close()
+            streak.append((feat, moved))
+            if len(streak) == PEOPLE_RUN:
+                people.extend(streak)
+            elif len(streak) > PEOPLE_RUN and len(streak) % PEOPLE_RUN == 0 and len(people) < 400:
+                people.append((feat, moved))
+            return
+        streak = []
+        if run and _same_slide(run["feat"], feat, moved | run["moved"]):
+            if run["count"] == 1:  # 둘째 장이 대표(첫 장은 바뀐 직후일 수 있다)
+                run.update(at=at, frame=frame, feat=feat, moved=moved)
+            run["count"] += 1
+            run["end"] = at
+            return
+        close()
+        run = {"at": at, "start": at, "end": at, "frame": frame, "feat": feat, "moved": moved, "count": 1}
+
+    for at, frame, feat, ratio, moved in with_motion(frames):
+        seen.append((at, feat["coarse"], ratio))
+        handle(at, frame, feat, ratio, moved)
+    close()
+
+    backdrop = backdrop or Backdrop(seen)
+    runs = [r for r in runs if not _is_person_screen(r, people) and not backdrop.is_person(r["feat"]["coarse"])]
+    covered = [(r["start"], r["end"]) for r in runs]
+    merged: list[dict] = []
+    for r in runs:
+        last = merged[-1] if merged else None
+        if last and r["start"] - last["end"] <= 2.5 and _built_on(last["feat"], r["feat"], last["moved"] | r["moved"]):
+            r = {**r, "start": last["start"], "count": r["count"] + last["count"]}
+            merged.pop()
+        merged.append(r)
+    slides: list[dict] = []
+    for r in merged:
+        n = next((n for n, s in enumerate(slides) if _same_slide(s["feat"], r["feat"], s["moved"] | r["moved"])), None)
+        if n is None:
+            slides.append(r)
+        elif r["count"] > slides[n]["count"]:
+            slides[n] = r
+    slides.sort(key=lambda s: s["at"])
+    return [{"at": s["at"], "frame": s["frame"], "score": s["score"], "moved": s["moved"]} for s in slides], covered
+
+
+def gaps_between(covered: list[tuple[float, float]], length: float) -> list[tuple[int, int]]:
+    """슬라이드가 GAP_MIN 초 넘게 없는 때."""
+    gaps, last = [], 0.0
+    for start, end in sorted(covered) + [(length, length)]:
+        if start - last >= GAP_MIN:
+            gaps.append((int(last), int(start)))
+        last = max(last, end)
+    return gaps
+
+
 def sample_window(cap, seconds: int) -> list[tuple[float, object]]:
     """seconds-5 ~ seconds+25 를 1초 간격으로. 처음 한 번만 건너뛰고 차례로 읽는다."""
     import cv2
@@ -359,7 +640,8 @@ def sample_window(cap, seconds: int) -> list[tuple[float, object]]:
     return samples
 
 
-def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dict]:
+def choose_scenes(samples: list[tuple[float, object]], seconds: int,
+                  backdrop: Backdrop | None = None) -> list[dict]:
     """같은 장면끼리 묶어 [1등, 다른 장면, 다른 장면]. 각 항목 {at, frame, score, graph}."""
     import cv2
     import numpy as np
@@ -373,6 +655,10 @@ def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dic
         near = ([diffs[i - 1]] if i else []) + ([diffs[i]] if i < len(diffs) else [])
         shots.append({"i": i, "at": at, "frame": frame, "thumb": thumbs[i], "score": frame_score(frame),
                       "stable": not near or min(near) < STABLE_DIFF})
+    feats = [_features(frame) for _, frame in samples]
+    for i, shot in enumerate(shots):
+        shot["live"] = _live(feats, i)[0]
+        shot["person"] = bool(backdrop) and backdrop.is_person(feats[i]["coarse"])
     stable = [s for s in shots if s["stable"]] or shots
 
     groups: list[list[dict]] = []
@@ -385,11 +671,15 @@ def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dic
 
     picks = []
     for group in groups:
+        others = [s for s in group if not s["person"]]
+        person = len(others) * 2 <= len(group)  # 절반 이상이 되풀이되는 발표자 배경
+        group = group if person else others
         top = max(s["score"] for s in group)
         good = [s for s in group if s["score"] >= top * 0.95]
         best = good[len(good) // 2]  # 비슷하면 그 장면의 가운데 장
         distance = min(abs(s["at"] - seconds) for s in group)
-        graph = top >= GRAPH_MIN
+        # 글·선이 많아도 계속 움직이는 화면은 사람이다(무늬 옷·얼굴 못 찾는 진행자)
+        graph = not person and top >= GRAPH_MIN and float(np.median([s["live"] for s in group])) <= LIVE_MAX
         face = graph and face_share(_score_area(best["frame"])) > 0
         picks.append({**best, "score": top, "graph": graph, "defer": face and top < SURE_MIN,
                       "check": graph and (face or top < SURE_MIN),
@@ -474,9 +764,19 @@ def clock(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
-def file_name(number: int, seconds: int, desc: str, letter: str = "") -> str:
+def item_key(item: dict) -> str:
+    """고르는 번호. 한 구간의 둘째 장부터 '3-2'."""
+    return f"{item['no']}-{item['sub']}" if item.get("sub", 1) > 1 else str(item["no"])
+
+
+def _order_key(item: dict) -> tuple[int, int]:
+    return item["no"], item.get("sub", 1)
+
+
+def file_name(number: int, seconds: int, desc: str, letter: str = "", sub: int = 1) -> str:
     safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", desc).strip(" .")[:30].strip(" .")
-    stem = f"{number:02d}{letter}_{clock(seconds).replace(':', '-')}"
+    part = f"-{sub}" if sub > 1 else ""
+    stem = f"{number:02d}{part}{letter}_{clock(seconds).replace(':', '-')}"
     return f"{stem}_{safe}.jpg" if safe else f"{stem}.jpg"
 
 
@@ -497,7 +797,7 @@ def _chosen(item: dict) -> dict:
 
 def mark(candidate: dict) -> str:
     if not candidate["graph"]:
-        return "그래프 없음"
+        return "슬라이드 없음"
     return "확인 필요" if candidate.get("check") else ""
 
 
@@ -577,7 +877,8 @@ document.getElementById("make").addEventListener("click", function () {
 
 def write_outputs(out: Path, vid: str, title: str, state: dict) -> None:
     """장면.json · 장면.md · 고르기.html 을 지금 상태대로 다시 쓴다."""
-    items = sorted(state["items"], key=lambda x: x["no"])
+    items = sorted(state["items"], key=_order_key)
+    gaps = ", ".join(f"{clock(a)}~{clock(b)}" for a, b in state.get("gaps", []))
     _atomic_write(out / "장면.json", json.dumps(state, ensure_ascii=False, indent=2))
 
     rows = ["# 장면", "", f"영상: {title} (https://youtu.be/{vid})", "",
@@ -586,15 +887,17 @@ def write_outputs(out: Path, vid: str, title: str, state: dict) -> None:
         if item["removed"]:
             continue
         shot = _chosen(item)
-        cells = [str(item["no"]), "★" if item["star"] else "", clock(item["seconds"]), clock(shot["at"]),
+        cells = [item_key(item), "★" if item["star"] else "", clock(item["seconds"]), clock(shot["at"]),
                  item["desc"], mark(shot), item["file"]]
         rows.append("| " + " | ".join(c.replace("|", "／") for c in cells) + " |")
-    dropped = [str(i["no"]) for i in items if i["removed"]]
+    if gaps:
+        rows += ["", f"슬라이드 없음: {gaps}"]
+    dropped = [item_key(i) for i in items if i["removed"]]
     if dropped:
         rows += ["", f"뺀 번호: {', '.join(dropped)} (사진은 `뺀것/` 에 있음)"]
     _atomic_write(out / "장면.md", "\n".join(rows) + "\n")
 
-    body = []
+    body = [f'<p class="none">슬라이드 없음: {gaps}</p>'] if gaps else []
     for item in items:
         if item["removed"]:
             continue
@@ -616,11 +919,13 @@ def write_outputs(out: Path, vid: str, title: str, state: dict) -> None:
                 f'<img src="{uris[letter]}" alt="후보 {letter}">{clock(c["at"])}{note}</button>')
         note = mark(_chosen(item))
         note = f' <span class="none">{note}</span>' if note else ""
-        label = f'{item["no"]}. {"★ " if item["star"] else ""}{clock(item["seconds"])} {html.escape(item["desc"])}'
+        key = item_key(item)
+        shown = clock(item["seconds"]) if item.get("sub", 1) == 1 else clock(_chosen(item)["at"])
+        label = f'{key}. {"★ " if item["star"] else ""}{shown} {html.escape(item["desc"])}'
         body.append(
-            f'<section data-no="{item["no"]}" data-letter="{item["chosen"]}">'
+            f'<section data-no="{key}" data-letter="{item["chosen"]}">'
             f'<div class="head"><strong>{label}{note}</strong><button type="button" class="drop">빼기</button></div>'
-            f'<img class="main" src="{uris.get(item["chosen"], "")}" alt="{item["no"]}번">'
+            f'<img class="main" src="{uris.get(item["chosen"], "")}" alt="{key}번">'
             f'<div class="cands">{"".join(buttons)}</div></section>')
     values = {"__TITLE__": html.escape(title), "__BODY__": "\n".join(body), "__VID__": json.dumps(vid)}
     page = re.sub("__TITLE__|__BODY__|__VID__", lambda m: values[m.group(0)], PAGE)
@@ -640,13 +945,13 @@ def _set_aside(out: Path, name: str) -> None:
     source.replace(target)
 
 
-def parse_keep(value: str) -> dict[int, str]:
+def parse_keep(value: str) -> dict[str, str]:
     keep = {}
     for token in filter(None, re.split(r"[,\s]+", value.strip())):
-        m = re.fullmatch(r"(\d+)([a-z]?)", token.lower())
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?([a-z]?)", token.lower())
         if not m:
             raise ValueError(f"알 수 없는 번호: {token}")
-        keep[int(m[1])] = m[2] or "a"
+        keep[item_key({"no": int(m[1]), "sub": int(m[2] or 1)})] = m[3] or "a"
     if not keep:
         raise ValueError("남길 번호가 없음")
     return keep
@@ -659,7 +964,7 @@ def cmd_keep(yt, vid: str, value: str) -> int:
         print("정리할 장면이 없어요. 먼저 scenes 로 사진을 만드세요.")
         return 1
     state = load_state(out)
-    by_no = {item["no"]: item for item in state["items"]}
+    by_no = {item_key(item): item for item in sorted(state["items"], key=_order_key)}
     try:
         keep = parse_keep(value)
         for number, letter in keep.items():
@@ -681,7 +986,7 @@ def cmd_keep(yt, vid: str, value: str) -> int:
     if missing:
         print(f"후보 사진이 없어 바꿀 수 없어요: {', '.join(missing)} (장면/후보 폴더를 지웠는지 확인) — 아무것도 바꾸지 않았어요.")
         return 1
-    for number, item in sorted(by_no.items()):
+    for number, item in by_no.items():
         if number in keep:
             item["chosen"], item["removed"] = keep[number], False
             if sources[number] != out / item["file"]:
@@ -746,12 +1051,9 @@ def cmd_scenes(yt, value: str, times: list[str], source: str | None = None, clip
 
     out = folder / "장면"
     state = load_state(out)
-    old = {item["seconds"]: item for item in state["items"]}
-    for item in old.values():  # 폴더에서 직접 지운 사진도 뺀 것으로 본다
-        if not item["removed"] and not (out / item["file"]).exists():
-            item["removed"] = True
+    old = _old_items(out, state)
     new = [x for x in wanted if x["seconds"] not in old]
-    skipped = [str(old[x["seconds"]]["no"]) for x in wanted if x["seconds"] in old and old[x["seconds"]]["removed"]]
+    skipped = [item_key(i) for x in wanted for i in old.get(x["seconds"], []) if i["removed"]]
     if skipped:
         print(f"전에 뺀 번호는 되살리지 않아요: {', '.join(skipped)}")
 
@@ -767,43 +1069,198 @@ def cmd_scenes(yt, value: str, times: list[str], source: str | None = None, clip
             new = within(new, _video_size(video)[1])
         (out / "후보").mkdir(parents=True, exist_ok=True)
         number = max((item["no"] for item in state["items"]), default=0)
+        backdrop = _whole_video(yt, vid, folder, video)
         cap = cv2.VideoCapture(str(video))
         try:
             for done, want in enumerate(new, 1):
-                print(f"{len(new)}곳 중 {done}곳: {clock(want['seconds'])} {want['desc']}", flush=True)
-                picks = choose_scenes(sample_window(cap, want["seconds"]), want["seconds"])
-                if not picks:
+                end = want.get("end")
+                span = clock(want["seconds"]) + (f"~{clock(end)}" if end else "")
+                print(f"{len(new)}곳 중 {done}곳: {span} {want['desc']}", flush=True)
+                shots = []  # 대표마다 후보 묶음 하나
+                if end:  # 구간: 끝까지 훑어 서로 다른 슬라이드를 모두
+                    slides, _ = find_slides(read_frames(cap, want["seconds"], end), backdrop)
+                    shots = [[{**x, "graph": True, "check": False}] for x in slides]
+                if not shots:  # 시각 하나, 또는 구간에서 슬라이드를 못 찾음
+                    picks = choose_scenes(sample_window(cap, want["seconds"]), want["seconds"], backdrop)
+                    shots = [picks] if picks else []
+                if not shots:
                     failed.append(clock(want["seconds"]))
                     continue
                 number += 1
-                cands = []
-                for letter, pick in zip("abc", picks):
-                    name = file_name(number, want["seconds"], "", letter)
-                    yt.write_jpg(out / "후보" / name, pick["frame"], 92)
-                    cands.append({"letter": letter, "file": name, "at": round(pick["at"], 1),
-                                  "graph": pick["graph"], "check": pick["check"]})
-                item = {"no": number, "seconds": want["seconds"], "desc": want["desc"], "star": want["star"],
-                        "file": file_name(number, want["seconds"], want["desc"]), "chosen": "a",
-                        "removed": False, "cands": cands}
-                shutil.copyfile(out / "후보" / cands[0]["file"], out / item["file"])
-                state["items"].append(item)
-                _atomic_write(out / "장면.json", json.dumps(state, ensure_ascii=False, indent=2))
+                for part, picks in enumerate(shots, 1):
+                    at = want["seconds"] if part == 1 else picks[0]["at"]
+                    _add_item(yt, out, state, number, part, at, want, picks)
         finally:
             cap.release()
 
+    return _finish(out, vid, info, state, failed)
+
+
+def _old_items(out: Path, state: dict) -> dict[int, list[dict]]:
+    """전에 만든 것을 물은 시각별로. 폴더에서 직접 지운 사진도 뺀 것으로 본다."""
+    old: dict[int, list[dict]] = {}
+    for item in state["items"]:
+        if not item["removed"] and not (out / item["file"]).exists():
+            item["removed"] = True
+        old.setdefault(item["seconds"], []).append(item)
+    return old
+
+
+def _removed_features(out: Path, state: dict) -> list[dict]:
+    """뺀 사진의 특징. 찍은 시각이 달라도 같은 슬라이드면 --all 이 되살리지 않게."""
+    import cv2
+    import numpy as np
+
+    found = []
+    for item in state["items"]:
+        if not item["removed"]:
+            continue
+        for path in (out / "후보" / _chosen(item)["file"], out / "뺀것" / item["file"]):
+            if not path.exists():
+                continue
+            image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+            if image is not None:
+                found.append(_features(image))
+                break
+    return found
+
+
+def _add_item(yt, out: Path, state: dict, number: int, part: int, at: float, want: dict, picks: list[dict]) -> None:
+    cands = []
+    for letter, pick in zip("abc", picks):
+        name = file_name(number, at, "", letter, part)
+        yt.write_jpg(out / "후보" / name, pick["frame"], 92)
+        cands.append({"letter": letter, "file": name, "at": round(pick["at"], 1),
+                      "graph": pick["graph"], "check": pick["check"]})
+    item = {"no": number, "sub": part, "seconds": want["seconds"], "desc": want["desc"], "star": want["star"],
+            "file": file_name(number, at, want["desc"], "", part), "chosen": "a", "removed": False, "cands": cands}
+    shutil.copyfile(out / "후보" / cands[0]["file"], out / item["file"])
+    state["items"].append(item)
+    _atomic_write(out / "장면.json", json.dumps(state, ensure_ascii=False, indent=2))
+
+
+def _finish(out: Path, vid: str, info: dict, state: dict, failed: list[str]) -> int:
     if not state["items"]:
         print("찍은 사진이 없어요.")
         return 1
     write_outputs(out, vid, info.get("title") or vid, state)
-    live = [item for item in state["items"] if not item["removed"]]
-    none = [str(item["no"]) for item in live if not _chosen(item)["graph"]]
-    check = [str(item["no"]) for item in live if mark(_chosen(item)) == "확인 필요"]
-    notes = [f"{label}: {', '.join(numbers)}번" for label, numbers in (("그래프 없음", none), ("확인 필요", check)) if numbers]
+    live = sorted((item for item in state["items"] if not item["removed"]), key=_order_key)
+    none = [item_key(item) for item in live if not _chosen(item)["graph"]]
+    check = [item_key(item) for item in live if mark(_chosen(item)) == "확인 필요"]
+    notes = [f"{label}: {', '.join(numbers)}번" for label, numbers in (("슬라이드 없음", none), ("확인 필요", check)) if numbers]
     print(f"사진 {len(live)}장" + (f" ({' · '.join(notes)})" if notes else ""))
+    if state.get("gaps"):
+        print("슬라이드 없음: " + ", ".join(f"{clock(a)}~{clock(b)}" for a, b in state["gaps"]))
     if failed:
         print(f"화면을 못 읽은 시각: {', '.join(failed)}")
     print(f"결과 경로: {out}\n고르기: {out / '고르기.html'}")
     return 1 if failed else 0
+
+
+def get_scan_video(yt, vid: str, folder: Path, full: Path) -> Path:
+    """--all 에서 훑을 작은 화질. 못 받으면 큰 것을 그대로 훑는다(느림)."""
+    target = folder / "video" / f"{vid}.360.mp4"
+    if not (target.exists() and _video_size(target)[0]):
+        print("훑을 작은 화질을 받는 중(360p)…", flush=True)
+        try:
+            yt.yt_dlp("--compat-options", "no-certifi", "-f", "bv*[vcodec^=avc1][height<=360]/bv*[height<=360]",
+                      "-o", str(target), "--", yt.video_url(vid), timeout=900)
+        except (subprocess.TimeoutExpired, OSError) as error:
+            print(f"작은 화질 받기 실패: {type(error).__name__}")
+    if target.exists() and _video_size(target)[0]:
+        return target
+    print("작은 화질이 없어 큰 영상을 훑어요(몇 분 걸릴 수 있음).")
+    return full
+
+
+def _with_progress(frames):
+    shown = 0
+    for at, frame in frames:
+        if at - shown >= 300:
+            shown = at
+            print(f"{clock(at)} 까지 봄", flush=True)
+        yield at, frame
+
+
+def _whole_video(yt, vid: str, folder: Path, full: Path) -> Backdrop:
+    """시각을 물었을 때도 영상 전체를 한 번 훑어 되풀이되는 발표자 배경을 안다."""
+    import cv2
+
+    length = _video_size(full)[1]
+    small = folder / "video" / f"{vid}.360.mp4"
+    scan = full if length <= SCAN_FULL_MAX and not small.exists() else get_scan_video(yt, vid, folder, full)
+    print(f"발표자 화면을 가리려고 영상 전체({clock(length)})를 먼저 훑는 중…", flush=True)
+    cap = cv2.VideoCapture(str(scan))
+    try:
+        return scan_backdrop(_with_progress(read_frames(cap, 0)))
+    finally:
+        cap.release()
+
+
+def cmd_all_slides(yt, value: str) -> int:
+    """시각 없이 영상에 나온 서로 다른 슬라이드를 모두."""
+    import cv2
+
+    vid = yt.get_id(value)
+    if not vid:
+        print("유튜브 영상 주소나 11자리 id가 필요해요.")
+        return 1
+    folder = yt.ensure_folder(value)
+    if folder is None:
+        print("영상 정보를 받지 못해 폴더를 만들지 못했어요.")
+        return 1
+    video = get_video(yt, vid, folder)
+    if video is None:
+        print(f"영상을 받지 못했어요.\n결과 경로: {folder / 'video'}")
+        return 1
+    scan = get_scan_video(yt, vid, folder, video)
+    length = _video_size(scan)[1]
+    print(f"영상 전체({clock(length)})를 훑는 중…", flush=True)
+
+    cap = cv2.VideoCapture(str(scan))
+    try:
+        slides, covered = find_slides(_with_progress(read_frames(cap, 0)))
+    finally:
+        cap.release()
+
+    out = folder / "장면"
+    (out / "후보").mkdir(parents=True, exist_ok=True)
+    state = load_state(out)
+    old = _old_items(out, state)
+    state["gaps"] = gaps_between(covered, length)
+    skipped = [item_key(i) for x in slides for i in old.get(int(x["at"]), []) if i["removed"]]
+    if skipped:
+        print(f"전에 뺀 번호는 되살리지 않아요: {', '.join(skipped)}")
+    number = max((item["no"] for item in state["items"]), default=0)
+    removed = _removed_features(out, state)
+    failed, dropped = [], 0
+    cap = cv2.VideoCapture(str(video))
+    try:
+        for slide in slides:
+            seconds = int(slide["at"])
+            if seconds in old:
+                continue
+            frame = next((f for _, f in read_frames(cap, slide["at"], slide["at"])), None)
+            if frame is None:
+                failed.append(clock(seconds))
+                continue
+            feat = _features(frame)
+            if any(feat["gray"].shape == old_feat["gray"].shape and _same_slide(old_feat, feat, slide["moved"])
+                   for old_feat in removed):
+                dropped += 1
+                continue
+            number += 1
+            want = {"seconds": seconds, "desc": "", "star": False}
+            _add_item(yt, out, state, number, 1, seconds, want,
+                      [{"at": slide["at"], "frame": frame, "graph": True, "check": False}])
+    finally:
+        cap.release()
+    if dropped:
+        print(f"전에 뺀 슬라이드 {dropped}장은 다시 넣지 않아요.")
+    if not state["items"]:
+        print(f"슬라이드 없음: 영상 전체({clock(length)})에서 슬라이드를 못 찾았어요.")
+        return 1
+    return _finish(out, vid, info=_read_info(folder), state=state, failed=failed)
 
 
 # ── yt.py 에 붙는 자리 ────────────────────────────────────────
@@ -816,6 +1273,7 @@ def register(sub) -> None:
     group.add_argument("--from", dest="source")
     group.add_argument("--clip", action="store_true")
     group.add_argument("--keep")
+    group.add_argument("--all", action="store_true", dest="everything")
 
 
 def dashed(values: list[str]) -> list[str]:
@@ -826,4 +1284,9 @@ def dashed(values: list[str]) -> list[str]:
 
 
 def run(yt, args) -> int:
+    if args.everything:
+        if args.times:
+            print("--all 은 시각 없이 씁니다.")
+            return 1
+        return cmd_all_slides(yt, args.value)
     return cmd_scenes(yt, args.value, args.times, args.source, args.clip, args.keep)

@@ -79,7 +79,11 @@ def test_late_log_is_read_again_and_old_record_is_ignored():
 
 @pytest.mark.parametrize("encoding", ["utf-8", "mbcs"])
 def test_korean_output_is_read_in_either_encoding(monkeypatch, encoding):
-    done = SimpleNamespace(returncode=0, stdout="예약 타이머".encode(encoding))
+    try:
+        raw = "예약 타이머".encode(encoding)
+    except UnicodeEncodeError:
+        pytest.skip("이 윈도우의 기본 코드페이지(mbcs)가 한글을 담지 못함")
+    done = SimpleNamespace(returncode=0, stdout=raw)
     monkeypatch.setattr(phone_wake.subprocess, "run", lambda *_a, **_kw: done)
     assert phone_wake._run(["x"]) == "예약 타이머"
 

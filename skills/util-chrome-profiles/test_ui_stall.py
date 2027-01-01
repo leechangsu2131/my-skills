@@ -132,14 +132,23 @@ def test_window_list_fast_while_thread_busy():
 
 
 def test_monitor_slow_stage_name_and_thread_time_are_logged(monkeypatch):
+    import time
     from types import SimpleNamespace
+
+    def slow_pause(*_args):
+        # 빠른 CPU 에서도 UI_SLOW_MS(80ms) 를 넘기고 실제 일한 시간을 남기게 한다.
+        end = time.perf_counter() + (cp.UI_SLOW_MS + 30.0) / 1000.0
+        total = 0
+        while time.perf_counter() < end:
+            total += sum(i * i for i in range(10_000))
+        return total
 
     rows = []
     monkeypatch.setattr(cp, "automation_log", lambda title, lines: rows.append((title, lines)))
     mgr = SimpleNamespace(
         sync_windows=lambda *_args: None, _request_window_titles=lambda: None,
         capture_some=lambda *_args: None, refresh_work=lambda *_args: None,
-        check_pauses=lambda *_args: sum(i * i for i in range(1_200_000)),
+        check_pauses=slow_pause,
         hands_busy=lambda: False, auto_close_paused=lambda *_args: None,
         step_one_by_one=lambda *_args: None, update_pause_summary=lambda *_args: None,
         track_reply_seen=lambda: None, update_minimized=lambda: None, update_render_hint=lambda: None,

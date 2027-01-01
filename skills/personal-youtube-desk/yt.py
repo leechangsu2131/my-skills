@@ -972,6 +972,13 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("shots")
     s.add_argument("value")
     s.add_argument("times", nargs="*")
+    sn = sub.add_parser("scenes")
+    sn.add_argument("value")
+    sn.add_argument("times", nargs="*")
+    sg = sn.add_mutually_exclusive_group()
+    sg.add_argument("--from", dest="source")
+    sg.add_argument("--clip", action="store_true")
+    sg.add_argument("--keep")
     sc = sub.add_parser("screen")
     sc.add_argument("value")
     sc.add_argument("--band", nargs=2, type=float, default=(0.865, 0.975))
@@ -980,7 +987,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("all").add_argument("value")
     values = list(sys.argv[1:] if argv is None else argv)
     if len(values) > 1 and values[1].startswith("-") and get_id(values[1]):
-        values.insert(1, "--")
+        if values[0] == "scenes":  # '--' 를 끼우면 뒤의 --keep 이 옵션으로 안 읽힌다
+            values[1] = "https://youtu.be/" + values[1]
+        else:
+            values.insert(1, "--")
     args = p.parse_args(values)
     if args.cmd == "find":
         return cmd_find(args.query, args.fresh, args.history, args.top, args.no_desc)
@@ -992,6 +1002,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_get(args.value)
     if args.cmd == "shots":
         return cmd_shots(args.value, args.times)
+    if args.cmd == "scenes":
+        import scenes
+        return scenes.cmd_scenes(sys.modules[__name__], args.value, args.times, args.source, args.clip, args.keep)
     if args.cmd == "screen":
         return cmd_screen(args.value, tuple(args.band), args.sheets_only)
     return cmd_diff(args.value) if args.cmd == "diff" else cmd_all(args.value)

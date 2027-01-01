@@ -526,14 +526,14 @@ def _ensure_title_after_upload(client: CDP, title: str) -> None:
     snap = _snapshot(client)
     doc_title = snap.get("docTitle", title)
     if snap["title"] != title or (doc_title and title not in doc_title):
+        # 뒤에 숨은 탭은 서버에 반영된 제목을 늦게 보이거나 captureScreenshot 이 멈출 수 있다. 먼저 새로 읽어 확인한다(ISSUE-006).
+        client.call("Page.reload")
+        time.sleep(2)
+        _wait_notebook_ready(client)
+        again = _snapshot(client)
+        if again["title"] == title and title in again.get("docTitle", title):
+            return
         if not _set_title(client, title):
-            # 뒤에 숨은 탭은 서버에 반영된 제목을 늦게 보인다. 새로 읽어 맞으면 성공이다(ISSUE-006).
-            client.call("Page.reload")
-            time.sleep(2)
-            _wait_notebook_ready(client)
-            again = _snapshot(client)
-            if again["title"] == title and title in again.get("docTitle", title):
-                return
             cur = client.js("({v:(document.querySelector('input.title-input')?.value||'').trim(), dt:(document.title||'').trim()})") or {}
             raise RuntimeError(
                 f"소스 읽힘 뒤 노트북 제목을 '{title}'(으)로 다시 지정하지 못했습니다 "

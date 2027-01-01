@@ -598,3 +598,90 @@ def test_ask_uses_answer_kept_from_an_interrupted_run_and_never_deletes_others(t
     assert json.loads((root/"하나.json").read_text(encoding="utf-8"))["answer"]=="받아 둔 답 1"
     left=[json.loads(path.read_text(encoding="utf-8"))["answer"] for path in root.glob("앞-실행-2-*/_question-2.json")]
     assert left==["받아 둔 답 2"]
+
+
+def test_topic_for_uses_playlist_specific_topics_and_keeps_ai_unchanged():
+    assert nb.topic_for("파이썬 자동화") == "AI 에이전트·자동화"
+    assert nb.topic_for("파이썬 자동화", "AI·코딩") == "AI 에이전트·자동화"
+    assert nb.topic_for("알 수 없는 제목", "AI·코딩") == "생성형 AI·모델"
+    assert nb.topic_for("(시황분석) 계속된 금리인상이 주가를 끌어내린다!!!", "투자") == "매일 시황"
+    assert nb.topic_for("금리는 언제 내려가나? FOMC 리뷰", "투자") == "금리·환율·거시"
+    assert nb.topic_for("플라자 합의와 일본 버블 붕괴에서 IMF 외환위기까지", "투자") == "위기와 역사"
+    assert nb.topic_for("행동경제학으로 바라본 투자자들의 인지 오류", "투자") == "투자 원칙과 심리"
+    assert nb.topic_for("1636. 강환국 5-10월 자산배분", "투자") == "자산배분·금·채권·코인"
+    assert nb.topic_for("너무 비싼 HBM…삼성전자·하이닉스 독주", "투자") == "기업과 산업"
+    assert nb.topic_for("Valuation Modeling: Excel as a tool", "투자") == "가치평가와 분석 도구"
+    assert nb.topic_for("옛날 시골집 지붕의 태양열 온수기", "투자") == "기타"
+
+
+def test_build_prefers_topic_csv_over_playlist_keywords(tmp_path, monkeypatch):
+    video = {"id": "csvwins0001", "title": "(시황분석) 금리인상 이야기", "channel": "A", "length": "10분"}
+    folder = tmp_path / "video"
+    folder.mkdir()
+    (folder / "auto.txt").write_text("[0:00] 시작\n[2:00] 끝\n", encoding="utf-8")
+    out = tmp_path / "투자"
+    out.mkdir()
+    (out / "주제.csv").write_text("id,제목,주제\ncsvwins0001,(시황분석) 금리인상 이야기,금리·환율·거시\n", encoding="utf-8")
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "투자"}, [video]))
+    monkeypatch.setattr(nb, "metadata", lambda _video: ({"title": video["title"], "duration": 600}, folder))
+    assert nb.cmd_build("투자") == 0
+    assert json.loads((out / "묶음.json").read_text(encoding="utf-8")) == ["금리·환율·거시.md"]
+    assert not (out / "매일 시황.md").exists()
+
+
+def test_upload_creates_notebook_only_for_first_file_when_confirmed_missing(tmp_path, monkeypatch):
+    out = tmp_path / "투자"
+    out.mkdir()
+    first = out / "첫 주제.md"
+    second = out / "둘째 주제.md"
+    first.write_text("one", encoding="utf-8")
+    second.write_text("two", encoding="utf-8")
+    (out / "묶음.json").write_text(json.dumps([first.name, second.name]), encoding="utf-8")
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "투자"}, []))
+    calls = []
+
+    def fake_run(args, **_kw):
+        calls.append(args)
+        if "--check" in args:
+            return SimpleNamespace(
+                returncode=2,
+                stdout="",
+                stderr="멈춤: 지정한 노트북('유튜브 투자')을 찾지 못했습니다. 홈에서 본 제목: 유튜브 AI·코딩, 투자 1",
+            )
+        return _result()
+
+    monkeypatch.setattr(nb.subprocess, "run", fake_run)
+    assert nb.cmd_upload("투자") == 0
+    assert len(calls) == 3
+    assert "--create" in calls[1]
+    assert "--create" not in calls[2]
+
+
+@pytest.mark.parametrize(
+    ("code", "stderr"),
+    [
+        (2, "멈춤: 지정한 노트북('유튜브 투자')을 찾지 못했습니다. 홈에서 본 제목: (없음)"),
+        (2, "멈춤: 같은 제목('유튜브 투자')의 노트북이 2개 있어 멈췄습니다: https://a, https://b"),
+        (2, "멈춤: 계정이 일치하는 CDP 연결을 찾지 못했습니다."),
+        (2, "멈춤: 지정한 노트북('다른 이름')을 찾지 못했습니다. 홈에서 본 제목: 유튜브 AI·코딩"),
+        (1, "unexpected failure"),
+    ],
+)
+def test_upload_does_not_create_when_check_fails_or_home_is_empty(tmp_path, monkeypatch, code, stderr):
+    out, _path = _upload_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "투자"}, []))
+    (tmp_path / "투자").mkdir(exist_ok=True)
+    for src in (out / "topic.md", out / "묶음.json"):
+        (tmp_path / "투자" / src.name).write_bytes(src.read_bytes())
+    calls = []
+    monkeypatch.setattr(
+        nb.subprocess,
+        "run",
+        lambda args, **_kw: calls.append(args) or SimpleNamespace(returncode=code, stdout="", stderr=stderr),
+    )
+    assert nb.cmd_upload("투자") == code
+    assert len(calls) == 1
+    assert not any("--create" in arg for call in calls for arg in call)
+

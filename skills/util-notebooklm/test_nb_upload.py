@@ -172,6 +172,7 @@ class NotebookUploadTests(unittest.TestCase):
             snaps = [
                 {"title": "가짜 노트북", "sources": [], "spinners": 0},
                 {"title": "자동 바뀐 제목", "sources": ["report.md"], "spinners": 0},
+                {"title": "자동 바뀐 제목", "sources": ["report.md"], "spinners": 0},
                 {"title": "가짜 노트북", "sources": ["report.md"], "spinners": 0},
             ]
             with (

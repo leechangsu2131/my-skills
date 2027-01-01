@@ -592,3 +592,89 @@ def test_append_keeps_obsidian_style_properties(tmp_path):
     intake.write_daily(tmp_path, doc, [], datetime(2026, 12, 27, 21, 0))
     head = path.read_text(encoding="utf-8").split("\n---", 1)[0]
     assert head == "---\ntype: 일지\n감정: [😀, 뿌듯, 😤]\n민감: true\nsource: gemini"
+
+
+# ---------- route 에서 못 넣은 것은 남겨 두고 다시 (ISSUE-015) ----------
+
+def _route(md, sheet, notion, handoff=lambda *a: "160", **kw):
+    return intake.route(md, sheet=sheet, notion=notion, handoff=handoff, log=lambda m: None,
+                        classroom=lambda *a, **k: 0, **kw)
+
+
+def _tickets():
+    return sorted((intake.data_dir(intake.SKILL, "route_todo")).glob("*.md"))
+
+
+def test_route_keeps_failed_sheet_rows_and_retries_next_run(tmp_path):
+    """자동 실행에서 시트가 안 되면 md 는 done 으로 가 버려 할 일이 영영 안 들어갔다."""
+    md, sheet, nt = _inbox_md(tmp_path), FlakySheet(), FakeNotion()
+    assert _route(md, sheet, nt) == 2 and sheet.data == []
+    assert not md.exists(), "볼트 몫은 맡겼으니 inbox 에 남기지 않음(다시 맡기면 두 벌)"
+    assert len(_tickets()) == 1
+    sheet.fail = False
+    later = md.parent / "2026-11-28.md"
+    later.write_text("---\ndate: 2026-11-28\n---\n## 조각\n### [일기] 저녁\n- 감정: 😀\n", encoding="utf-8")
+    assert _route(later, sheet, nt) == 0
+    assert [(r["날짜"], r["내용"]) for r in sheet.rows()] == [("2026-12-01", "체육대회 물품 확인"), ("2026-12-03", "교육청 출장")]
+    assert nt.books == ["가르칠 수 있는 용기"] and _tickets() == []
+
+
+def test_failed_item_is_editable_md_and_only_it_is_retried(tmp_path):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    md = inbox / "2026-12-13.md"
+    md.write_text(TWO_TODOS.format(second="2026-11-31"), encoding="utf-8")
+    sheet = FakeSheet()
+    assert _route(md, sheet, FakeNotion()) == 1
+    ticket, = _tickets()
+    text = ticket.read_text(encoding="utf-8")
+    assert "가짜 일 둘" in text and "가짜 일 하나" not in text
+    sheet.data.clear()  # 선생님이 첫 줄을 지웠어도 다시 넣지 않는다(못 넣은 것만)
+    ticket.write_text(text.replace("2026-11-31", "2026-12-15"), encoding="utf-8")
+    assert intake.retry_outside(sheet, FakeNotion(), log=lambda m: None) == 0
+    assert [r["내용"] for r in sheet.rows()] == ["가짜 일 둘"] and _tickets() == []
+
+
+def test_gemini_run_with_nothing_new_still_retries(tmp_path, monkeypatch):
+    import gemini_chats as g
+
+    class Page:
+        stolen = 0
+
+        def __init__(self, *a):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def chats(self):
+            return [("a" * 12, "예전")]
+
+        def read(self, cid):
+            return []
+
+    sheet = FlakySheet()
+    assert _route(_inbox_md(tmp_path), sheet, FakeNotion()) == 2
+    sheet.fail = False
+    monkeypatch.setattr(g, "QuietGemini", Page)
+    monkeypatch.setattr(intake, "open_sheet", lambda: sheet)
+    assert intake.gemini(log=lambda m: None) == 0
+    assert len(sheet.data) == 2 and _tickets() == []
+
+
+def test_route_fallback_daily_lists_everything_sent(tmp_path):
+    """작업자에게 못 맡겨 볼트에 직접 쓸 때 '보낸 곳'에 새 노트만 남고 시트·Notion 줄이 빠졌다."""
+    md, vault = _inbox_md(tmp_path), tmp_path / "vault"
+
+    def no_worker(*a):
+        raise RuntimeError("현황판 없음")
+
+    _route(md, FakeSheet(), FakeNotion(), handoff=no_worker, vault=vault)
+    sent = (vault / "daily" / "2026-11-27.md").read_text(encoding="utf-8").split("## 보낸 곳")[1]
+    for want in ("[할일] 체육대회 물품 확인 →", "[일정] 교육청 출장 →", "[독서] 가르칠 수 있는 용기 →",
+                 "[수업] 짧은 안내가 3학년 집중을 살렸다 → [[10_NOTE/수업/"):
+        assert want in sent, want
+    assert "맡김" not in sent

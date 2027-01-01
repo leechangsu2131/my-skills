@@ -463,17 +463,21 @@ def open_notion() -> Notion:
     return Notion(token, db, ids)
 
 
-def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), now=None, ideas: Path | None = None):
-    """(보낸 곳 줄들, 화면 줄들, 실패 수). sheet·notion 은 필요할 때 여는 함수나 객체. ideas: 개선 아이디어 목록 파일."""
+def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), now=None, ideas: Path | None = None,
+          before=(), failed: list | None = None):
+    """(보낸 곳 줄들, 화면 줄들, 실패 수). sheet·notion 은 필요할 때 여는 함수나 객체. ideas: 개선 아이디어 목록 파일.
+    before: daily '보낸 곳'에 먼저 넣을 줄(이미 보낸 것). failed: 주면 못 넣은 Action 을 여기에 담는다."""
     now = now or datetime.now()
     ideas = ideas or data_dir(SKILL) / "ideas.json"
-    sent, screen, fails = [], [], 0
+    sent, screen, fails = list(before), [], 0
 
-    def note(i, a, result, ok=True):
+    def note(i, a, result, ok=True, record=True):
         nonlocal fails
         fails += 0 if ok else 1
+        if not ok and failed is not None:
+            failed.append(a)
         screen.append(f"{'✅' if ok else '❌'} {i}. {shown(a.piece, i)} → {a.where}: {result}")
-        if ok and a.dest != "daily":
+        if ok and record and a.dest != "daily":
             label = f"[{a.piece.kind}] {a.piece.title}"
             sent.append(f"- {label} → " + (f"[[{a.where[:-3]}]]" if a.dest == "vault-note" else a.where)
                         + ("" if a.dest in ("candidate", "idea") else f" ({result})"))
@@ -516,7 +520,7 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
             continue
         try:
             if a.dest == "vault-note" and "vault" in skip:
-                note(i, a, "옵시디언 작업자에게 맡김")
+                note(i, a, "옵시디언 작업자에게 맡김", record=False)  # 보낸 곳에는 실제로 쓴 쪽이 적는다
             elif a.dest == "vault-note":
                 path = vault / a.where
                 if path.exists():
@@ -731,15 +735,58 @@ def class_records(doc: Doc, stem: str, send=None, log=print) -> int:
     return fails
 
 
+# ---------- route 에서 못 넣은 것 — 남겨 두고 다시 ----------
+# 녹음·제미나이 예약은 표와 화면을 보는 사람이 없으니, 시트·Notion 에 못 넣은 조각은 route_todo/ 에 두고 다음 실행 때 다시(ISSUE-015)
+
+def retry_text(doc: Doc, pieces: list) -> str:
+    """못 넣은 조각만 담은 작은 정리본 — parse 로 다시 읽힌다(날짜가 틀렸으면 손으로 고칠 수 있게 md)."""
+    out = ["---", f"date: {doc.date}", "---", "## 조각"]
+    for p in pieces:
+        out.append(f"### [{p.kind}] {p.title}")
+        out += [f"- {k}: {v}" for k, v in p.fields.items()]
+    return "\n".join(out) + "\n"
+
+
+def retry_outside(sheet=None, notion=None, log=print) -> int:
+    """지난 route 에서 못 넣은 것을 다시 넣는다(다 들어가면 route_todo/done 으로). 그래도 못 넣은 수."""
+    todo, fails = data_dir(SKILL, "route_todo"), 0
+    for f in sorted(todo.glob("*.md")):
+        failed: list = []
+        try:
+            doc = parse(f.read_text(encoding="utf-8-sig"))
+            _, screen, _ = apply(doc, plan(doc), None, sheet or open_sheet, notion or open_notion,
+                                 skip={"vault"}, failed=failed)
+            for line in screen:
+                log("  다시 " + line)
+            fails += len(failed)
+            if failed:
+                f.write_text(retry_text(doc, [a.piece for a in failed]), encoding="utf-8")
+            else:
+                (todo / "done").mkdir(exist_ok=True)
+                f.replace(todo / "done" / f.name)
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 — 깨진 파일 하나·겹친 실행이 새 기록 넣기를 막지 않게
+            fails += 1
+            log(f"  ❌ 못 넣었던 것을 다시 못 함({f.name}): {str(exc)[:120]}")
+    return fails
+
+
 def route(md: Path, source: str = "녹음", vault=None, sheet=None, notion=None, handoff=None, log=print, lessons=(), note: str = "", classroom=None) -> int:
     """하루 기록 md 한 장을 나눠 넣는다 — 일정은 시트, 업무·습관·독서는 Notion(업무·습관은 NOTION_UNTIL 까지), 일기는 daily 에만,
     개선은 ideas.json 을 여기서 바로, 볼트 몫은 옵시디언 작업자에게. 작업자에게 못 맡기면 볼트에 직접 쓴다(잃지 않음).
-    실패 수를 돌려주고, md 는 inbox/done 으로 옮긴다(다시 apply 해도 겹치지 않게)."""
+    실패 수를 돌려주고, md 는 inbox/done 으로 옮긴다(다시 apply 해도 겹치지 않게) — 못 넣은 조각은 route_todo/ 에 남는다."""
     doc = parse(md.read_text(encoding="utf-8-sig"), (DATE_RE.search(md.stem) or [""])[0])
     acts = plan(doc)
-    _, screen, fails = apply(doc, acts, None, sheet or open_sheet, notion or open_notion, skip={"vault"})
+    sheet, notion = sheet or open_sheet, notion or open_notion
+    fails = retry_outside(sheet, notion, log)  # 지난번에 못 넣은 것부터
+    failed: list = []
+    sent, screen, new_fails = apply(doc, acts, None, sheet, notion, skip={"vault"}, failed=failed)
+    fails += new_fails
     for line in screen:
         log("  " + line)
+    if failed:
+        keep = data_dir(SKILL, "route_todo") / f"{md.stem}-{doc.digest}.md"
+        keep.write_text(retry_text(doc, [a.piece for a in failed]), encoding="utf-8")
+        log(f"  ↻ {len(failed)}건은 다음 실행 때 다시 넣음 — 남겨 둔 파일: {keep} (날짜가 틀렸으면 이 파일을 고치세요)")
     fails += (classroom or class_records)(doc, md.stem, log=log)
     try:
         who = (handoff or handoff_vault)(md, doc, acts, source, **({"lessons": lessons, "note": note} if lessons else {}))
@@ -748,7 +795,7 @@ def route(md: Path, source: str = "녹음", vault=None, sheet=None, notion=None,
         log(f"  작업자에게 못 맡김({str(exc)[:120]}) — 볼트에 직접 씀" + (" (수업 반성은 못 맡김)" if lessons else ""))
         try:
             v = vault or vault_path()
-            _, vs, vf = apply(doc, [a for a in acts if a.dest == "vault-note"], v)
+            _, vs, vf = apply(doc, [a for a in acts if a.dest == "vault-note"], v, before=sent)
             fails += vf
             for line in vs:
                 log("  " + line)
@@ -923,7 +970,7 @@ def gemini(log=print, wait: bool = False) -> int:
         md = convert(src, base / "inbox", base / "gemini")
         fails = route(md, source="제미나이", log=log)
     else:
-        fails = 0
+        fails = retry_outside(log=log)
         log("  새로 말해 둔 것이 없음")
     state.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")   # 끝까지 간 뒤에만 — 도중에 멈추면 다시 읽게
     return fails

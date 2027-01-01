@@ -41,12 +41,24 @@ def test_transcript_quote_checks_distinguish_exact_similar_missing_wrong_video_a
     (folders["video-one"]/"auto.txt").write_text("[0:00] alpha exact phrase appears here\n[1:00] another sentence\n[4:50] end\n",encoding="utf-8")
     (folders["video-two"]/"auto.txt").write_text("[0:00] totally different words appear here\n[4:50] end\n",encoding="utf-8")
     monkeypatch.setattr(nb,"metadata",lambda v:({"title":v["title"],"duration":300,"webpage_url":f"https://youtube.com/watch?v={v['id']}"},folders[v["id"]]))
-    answer='“alpha exact phrase appears here” (영상 하나, [0:00]) “alpha exact phrase appears slightly” (영상 하나, [0:00]) “totally different words appear here” (영상 하나, [1:30]) “invented quote” (영상 둘, [1:30])'
+    answer='“alpha exact phrase appears here” (영상 하나, [0:00]) “alpha exact phrase appears slightly” (영상 하나, [0:00]) “totally different words appear here” (영상 하나, [5:30]) “invented quote” (영상 둘, [1:30])'
     rows=nb.transcript_quote_checks(answer,[video,other])
     assert [r["status"] for r in rows]==["있음","비슷함","있음","없음"]
     assert rows[0]["timestamp"]=="0:00" and rows[0]["timestamp_match"]=="맞음"
     assert rows[2]["video_match"]=="틀림"
     assert rows[2]["timestamp_match"]=="틀림"
+
+
+def test_quote_check_finds_text_across_timestamp_and_subtitle_markers(monkeypatch,tmp_path):
+    video={"id":"crossing-video","title":"경계 영상","length":"2분"}
+    folder=tmp_path/"crossing"; folder.mkdir()
+    (folder/"auto.txt").write_text("[0:00] 첫 문장 연결\n## 0:30 중간 소제목\n[0:31] 표시 경계를 넘습니다.\n[1:30] 끝\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"경계 영상","duration":120},folder))
+    row=nb.transcript_quote_checks('“첫 문장 연결 표시 경계를 넘습니다.” (경계 영상, [0:20])',[video])[0]
+    assert row["status"]=="있음"
+    assert row["video_match"]=="맞음"
+    assert row["timestamp"]=="0:00"
+    assert row["timestamp_match"]=="맞음"
 
 
 def test_quote_check_keeps_paragraphs_and_accepts_nearby_or_before_timestamps(monkeypatch,tmp_path):
@@ -220,7 +232,7 @@ def test_build_lowers_chapter_headings_below_video_heading(tmp_path, monkeypatch
     monkeypatch.setattr(nb, "metadata", lambda _video: ({"title": "영상", "duration": 100}, folder))
     rendered, _ = nb.render_video({"id": "aaaaaaaaaaa"}, {}, folder)
     assert "## aaaaaaaaaaa" in rendered
-    assert "### 0:00 시작" in rendered
+    assert "### 0:00:00 시작 · 영상: aaaaaaaaaaa" in rendered
     assert "\n## 0:00 시작" not in rendered
 
 

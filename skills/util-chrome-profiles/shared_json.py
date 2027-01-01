@@ -12,7 +12,7 @@ from pathlib import Path
 
 try:
     import msvcrt
-except ImportError:  # Linux の CI・作業者
+except ImportError:  # Linux CI·작업자
     msvcrt = None
     try:
         import fcntl

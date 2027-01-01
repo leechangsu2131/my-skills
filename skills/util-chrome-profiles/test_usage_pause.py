@@ -79,14 +79,24 @@ def test_record_unreadable_file_returns_none_without_changing_bytes(tmp_path, mo
     assert path.read_bytes() == b'{"old": 1}'
 
 
-def test_no_time_text_still_reloads_and_saves_and_returns_none(tmp_path, monkeypatch):
+def test_no_time_text_does_not_read_or_write_file(tmp_path, monkeypatch):
     path = tmp_path / "pauses.json"
-    path.write_text('{"old": {"resume": "2026-11-28T12:00"}}', encoding="utf-8")
-    writes = []
-    original = up.atomic_file.write_text
-    monkeypatch.setattr(up.atomic_file, "write_text", lambda target, text: (writes.append((target, text)), original(target, text))[1])
-    assert up.record(path, "new", "아무 말", NOW) is None
-    assert writes and json.loads(path.read_text(encoding="utf-8")) == {"old": {"resume": "2026-11-28T12:00"}}
+    original = '{"old": {"resume": "2026-11-28T12:00"}}'
+    path.write_text(original, encoding="utf-8")
+    before_mtime = path.stat().st_mtime_ns
+    monkeypatch.setattr(up.shared_json, "read", lambda *a, **k: pytest.fail("unexpected read"))
+    monkeypatch.setattr(up.atomic_file, "write_text", lambda *a, **k: pytest.fail("unexpected write"))
+    assert up.record(path, "new", "No reset time is mentioned here.", NOW) is None
+    assert path.read_text(encoding="utf-8") == original
+    assert path.stat().st_mtime_ns == before_mtime
+
+
+def test_no_time_text_does_not_create_missing_file(tmp_path, monkeypatch):
+    path = tmp_path / "missing.json"
+    monkeypatch.setattr(up.shared_json, "read", lambda *a, **k: pytest.fail("unexpected read"))
+    monkeypatch.setattr(up.atomic_file, "write_text", lambda *a, **k: pytest.fail("unexpected write"))
+    assert up.record(path, "new", "No reset time is mentioned here.", NOW) is None
+    assert not path.exists()
 
 
 @pytest.mark.parametrize("text, want", [

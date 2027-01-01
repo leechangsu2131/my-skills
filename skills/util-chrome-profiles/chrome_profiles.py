@@ -9514,6 +9514,10 @@ class Manager(QMainWindow):
                 else:
                     merged_links = dict(disk_links)
                     merged_links.update(self.profile_links)
+                    if email:
+                        merged_links[key] = email
+                    else:
+                        merged_links.pop(key, None)
                     try:
                         config_merge.save_links(PROFILE_LINKS, merged_links)
                     except OSError as exc:

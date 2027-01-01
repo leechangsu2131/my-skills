@@ -205,6 +205,8 @@ def record(path: Path, name: str, text: str, now: datetime | None = None) -> dat
     no_time = resume is None and is_no_time_spent(text)
     if no_time:
         resume = now.replace(second=0, microsecond=0)
+    if resume is None:
+        return None
     global LOAD_FAILED
     data, status = shared_json.read(path, {}, seconds=max(0, deadline - shared_json.time.monotonic()), valid=lambda v: isinstance(v, dict))
     if status == "failed":

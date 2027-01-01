@@ -237,6 +237,34 @@ def test_unreadable_profile_links_do_not_get_overwritten_after_manager_starts(qa
         mgr.close()
 
 
+def test_unlink_after_unreadable_profile_links_keeps_other_disk_links(qapp, tmp_path, monkeypatch):
+    link_file = tmp_path / "profile_links.json"
+    link_file.write_text('{"Profile 1": "old@example.com", "Profile 2": "keep@example.com"}', encoding="utf-8")
+    original_read = cp.config_merge.shared_json.read
+
+    failed = False
+
+    def fail_initial_load(path, *args, **kwargs):
+        nonlocal failed
+        if Path(path) == link_file and not failed:
+            failed = True
+            raise OSError("temporary lock")
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(cp.config_merge.shared_json, "read", fail_initial_load)
+    mgr = _make_manager(tmp_path, monkeypatch, with_unlinked=True)
+    try:
+        assert mgr._profile_links_load_failed
+        info = mgr.profile_info["Profile 1"]
+        info["own_sid"] = "Profile 1"
+        info["sid"] = "acct:old@example.com"
+        mgr.key_of_sid[info["sid"]] = "Profile 1"
+        mgr.relink_profile("Profile 1", None)
+        assert json.loads(link_file.read_text(encoding="utf-8")) == {"Profile 2": "keep@example.com"}
+    finally:
+        mgr.close()
+
+
 def test_successful_pause_reload_clears_failed_flag_and_allows_save(qapp, tmp_path, monkeypatch):
     mgr = _make_manager(tmp_path, monkeypatch)
     try:

@@ -806,3 +806,13 @@ def test_quote_check_still_flags_really_wrong_title_and_handles_nfd_title(tmp_pa
     rows = nb.transcript_quote_checks(answer, videos)
     assert [(r["video_match"], r["timestamp_match"]) for r in rows] == [("맞음", "맞음"), ("틀림", "맞음")]
 
+
+def test_first_video_survives_the_play_all_button_that_shares_its_address():
+    row=lambda vid,name: SimpleNamespace(Name=name,ControlTypeName="HyperlinkControl",
+        Element=SimpleNamespace(GetCachedPropertyValue=lambda _prop: f"https://youtube.com/watch?v={vid}&list=PL1"))
+    controls=[row("aaaaaaaaaaa","모두 재생"),row("aaaaaaaaaaa","맨 위 영상 12분"),row("bbbbbbbbbbb","다음 영상 3분"),
+              SimpleNamespace(Name="동영상 2개",ControlTypeName="TextControl")]
+    links,texts=nb.yt.page_reader.read_all(
+        None,1,SimpleNamespace(read=lambda _h,reader,_d,seconds=4: reader()),SimpleNamespace(VALUE=1,read_controls=lambda _w: controls),
+        SimpleNamespace(PatternId=SimpleNamespace(Scroll=1)),nb.yt.get_id,nb.yt.page_reader.playlist_total)
+    assert [v["title"] for v in nb.yt.rows_from(links,texts)]==["맨 위 영상","다음 영상"]

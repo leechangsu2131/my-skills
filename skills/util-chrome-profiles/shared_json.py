@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import msvcrt
 import os
 import random
 import tempfile
@@ -11,8 +10,17 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+try:
+    import msvcrt
+except ImportError:  # Linux の CI・作業者
+    msvcrt = None
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
 
-def read(path: Path, default, *, seconds: float = 3, valid=None):
+
+def read(path: Path, default, *, seconds: float = 3, valid=None, quarantine: bool = True):
     path = Path(path)
     end = time.monotonic() + seconds
     malformed = False
@@ -36,6 +44,8 @@ def read(path: Path, default, *, seconds: float = 3, valid=None):
             time.sleep(random.uniform(.005, .03))
     if not malformed:
         return default, "failed"
+    if not quarantine:
+        return default, "broken"
     try:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         broken = path.with_name(f"{path.name}.broken-{stamp}")
@@ -50,14 +60,18 @@ def lock(path: Path, seconds: float = 3):
     lock_path = Path(path).with_suffix(Path(path).suffix + ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as f:
-        if f.seek(0, os.SEEK_END) == 0:
-            f.write(b"\0")
-            f.flush()
         end = time.monotonic() + seconds
         while True:
             try:
                 f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                if f.seek(0, os.SEEK_END) == 0:
+                    f.write(b"\0")
+                    f.flush()
+                f.seek(0)
+                if msvcrt is not None:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                elif fcntl is not None:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError:
                 if time.monotonic() >= end:
@@ -66,8 +80,11 @@ def lock(path: Path, seconds: float = 3):
         try:
             yield
         finally:
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            if msvcrt is not None:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            elif fcntl is not None:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def write(path: Path, text: str, *, seconds: float = 3):

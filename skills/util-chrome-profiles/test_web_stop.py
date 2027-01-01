@@ -1,7 +1,11 @@
 from datetime import datetime
+from contextlib import contextmanager, redirect_stderr
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 import web_stop
@@ -50,6 +54,48 @@ class WebStopTests(unittest.TestCase):
         self.assertEqual(web_stop.parse_until(text).isoformat(timespec="minutes"), "2027-01-03T14:24+09:00")
         self.assertEqual(web_stop.screen_notice(text)[0], "suspended")
         self.assertEqual(web_stop.screen_notice("Please verify you’re human to continue.")[0], "human")
+
+    def test_corrupt_file_stays_blocked_on_repeated_reads_then_expires(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "web-stops.json"
+            file.write_text("{broken", encoding="utf-8")
+            now = datetime(2027, 1, 2, 12, tzinfo=SEOUL)
+            for _ in range(3):
+                self.assertIsNotNone(web_stop.blocked("deepseek", now=now, file=file))
+            saved = json.loads(file.read_text(encoding="utf-8"))
+            self.assertTrue(any(item["site"] == "*" for item in saved["stops"]))
+            self.assertIsNone(web_stop.blocked("deepseek", now=datetime(2027, 1, 3, tzinfo=SEOUL), file=file))
+
+    def test_read_only_broken_repeat_check_does_not_move_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "web-stops.json"
+            file.write_text("{broken", encoding="utf-8")
+            self.assertTrue(web_stop.repeat_blocked("deepseek", "private prompt", file=file))
+            self.assertEqual(file.read_text(encoding="utf-8"), "{broken")
+
+    def test_write_functions_warn_without_recording_prompt_and_never_save_internal_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "web-stops.json"
+            file.write_text("{broken", encoding="utf-8")
+            web_stop.stop_until("deepseek", "사람 확인", datetime(2027, 1, 3, tzinfo=SEOUL), file=file)
+            data = json.loads(file.read_text(encoding="utf-8"))
+            self.assertNotIn("_broken", data)
+            self.assertTrue(any(item["site"] == "*" for item in data["stops"]))
+
+            @contextmanager
+            def fail_lock(_path):
+                raise PermissionError("locked")
+                yield
+
+            stderr = io.StringIO()
+            with mock.patch.object(web_stop.shared_json, "lock", fail_lock), redirect_stderr(stderr):
+                web_stop.stop_until("deepseek", "사람 확인", datetime(2027, 1, 3, tzinfo=SEOUL), file=file)
+                web_stop.record_failed("deepseek", "secret prompt", file=file)
+                web_stop.record_success("deepseek", "secret prompt", file=file)
+            output = stderr.getvalue()
+            self.assertEqual(output.count("웹 정지 기록 저장 실패"), 3)
+            self.assertIn("deepseek", output)
+            self.assertNotIn("secret prompt", output)
 
 if __name__ == "__main__":
     unittest.main()

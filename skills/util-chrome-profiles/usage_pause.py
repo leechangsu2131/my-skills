@@ -13,18 +13,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import tempfile
 import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-LOAD_FAILED = False
-
 import atomic_file
-import shared_json
 from config_path import shared_file_path
+import shared_json
+
+LOAD_FAILED = False
 
 PAUSE_WORDS = re.compile(r"일시\s*중지|사용량|한도|초기화|limit|usage|try again|다시 (제공|사용|시도)|resets?"
                          r"|무료\s*메시지|메시지를?\s*(모두\s*)?(사용|소진)|사용할\s*수\s*없|out of (free )?messages", re.I)
@@ -207,40 +205,30 @@ def record(path: Path, name: str, text: str, now: datetime | None = None) -> dat
     no_time = resume is None and is_no_time_spent(text)
     if no_time:
         resume = now.replace(second=0, microsecond=0)
-    if resume is None:
-        return None
     global LOAD_FAILED
     data, status = shared_json.read(path, {}, seconds=max(0, deadline - shared_json.time.monotonic()), valid=lambda v: isinstance(v, dict))
     if status == "failed":
         LOAD_FAILED = True
         return None
-    kind, pct = classify_usage(text)
-    entry = {"resume": resume.isoformat(timespec="minutes"), "seen": now.isoformat(timespec="minutes"),
-             "text": " ".join(text.split())[:120], "kind": kind}
-    if pct is not None:
-        entry["pct"] = pct
-    if no_time:
-        entry["no_time"] = True
-    data[name] = entry
-    end = deadline
-    stage = Path(tempfile.gettempdir()) / f"pauses-{os.getpid()}-{id(data)}.json"
-    try:
-        while True:
-            try:
-                atomic_file.write_text(stage, json.dumps(data, ensure_ascii=False, indent=1))
-                os.replace(stage, path)
-                break
-            except PermissionError:
-                if shared_json.time.monotonic() >= end:
-                    return None
-                shared_json.time.sleep(shared_json.random.uniform(.005, .03))
-    except OSError:
-        return None
-    finally:
+    if resume is not None:
+        kind, pct = classify_usage(text)
+        entry = {"resume": resume.isoformat(timespec="minutes"), "seen": now.isoformat(timespec="minutes"),
+                 "text": " ".join(text.split())[:120], "kind": kind}
+        if pct is not None:
+            entry["pct"] = pct
+        if no_time:
+            entry["no_time"] = True
+        data[name] = entry
+    while True:
         try:
-            stage.unlink(missing_ok=True)
+            atomic_file.write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
+            break
+        except (PermissionError, FileNotFoundError):
+            if shared_json.time.monotonic() >= deadline:
+                return None
+            shared_json.time.sleep(shared_json.random.uniform(.005, .03))
         except OSError:
-            pass
+            return None
     LOAD_FAILED = False
     return resume
 

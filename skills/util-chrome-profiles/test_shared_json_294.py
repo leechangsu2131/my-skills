@@ -1,4 +1,6 @@
 import json
+import importlib
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -55,3 +57,15 @@ def test_write_uses_distinct_temporary_file_and_replaces_atomically(tmp_path):
     shared_json.write(path, json.dumps({"new": 2}))
     assert json.loads(path.read_text(encoding="utf-8")) == {"new": 2}
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_usage_pause_imports_without_msvcrt(monkeypatch):
+    import usage_pause
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    try:
+        importlib.reload(shared_json)
+        assert importlib.reload(usage_pause)
+    finally:
+        monkeypatch.delitem(sys.modules, "msvcrt", raising=False)
+        importlib.reload(shared_json)
+        importlib.reload(usage_pause)

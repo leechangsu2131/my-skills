@@ -9,7 +9,6 @@ import imaplib
 import io
 import json
 import os
-import shared_json
 import re
 import struct
 import subprocess
@@ -19,6 +18,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import shared_json
 
 PORT = 9224
 BASE = f"http://127.0.0.1:{PORT}"
@@ -522,7 +523,11 @@ def validate_downloaded_image(
         )
     digest = hashlib.sha256(data).hexdigest()
     if history_path is not None:
-        history = _load_image_history(history_path)
+        try:
+            history = _load_image_history(history_path)
+        except OSError as exc:
+            print(f"그림 기록을 읽지 못했습니다: {type(exc).__name__}")
+            history = {"urls": [], "hashes": []}
         if src and src in history["urls"]:
             raise GenerationFailedError("새로 생성된 그림이 아니라 이전 실행과 같은 그림 주소입니다.")
         if digest in history["hashes"]:
@@ -724,7 +729,10 @@ def quota_reset_for(
     cur = now or datetime.now().astimezone()
     if cur.tzinfo is None:
         cur = cur.astimezone()
-    entry = _quota_entry_for(account, _load_quota(quota_path))
+    try:
+        entry = _quota_entry_for(account, _load_quota(quota_path))
+    except OSError:
+        return None
     if not isinstance(entry, dict):
         return None
     raw_ts = entry.get("reset_at")

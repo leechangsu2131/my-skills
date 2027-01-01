@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import json
 import os
-import shared_json
 from datetime import datetime, timedelta
 from pathlib import Path
+
+import shared_json
 
 UNGROUPED = "미분류"
 _MISSING = object()
@@ -253,8 +254,8 @@ def link_sid(key: str, account: str) -> str | None:
     return f"{'edge:' if key.startswith('edge:') else ''}acct:{account}"
 
 
-def load_links(path: Path) -> dict[str, str]:
-    data, status = shared_json.read(path, {}, valid=lambda v: isinstance(v, dict))
+def load_links(path: Path, *, seconds: float = 3) -> dict[str, str]:
+    data, status = shared_json.read(path, {}, seconds=seconds, valid=lambda v: isinstance(v, dict))
     if status == "failed":
         raise OSError(f"프로필 연결을 읽지 못함: {path}")
     if not isinstance(data, dict):

@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 
 import pytest
 
@@ -68,6 +69,24 @@ def test_no_time_spent_banner_recorded_as_lifted_now(tmp_path):
     assert up.record(path, "changsu", banner, NOW) == NOW.replace(second=0, microsecond=0)
     saved = up.load(path)["changsu"]
     assert saved["no_time"] is True and saved["kind"] == "pause"
+
+
+def test_record_unreadable_file_returns_none_without_changing_bytes(tmp_path, monkeypatch):
+    path = tmp_path / "pauses.json"
+    path.write_bytes(b'{"old": 1}')
+    monkeypatch.setattr(up.shared_json, "read", lambda *a, **k: ({}, "failed"))
+    assert up.record(path, "new", "무료 사용량은 오후 12:10 이후 다시 제공", NOW) is None
+    assert path.read_bytes() == b'{"old": 1}'
+
+
+def test_no_time_text_still_reloads_and_saves_and_returns_none(tmp_path, monkeypatch):
+    path = tmp_path / "pauses.json"
+    path.write_text('{"old": {"resume": "2026-11-28T12:00"}}', encoding="utf-8")
+    writes = []
+    original = up.atomic_file.write_text
+    monkeypatch.setattr(up.atomic_file, "write_text", lambda target, text: (writes.append((target, text)), original(target, text))[1])
+    assert up.record(path, "new", "아무 말", NOW) is None
+    assert writes and json.loads(path.read_text(encoding="utf-8")) == {"old": {"resume": "2026-11-28T12:00"}}
 
 
 @pytest.mark.parametrize("text, want", [

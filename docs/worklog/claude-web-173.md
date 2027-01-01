@@ -89,3 +89,4 @@
 - 2027-01-01 09:17 S8 (teacherlesson-assistant) PR 올림 — 날짜 지나 실패하던 시험 2개: 시험의 오늘을 2026-12-28 로 고정(한 줄)·ISSUES 기록. 자동 검사 대상 1421 통과·5 건너뜀·3 xfail
 - 2027-01-01 09:19 S8 (personal-storybook-reader) PR 올림 — #340 에 main 합침(날짜 시험은 #355 로 고쳐짐), 낡은 수업 비서 백로그 줄 지움. 검토·합치기 대기
 - 2027-01-02 00:12 S8 (personal-claim-check) 시작 (브랜치 task/S8-personal-claim-check)
+- 2027-01-02 05:11 S8 (personal-claim-check) 진행 — 다시 시작. 날짜가 지나면 실패하는 공개 보고서 시험을 찾음(오늘 1개, 3월이면 11개) / 다음: 시험의 오늘 고정, 이어서 코드 읽기

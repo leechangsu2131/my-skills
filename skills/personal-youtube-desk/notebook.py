@@ -291,6 +291,26 @@ def cmd_build(name: str) -> int:
     return 0
 
 
+def _upload_record(value, filename: str) -> dict | None:
+    """Read both the legacy filename-to-hash entry and the structured form."""
+    if isinstance(value, str):
+        return {"hash": value, "source_name": filename, "delete_names": []}
+    if isinstance(value, dict) and isinstance(value.get("hash"), str) and isinstance(value.get("source_name"), str):
+        return {"hash": value["hash"], "source_name": value["source_name"],
+                "delete_names": list(value.get("delete_names", []))}
+    return None
+
+
+def _save_uploads(path: Path, uploaded: dict) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(uploaded, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+    temporary.replace(path)
+
+
+def _source_name(file: Path, digest: str) -> str:
+    return f"{file.stem} [{digest[:6]}]{file.suffix}"
+
+
 def cmd_status(name: str) -> int:
     item, videos = playlist(name)
     output = out_dir(item["name"])
@@ -303,11 +323,17 @@ def cmd_status(name: str) -> int:
     names_path = output / "묶음.json"
     names = json.loads(names_path.read_text(encoding="utf-8")) if names_path.exists() else []
     merged = [output / name for name in names if (output / name).is_file()]
-    new = [p.name for p in merged if uploads.get(p.name) != hashlib.sha256(p.read_bytes()).hexdigest()]
+    new = []
+    for path in merged:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        record = _upload_record(uploads.get(path.name), path.name)
+        if not record or record["hash"] != digest or record["delete_names"]:
+            new.append(path.name)
     total = item.get("total_count")
     count_text = f"목록 화면 {total}편 · 읽음 {len(videos)}편" if total is not None else f"목록 {len(videos)}편"
     missing = max(0, int(total) - len(videos)) if total is not None else 0
-    uploaded = sum(1 for path in merged if uploads.get(path.name) == hashlib.sha256(path.read_bytes()).hexdigest())
+    uploaded = sum(1 for path in merged if (record := _upload_record(uploads.get(path.name), path.name))
+                   and record["hash"] == hashlib.sha256(path.read_bytes()).hexdigest() and not record["delete_names"])
     print(f"{count_text} · 대본 있음 {have}편 · 자막 없음/실패 {len(failed)}편 · 노트북에 올림 {uploaded}개 · 새로 바뀐 묶음 {len(new)}개")
     if missing:
         print(f"목록에서 읽지 못함 {missing}편 · 원인 확인 필요")
@@ -321,47 +347,99 @@ def cmd_status(name: str) -> int:
 def cmd_upload(name: str) -> int:
     item, _ = playlist(name)
     output = out_dir(item["name"])
-    names_path = output / "묶음.json"
+    names_path = output / "\uBB36\uC74C.json"
     if not names_path.is_file():
-        raise RuntimeError("먼저 build를 실행해 현재 묶음을 만드세요.")
+        raise RuntimeError("Run build first to create the current bundle list.")
     files = [output / value for value in json.loads(names_path.read_text(encoding="utf-8"))]
     if len(files) > 40:
-        raise RuntimeError(f"현재 묶음이 {len(files)}개라 올리지 않습니다(한도 40개).")
+        raise RuntimeError(f"There are {len(files)} current bundles; refusing to exceed the 40-source limit.")
     if any(not path.is_file() for path in files):
-        raise RuntimeError("현재 묶음 파일이 없어 올리지 않습니다. build를 다시 실행하세요.")
-    state_path = output / "올림.json"
+        raise RuntimeError("A current bundle file is missing. Run build again.")
+    state_path = output / "\uC62C\uB9BC.json"
     uploaded = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-    pending = [path for path in files if uploaded.get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest()]
-    if not pending:
-        print("올릴 새 묶음이 없습니다.")
-        return 0
-    command = [sys.executable, str(SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py"),
-               "--title", f"유튜브 {item['name']}", "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--check"]
-    checked = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    check_command = [sys.executable, str(SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py"),
+                     "--title", f"\uC720\uD29C\uBE0C {item['name']}", "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--check"]
+    checked = subprocess.run(check_command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if checked.returncode:
         print(checked.stderr or checked.stdout, file=sys.stderr)
         return checked.returncode
     try:
         snapshot = json.loads(checked.stdout)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("NotebookLM 상태 확인 결과를 읽지 못해 올리지 않습니다.") from exc
-    existing_names = set(snapshot.get("source_names", []))
-    added_count = sum(path.name not in existing_names for path in pending)
-    if int(snapshot.get("sources", 0)) + added_count > 40:
-        raise RuntimeError(f"올린 뒤 소스가 40개를 넘어 올리지 않습니다(현재 {snapshot.get('sources')}개, 추가 {added_count}개).")
+        raise RuntimeError("Could not parse the NotebookLM status response; nothing was uploaded.") from exc
+    if snapshot.get("spinners", 0):
+        raise RuntimeError("NotebookLM has sources still processing; nothing was uploaded.")
+    existing_names = list(snapshot.get("source_names", []))
+    source_count = int(snapshot.get("sources", len(existing_names)))
     uploader = str((SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py").resolve())
-    for path in pending:
-        result = subprocess.run([
-            sys.executable, uploader, "--title", f"유튜브 {item['name']}",
-            "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--replace", str(path),
-        ], capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if result.returncode:
-            print(result.stderr or result.stdout, file=sys.stderr)
-            print(f"여기까지 올림 확인: {len(uploaded)}개")
-            return result.returncode
-        uploaded[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
-        state_path.write_text(json.dumps(uploaded, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(result.stdout.strip())
+    changed = False
+    for path in files:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        target_name = _source_name(path, digest)
+        prior = _upload_record(uploaded.get(path.name), path.name)
+        if prior and prior["hash"] == digest and prior["source_name"] == target_name:
+            record = prior
+        else:
+            old_names = []
+            if prior:
+                old_names = [prior["source_name"]]
+                old_names.extend(prior["delete_names"])
+            old_names = list(dict.fromkeys(old for old in old_names if old != target_name))
+            record = {"hash": digest, "source_name": target_name, "delete_names": old_names}
+
+        target_count = sum(1 for source in existing_names if source.strip() == target_name)
+        if target_count == 1 and prior and prior["hash"] == digest and prior["source_name"] == target_name and not record["delete_names"]:
+            continue
+        if target_count > 1:
+            raise RuntimeError(f"The new source name {target_name!r} occurs {target_count} times; stopping.")
+        if target_count == 0:
+            # Count the temporary second copy against the notebook's 40-source limit.
+            if source_count + 1 > 40:
+                raise RuntimeError(f"Adding the new source would temporarily exceed 40 sources (currently {source_count}): {target_name}")
+            with tempfile.TemporaryDirectory(prefix="youtube-notebook-") as temp_dir:
+                temp_file = Path(temp_dir) / target_name
+                temp_file.write_bytes(path.read_bytes())
+                result = subprocess.run([
+                    sys.executable, uploader, "--title", f"\uC720\uD29C\uBE0C {item['name']}",
+                    "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", str(temp_file),
+                ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode:
+                print(result.stderr or result.stdout, file=sys.stderr)
+                print("Upload stopped; the successful sources are recorded in the state file.")
+                return result.returncode
+            source_count += 1
+            existing_names.append(target_name)
+            print(result.stdout.strip())
+
+        # Save ownership and pending removals before touching any old source.
+        uploaded[path.name] = record
+        _save_uploads(state_path, uploaded)
+        changed = True
+        for old_name in list(record["delete_names"]):
+            old_count = sum(1 for source in existing_names if source.strip() == old_name)
+            if old_count == 0:
+                record["delete_names"].remove(old_name)
+                uploaded[path.name] = record
+                _save_uploads(state_path, uploaded)
+                continue
+            if old_count != 1:
+                raise RuntimeError(f"Recorded old source {old_name!r} occurs {old_count} times; nothing was deleted.")
+            result = subprocess.run([
+                sys.executable, uploader, "--title", f"\uC720\uD29C\uBE0C {item['name']}",
+                "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--delete-source", old_name,
+            ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode:
+                print(result.stderr or result.stdout, file=sys.stderr)
+                print(f"Recorded old source is still pending removal: {old_name}")
+                return result.returncode
+            existing_names.remove(old_name)
+            source_count -= 1
+            record["delete_names"].remove(old_name)
+            uploaded[path.name] = record
+            _save_uploads(state_path, uploaded)
+            print(result.stdout.strip())
+    if not changed:
+        print("No new bundles to upload.")
     return 0
 
 

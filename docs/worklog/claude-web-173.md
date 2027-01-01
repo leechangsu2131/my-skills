@@ -75,3 +75,5 @@
 - 2026-11-30 07:46 T79 PR 올림 — 따라잡기 '뒤 차시 밀기'(push_rest, 화면 체크 기본 켜짐). CatchUpTest +9·변이 10 잡음·크롬 점검. 다음: 교사 PC 에서 실제 진도표로 따라잡기 한 번 해 보고 시간표 확인
 - 2026-12-28 13:40 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-todo-gear-hold)
 - 2026-12-28 13:40 S8(personal-storybook-reader) PR 올림 — 선생님 할 일의 ⚙ '짧게' 안내를 1초 누르기로 바로잡는 줄 추가(GearHold 코드 1000·3000ms 확인), 얕은 복제 도구 문제 한 줄. 문서만, build_catalog --check 통과
+- 2027-01-01 09:15 S8 (teacherlesson-assistant) 시작 (브랜치 fix/teacherlesson-assistant-test-date) — 교사 승인(01-01 "응"): main 자동 검사를 막는 날짜 시험에 날짜 고정 한 줄
+- 2027-01-01 09:17 S8 (teacherlesson-assistant) PR 올림 — 날짜 지나 실패하던 시험 2개: 시험의 오늘을 2026-12-28 로 고정(한 줄)·ISSUES 기록. 자동 검사 대상 1421 통과·5 건너뜀·3 xfail

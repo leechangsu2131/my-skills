@@ -794,3 +794,31 @@ def test_weekly_usage_breaks_ties_only(tmp_path, monkeypatch, capsys):
     assert lines["unknown"].endswith("주간 모름")
     assert "주간 99% 남음(" in lines["waiting"]
 
+
+def _track_once(monkeypatch, kind):
+    """PR 이 열렸는데 TASKS 는 「열림」 그대로인 깃허브 모양. 두 번째 바퀴로 넘어가면 LookupError."""
+    monkeypatch.setattr(ho, "group_repo", lambda group: "repo")
+    monkeypatch.setattr(ho, "parse_remote", lambda url: ("github", "me/repo"))
+    monkeypatch.setattr(ho, "git", lambda *a, **k: "")
+    monkeypatch.setattr(ho, "task_branches", lambda repo, tid: {"task/T9-x": "abc"})
+    monkeypatch.setattr(ho, "find_mrs", lambda *a: [{"iid": 7, "state": "opened", "title": "T9", "url": "u"}])
+    monkeypatch.setattr(ho, "tasks_status", lambda text, tid: "열림")
+    monkeypatch.setattr(ho.fm, "call", lambda *a, **k: {})
+    monkeypatch.setattr(ho, "card_by_worker", lambda state, who: card("176", "sid"))
+    monkeypatch.setattr(ho.fm, "kind_of", lambda c: kind)
+    monkeypatch.setattr(ho.fm, "is_busy", lambda c: kind == "busy")
+
+    def stop(seconds):
+        raise LookupError
+    monkeypatch.setattr(ho.time, "sleep", stop)
+    ho.cmd_track(["깃허브", "T9", "--worker", "176"])
+
+
+def test_track_ends_when_pr_open_and_answer_done_though_tasks_still_open(monkeypatch, capsys):
+    _track_once(monkeypatch, "done")
+    assert "끝: MR !7 올라옴" in capsys.readouterr().out
+
+
+def test_track_keeps_watching_while_worker_still_answering(monkeypatch):
+    with pytest.raises(LookupError):
+        _track_once(monkeypatch, "busy")

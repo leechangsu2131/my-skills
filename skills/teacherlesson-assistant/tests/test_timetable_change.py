@@ -149,6 +149,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(sm, "_patch", db._patch)
     monkeypatch.setattr(sm, "_post", db._post)
     monkeypatch.setattr(sm, "_slots_joined", db._slots_joined)
+    monkeypatch.setattr(sm, "_today", lambda: date(2026, 12, 28))  # 가짜 진도의 첫날 — 실제 날짜와 상관없이 같은 결과
     changes_path = tmp_path / "timetable" / "changes.json"
     backup_dir = tmp_path / "schedule_backups"
     neis_path = tmp_path / "neis_week.json"

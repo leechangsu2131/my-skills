@@ -310,7 +310,7 @@ def test_upload_resumes_after_old_source_was_already_deleted(tmp_path, monkeypat
     assert json.loads((out / "\uC62C\uB9BC.json").read_text(encoding="utf-8"))[path.name]["delete_names"] == []
 
 
-def test_upload_removes_legacy_name_left_beside_already_recorded_hashed_source(tmp_path, monkeypatch):
+def test_upload_keeps_unrecorded_source_with_the_plain_bundle_name(tmp_path, monkeypatch):
     out, path = _upload_fixture(tmp_path, monkeypatch)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     target = f"topic [{digest[:6]}].md"
@@ -325,10 +325,9 @@ def test_upload_removes_legacy_name_left_beside_already_recorded_hashed_source(t
 
     monkeypatch.setattr(nb.subprocess, "run", fake_run)
     assert nb.cmd_upload("AI coding") == 0
-    assert len(calls) == 2
-    assert calls[1][-1] == path.name
-    saved = json.loads((out / "올림.json").read_text(encoding="utf-8"))[path.name]
-    assert saved["delete_names"] == []
+    # 기록에 없는 이름은 선생님이 직접 넣은 자료일 수 있으니 지우지 않는다.
+    assert len(calls) == 1
+    assert not any("--delete-source" in call for call in calls)
 
 
 def test_upload_keeps_duplicate_owned_old_names_and_does_not_delete(tmp_path, monkeypatch):

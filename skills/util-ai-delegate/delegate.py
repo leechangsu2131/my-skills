@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -365,11 +366,23 @@ def _env_values():
         return {}
 
 
+def _when_unlocked(action, seconds=5):
+    """윈도우는 다른 실행이 같은 파일을 읽거나 바꿔 끼우는 순간 PermissionError 를 낸다 — 잠깐씩 기다렸다 다시(ISSUE-128)."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(random.uniform(0.005, 0.03))   # 서로 같은 박자로 부딪히지 않게
+
+
 def _state():
     _, path = _paths()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(_when_unlocked(lambda: path.read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):   # 못 읽은 것을 빈 목록으로 보면 다음 저장이 계정을 다 지운다(ISSUE-128)
         raw = {}
     state = {engine: {} for engine in ENGINES}
     for engine in ENGINES:
@@ -438,7 +451,7 @@ def _save(state):
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
             f.write("\n")
-        os.replace(tmp_name, path)
+        _when_unlocked(lambda: os.replace(tmp_name, path))
     finally:
         try:
             os.unlink(tmp_name)

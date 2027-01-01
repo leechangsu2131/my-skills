@@ -441,6 +441,39 @@ def test_real_cli_errors_at_end_are_still_detected():
     assert kind("agy", "You are not logged in") == "login"
 
 
+def test_state_waits_when_file_is_briefly_locked(monkeypatch, tmp_path):
+    """ISSUE-128: 다른 실행이 같은 순간에 쓰면 윈도우가 잠깐 거절한다 — 기다렸다 다시 하고, 끝내 못 읽으면 빈 목록으로 넘어가지 않는다."""
+    import pytest
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    state = d._state()
+    state["codex"]["keep"] = {"email": "k@x"}
+    d._save(state)
+    path, real_read, real_replace, left = d._paths()[1], Path.read_text, d.os.replace, {"read": 2, "replace": 2}
+
+    def locked(kind, real):
+        def call(*args, **kw):
+            if left[kind] > 0:
+                left[kind] -= 1
+                raise PermissionError(13, "잠깐 잠김")
+            return real(*args, **kw)
+        return call
+
+    monkeypatch.setattr(Path, "read_text", locked("read", real_read))
+    monkeypatch.setattr(d.os, "replace", locked("replace", real_replace))
+    state = d._state()
+    assert "keep" in state["codex"]
+    state["codex"]["more"] = {"email": "m@x"}
+    d._save(state)
+    assert {"keep", "more"} <= set(d._state()["codex"]) and left == {"read": 0, "replace": 0}
+    left["read"] = float("inf")
+    clock = iter(range(10 ** 6))
+    monkeypatch.setattr(d.time, "monotonic", lambda: next(clock))   # 진짜로 5초 기다리지 않게
+    with pytest.raises(PermissionError):
+        d._state()
+    assert "keep" in real_read(path, encoding="utf-8")
+
+
 def test_refresh_keeps_changes_made_while_reading(monkeypatch, tmp_path):
     """ISSUE-017: 남은 %를 읽는 동안 다른 실행이 고친 상태(계정 빼기·더하기·마지막 사용)를 덮어쓰지 않는다."""
     use_tmp_data(monkeypatch, tmp_path)

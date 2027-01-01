@@ -4,6 +4,17 @@
 
 ## 🔵 진행 중
 
+### ISSUE-128: 여러 실행이 겹치면 계정 상태 저장이 죽거나 계정 목록을 빈 것으로 읽음 (2027-01-02, 교사 "가끔 실패하는 시험도 고쳐줘")
+- **종류**: 동시 실행
+- **상태**: 🟢 고침(1-2)
+- **증상**: `test_refresh_keeps_changes_made_while_reading` 이 가끔 `_save` 의 `os.replace` 에서 `PermissionError`(12번 중 4번).
+- **원인**: 시험이 아니라 도구 문제. 윈도우는 다른 실행이 `state.json` 을 읽거나 바꿔 끼우는 순간 읽기·바꾸기를 거절한다. `_save` 는 한 번 거절되면 죽었고, `_state` 는 거절된 것을 `{}`(계정 없음)로 보아 그 뒤 저장하면 계정 목록이 지워질 수 있었다. 프로세스 4개로 8초 읽고 쓰게 하니 예외 1847번, 빈 목록 809번. 실제로 목록이 지워진 일이 있었는지는 확인하지 않음.
+- **해결**: `_when_unlocked` — `PermissionError` 면 5~30ms 쉬고 다시(5초까지). 끝내 못 읽으면 빈 목록 대신 오류로 멈춤. 파일이 아예 없을 때만 빈 목록.
+- **시험**: 같은 경합에서 예외 0·빈 목록 0. 그 시험은 셋씩 동시에 45번 모두 통과. `test_state_waits_when_file_is_briefly_locked` 추가(고치기 전 코드에서 실패 확인).
+- **남은 것**: 두 실행이 같은 순간에 '읽고 고쳐 저장'하면 한쪽 고침이 덮일 수 있는 것은 그대로(`_save_entry` 가 한 줄만 바꿔 틈을 줄여 둠, ISSUE-005·017).
+- → 노하우: SKILL.md '고칠 때'
+- **관련 파일**: `delegate.py`, `test_delegate.py`.
+
 ### ISSUE-127: 로그인된 코덱스 4개가 '로그인 안 됨'으로 남아 기간이 안 시작됨 (2027-01-02, 교사 "갱신시점을 지금부터한달이 되도록")
 - **종류**: 계정 상태 표시
 - **상태**: 🟢 고침(1-2) — 2-1(월) 07:00 예약 뒤 `start.log` 에서 이 네 계정이 시작됐는지 확인
@@ -12,7 +23,7 @@
 - **해결**: 네 계정에 `run --account … --once` 로 한 줄씩 보내 시작(다시 참 2-1 06:03, 다시 읽어도 시각이 안 밀림). `_refresh_codex` 가 사용량을 실제로 읽은 계정은 표시를 `ok` 로 풂. 못 읽은 계정(401 등)은 그대로 둠. 안티그래비티 쪽은 바꾸지 않음.
 - **함께 고침**: `accounts --help` 가 `ValueError: unsupported format character` 로 죽던 것 — 도움말 글의 `%` 를 `%%` 로.
 - **시험**: `test_refresh_codex_clears_false_login_mark`, `test_help_texts_print`(모든 명령의 도움말). 전체 59 passed, 5 skipped(3번 거듭).
-- **남은 것**: `test_refresh_keeps_changes_made_while_reading` 이 가끔 `_save` 의 `os.replace` 에서 `PermissionError`(고치기 전 코드도 12번 중 4번, 고친 뒤 12번 중 1번) — 이번 고침과 무관, 실제 실행에서 난 기록은 찾아보지 않음.
+- **남은 것**: 가끔 실패하던 `test_refresh_keeps_changes_made_while_reading` 은 ISSUE-128 에서 고침.
 - → 노하우: SKILL.md '고칠 때'
 - **관련 파일**: `delegate.py`, `test_delegate.py`.
 

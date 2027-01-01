@@ -8,21 +8,21 @@ util-ai-delegate ISSUE-128(못 읽은 것을 빈 값으로 보고 저장해 내�
 
 | 파일 | 데이터 | 함께 쓰는 쪽 | 5판 중 원래 기록이 사라진 판 | 잃는 것 | 확인 |
 |---|---|---|---|---|---|
-| `skills/util-chrome-profiles/usage_pause.py` `load`→`record`·`--clear` | `pauses.json`(OneDrive, 두 PC) | 두 PC 의 매니저, OneDrive, 읽는 쪽은 작업반장 `handoff.py` | 5 (`PermissionError` 930번도) | 계정별 소진·풀리는 시각 모두 | ✅ 고침(1-2, ISSUE-294)
-| `skills/util-chrome-profiles/web_stop.py` `_read`→`_write` | `web-stops.json` | `ai_web.py`·`claude_web.py`·`comet_web.py` 가 따로 도는 프로그램. 점검 중에도 다른 대화가 씀 | 4 | '사람 확인'·계정 정지 멈춤 기록 → 멈춰야 할 사이트에 다시 보냄 | ✅ 고침(1-2, ISSUE-294)
-| `skills/util-worker-foreman/foreman.py` `_json_file`→`mark_seen`·`add_waited` | `wait_seen.json`·`wait_spent.json` | `wait` 가 도는 동안 다른 `chat`·`wait` | 5 | 읽은 표시·기다린 시간(잃는 것은 작음) | |
+| `skills/util-chrome-profiles/usage_pause.py` `load`→`record`·`--clear` | `pauses.json`(OneDrive, 두 PC) | 두 PC 의 매니저, OneDrive, 읽는 쪽은 작업반장 `handoff.py` | 5 (`PermissionError` 930번도) | 계정별 소진·풀리는 시각 모두 | ✅ 고침(1-2, ISSUE-294) |
+| `skills/util-chrome-profiles/web_stop.py` `_read`→`_write` | `web-stops.json` | `ai_web.py`·`claude_web.py`·`comet_web.py` 가 따로 도는 프로그램. 점검 중에도 다른 대화가 씀 | 4 | '사람 확인'·계정 정지 멈춤 기록 → 멈춰야 할 사이트에 다시 보냄 | ✅ 고침(1-2, ISSUE-294) |
+| `skills/util-worker-foreman/foreman.py` `_json_file`→`mark_seen`·`add_waited` | `wait_seen.json`·`wait_spent.json` | `wait` 가 도는 동안 다른 `chat`·`wait` | 5 | 읽은 표시·기다린 시간(잃는 것은 작음) | ✅ 고침(1-2, ISSUE-082) |
 
 뒤의 둘은 바꿔 끼우지 않고 `write_text` 로 바로 써서, 쓰는 도중에 읽히면 반쪽 JSON 을 빈 값으로 본다.
 
 ## 같이 고치면 좋은 곳 — 코드로만 확인(재현 안 함)
 
-| 파일 | 까닭 |
-|---|---|
-| `skills/teacherlesson-assistant/attendance.py` `_read`→`add` | 서버 하나가 잠금을 잡고 쓰므로 겹칠 일은 드묾. 하지만 그날 파일을 못 읽으면 새 한 건만 남고 그날 출결 기록이 지워짐 |
-| `tools/env_watch.py` `load`→`watch` | 기록을 못 읽으면 '처음'으로 보고 지금 `.env` 를 기준으로 삼음. 그때 `.env` 가 옛 모양이면 알리지 못함 |
-| `skills/util-ai-delegate/direct_work_hook.py` | 도구를 한꺼번에 여럿 쓰면 훅도 동시에 돎. 잃는 것은 고친 줄 수 |
-| `skills/util-chrome-profiles/config_merge.py` `load_links`, `chatgpt_web.py` 한도·그림 기록 | 손으로 적은 프로필↔계정 연결, 계정별 한도 | | ✅ 고침(1-2, ISSUE-294)
-| `skills/_shared/teacher_check.py` | 시험 결과. 다시 돌리면 나옴 |
+| 파일 | 까닭 | 확인 |
+|---|---|---|
+| `skills/teacherlesson-assistant/attendance.py` `_read`→`add` | 서버 하나가 잠금을 잡고 쓰므로 겹칠 일은 드묾. 하지만 그날 파일을 못 읽으면 새 한 건만 남고 그날 출결 기록이 지워짐 | ✅ 고침(1-2, ISSUE-229) |
+| `tools/env_watch.py` `load`→`watch` | 기록을 못 읽으면 '처음'으로 보고 지금 `.env` 를 기준으로 삼음. 그때 `.env` 가 옛 모양이면 알리지 못함 | ✅ 고침(1-2, docs/knowhow/env-file.md) |
+| `skills/util-ai-delegate/direct_work_hook.py` | 도구를 한꺼번에 여럿 쓰면 훅도 동시에 돎. 잃는 것은 고친 줄 수 | ✅ 고침(1-2, ISSUE-130) |
+| `skills/util-chrome-profiles/config_merge.py` `load_links`, `chatgpt_web.py` 한도·그림 기록 | 손으로 적은 프로필↔계정 연결, 계정별 한도 | ✅ 고침(1-2, ISSUE-294) |
+| `skills/_shared/teacher_check.py` | 시험 결과. 다시 돌리면 나옴 | ✅ 고침(1-2, ISSUE-130) |
 
 ## 그대로 둬도 되는 곳
 

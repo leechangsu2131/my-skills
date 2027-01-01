@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
+import time
 import threading
 import uuid
 from datetime import date, datetime
@@ -40,18 +42,42 @@ def _path(base, day: str) -> Path:
 
 
 def _read(path: Path) -> list[dict]:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return []
-    return value if isinstance(value, list) else []
+    end = time.monotonic() + 1
+    while True:
+        try:
+            value = json.loads(path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as exc:
+            if time.monotonic() >= end:
+                raise ValueError("오늘 출결 기록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.") from exc
+            time.sleep(0.005 + (time.monotonic() % 0.02))
+            continue
+        if not isinstance(value, list):
+            raise ValueError("오늘 출결 기록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.")
+        return value
 
 
 def _write(path: Path, entries: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(entries, ensure_ascii=False, indent=2))
+        end = time.monotonic() + 1
+        while True:
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if time.monotonic() >= end:
+                    raise ValueError("출결을 저장하지 못했어요. 다시 눌러 주세요.") from None
+                time.sleep(0.005 + (time.monotonic() % 0.02))
+    except OSError:
+        raise ValueError("출결을 저장하지 못했어요. 다시 눌러 주세요.") from None
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def get(base, roster_path, day: str) -> dict:

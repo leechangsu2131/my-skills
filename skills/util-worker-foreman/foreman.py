@@ -38,6 +38,8 @@ import contextlib
 import http.client
 import json
 import os
+import tempfile
+import time
 import re
 import subprocess
 import sys
@@ -2123,7 +2125,17 @@ def cmd_check(group: str, path: Path) -> None:
         sent_now = {w: st for w, st in recent_sent(dp.read_text(encoding="utf-8") if dp.is_file() else "", now,
                                                     minutes=24 * 60).items()
                     if not since or (_sent_time(st, now) or now) >= since}
-        found += round_followups(state, sent_now, _json_file("wait_seen.json")[1], _json_file("wait_spent.json")[1])
+        try:
+            _, seen = _json_file("wait_seen.json")
+        except OSError as exc:
+            print(f"⚠ 읽은 표시를 읽지 못했어요: {exc}")
+            seen = {}
+        try:
+            _, spent = _json_file("wait_spent.json")
+        except OSError as exc:
+            print(f"⚠ 기다린 시간을 읽지 못했어요: {exc}")
+            spent = {}
+        found += round_followups(state, sent_now, seen, spent)
         idle = idle_section(state, _recent(state))
         group_idle = next((line for line in idle if line.startswith(f"### {group} — 놀고 있는 ")), "")
         assigned = assigned_count(scoped_entries)
@@ -2762,27 +2774,117 @@ WAIT_ROUND_MIN = 30     # 바퀴를 끝내기 전에 일하는 작업자를 이�
 
 def _json_file(name: str) -> tuple[Path, dict]:
     path = data_dir(SKILL) / name
-    try:
-        return path, json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    end = time.monotonic() + 3
+    while True:
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return path, {}
+        except ValueError:
+            if time.monotonic() < end:
+                time.sleep(0.005 + (time.monotonic() % 0.02))
+                continue
+            broken = path.with_name(f"{path.name}.broken-{time.strftime('%Y%m%d-%H%M%S')}")
+            try:
+                os.replace(path, broken)
+            except OSError as exc:
+                raise OSError(f"{name} 보존 실패") from exc
+            return path, {}
+        except OSError as exc:
+            if time.monotonic() >= end:
+                raise OSError(f"{name} 읽기 실패") from exc
+            time.sleep(0.005 + (time.monotonic() % 0.02))
+            continue
+        if isinstance(value, dict):
+            return path, value
+        broken = path.with_name(f"{path.name}.broken-{time.strftime('%Y%m%d-%H%M%S')}")
+        try:
+            os.replace(path, broken)
+        except OSError as exc:
+            raise OSError(f"{name} 보존 실패") from exc
         return path, {}
+
+
+def _locked_json(name: str, update=None) -> dict:
+    try:
+        import msvcrt
+    except ImportError:
+        msvcrt = None
+    path = data_dir(SKILL) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    with lock_path.open("a+b") as lock:
+        end = time.monotonic() + 3
+        while True:
+            try:
+                lock.seek(0, os.SEEK_END)
+                if lock.tell() == 0:
+                    lock.write(b"0"); lock.flush()
+                lock.seek(0)
+                if msvcrt:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= end:
+                    raise OSError(f"{name} 잠금 실패") from exc
+                time.sleep(0.01 + (time.monotonic() % 0.02))
+        try:
+            _, data = _json_file(name)
+            if update is None:
+                return data
+            before = json.dumps(data, ensure_ascii=False, sort_keys=True)
+            update(data)
+            if json.dumps(data, ensure_ascii=False, sort_keys=True) == before:
+                return data
+            fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+            tmp = Path(temp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(data, ensure_ascii=False, indent=1))
+                end = time.monotonic() + 3
+                while True:
+                    try:
+                        os.replace(tmp, path); break
+                    except PermissionError:
+                        if time.monotonic() >= end:
+                            raise
+                        time.sleep(0.01 + (time.monotonic() % 0.02))
+            finally:
+                tmp.unlink(missing_ok=True)
+            return data
+        finally:
+            lock.seek(0)
+            if msvcrt:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def mark_seen(who: str, stamp: str) -> None:
     """이번 바퀴에 보낸 작업자의 답을 읽었다고 적음(wait 가 끝난 것을 알렸거나 chat 으로 읽음)."""
-    path, seen = _json_file("wait_seen.json")
-    if seen.get(who) != stamp:
-        seen[who] = stamp
-        path.write_text(json.dumps(seen, ensure_ascii=False, indent=1), encoding="utf-8")
+    def update(seen):
+        if seen.get(who) != stamp:
+            seen[who] = stamp
+    try:
+        _locked_json("wait_seen.json", update)
+    except OSError as exc:
+        print(f"⚠ 읽은 표시를 저장하지 못했어요: {exc}")
 
 
 def add_waited(who: str, stamp: str, minutes: float) -> None:
     """이번 보냄(stamp)을 두고 그 작업자를 기다린 시간을 더함 — wait --max 1 을 여러 번 해도 합쳐 셈."""
-    path, spent = _json_file("wait_spent.json")
-    row = spent.get(who) if (spent.get(who) or {}).get("stamp") == stamp else {"stamp": stamp, "min": 0.0}
-    row["min"] = round(row["min"] + minutes, 1)
-    spent[who] = row
-    path.write_text(json.dumps(spent, ensure_ascii=False, indent=1), encoding="utf-8")
+    def update(spent):
+        row = spent.get(who) if (spent.get(who) or {}).get("stamp") == stamp else {"stamp": stamp, "min": 0.0}
+        row["min"] = round(row["min"] + minutes, 1)
+        spent[who] = row
+    try:
+        _locked_json("wait_spent.json", update)
+    except OSError as exc:
+        print(f"⚠ 기다린 시간을 저장하지 못했어요: {exc}")
 
 
 def round_followups(state: dict, sent: dict[str, str], seen: dict, spent: dict) -> list[str]:
@@ -2977,10 +3079,10 @@ def cmd_wait(args: list[str]) -> None:
     groups, rest = group_args(args)
     mx = float(rest[rest.index("--max") + 1]) if "--max" in rest and rest.index("--max") + 1 < len(rest) else 15.0
     names = [a for i, a in enumerate(rest) if not a.startswith("--") and (i == 0 or rest[i - 1] != "--max")]
-    seen_path = data_dir(SKILL) / "wait_seen.json"
     try:
-        seen = json.loads(seen_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        seen = _locked_json("wait_seen.json")
+    except OSError as exc:
+        print(f"⚠ 읽은 표시를 읽지 못했어요: {exc}")
         seen = {}
     sent = recent_sent(drafts_path().read_text(encoding="utf-8") if drafts_path().is_file() else "", datetime.now())
     who_list = names or wait_targets(sent, seen)

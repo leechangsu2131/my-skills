@@ -170,3 +170,15 @@ def test_card_shows_result_without_wall_of_text(qapp):
     card.show_item({**base, "url": "w", "todo": "합칠까요?"})
     assert card.check_label.isHidden()
     card.close()
+
+
+def test_runner_keeps_passed_result_when_disk_save_fails(tmp_path, monkeypatch):
+    runner = tc.Runner(root=tmp_path, path=tmp_path / "results.json")
+    runner.checks = {"click": {"skill": "demo", "path": tmp_path / "check.py", "words": []}}
+    passed = {"state": "passed", "passed": 1, "total": 1, "failed": [], "at": "01-02 10:00", "rev": "abc"}
+    monkeypatch.setattr(tc, "load_results", lambda _path: {})
+    monkeypatch.setattr(tc, "code_rev", lambda *_args: "abc")
+    monkeypatch.setattr(tc, "run_check", lambda *_args: passed)
+    monkeypatch.setattr(tc, "save_result", lambda *_args: (_ for _ in ()).throw(OSError("disk full")))
+    runner._ensure("click")
+    assert runner.known["click"] == passed

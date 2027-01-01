@@ -21,3 +21,4 @@
 - 2026-12-28 10:59 T272 이어받음 (브랜치 task/T272-title-matcher, 앞 — claude-web-185, 총괄 지시) — #315 검토(claude-web-162) 반영: 맞춘 줄 밖에 큰 줄이 남으면 모름, 시험 4개 추가(3개는 고치기 전 실패 확인), TitleMatcherTest 20/20 (kotlinc). 다음: 다른 작업자 재검토·합치기
 - 2026-12-29 09:38 S8 (admin-meeting-board) 시작 (브랜치 task/S8-admin-meeting-board-tv-guide)
 - 2026-12-29 09:40 S8 PR 올림 — 회의판 폰 화면에 TV 연결 안내(admin-meeting-board ISSUE-008). test_function 17개·e2e fault·390/820px 화면 확인 통과 / e2e real 은 Gemini 키가 없어 못 함
+- 2027-01-01 20:21 T304 시작 (브랜치 task/T304-weekly-usage)

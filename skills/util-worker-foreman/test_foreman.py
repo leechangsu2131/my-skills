@@ -1,5 +1,6 @@
 """작업반장 시험 — 가짜 현황판 상태만 쓴다. 진짜 매니저에 묻거나 보내지 않는다."""
 import json
+import re
 from pathlib import Path
 from datetime import datetime, timedelta
 
@@ -2067,6 +2068,38 @@ def test_send_picks_unsent_duplicate_and_explains_skips(tmp_path, monkeypatch, c
     fm.cmd_send(["162"])
     out = capsys.readouterr().out
     assert "건너뜀" in out and "이미 보낸 칸" in out
+
+
+def test_send_skips_draft_unapproved_while_waiting(tmp_path, monkeypatch, capsys):
+    """ISSUE-079: 앞 칸을 보내는 동안 뒤 차례 칸의 승인 [x] 를 풀면 그 칸은 안 보낸다."""
+    drafts = tmp_path / "drafts.md"
+    block = "\n## {who}\n- 프로필: {profile}\n- 대화: {url}\n- 까닭: 규칙\n- 승인: {mark}\n\n```글\n{body}\n```\n"
+    # send 는 아래 칸부터 보낸다 — 162 를 보내는 동안 164 의 승인을 푼다.
+    drafts.write_text(
+        fm.DRAFTS_HEAD
+        + block.format(who="164", profile="Profile 4", url="https://claude.ai/chat/dddd", mark=fm.approved_mark(), body="둘째 일을 진행해 주세요.")
+        + block.format(who="162", profile="Profile 2", url=URL_B, mark=fm.approved_mark(), body="첫째 일을 진행해 주세요."),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fm, "drafts_path", lambda: drafts)
+    monkeypatch.setattr(fm, "data_dir", lambda *_a: tmp_path)
+    posted = []
+    monkeypatch.setattr(fm, "call", lambda m, p, body=None: posted.append(body) if m == "POST" else state())
+
+    def fake_wait(*_a, **_k):
+        def unapprove(cur):
+            head, sep, tail = cur.partition("\n## 164\n")
+            return head + sep + re.sub(r"- 승인: .*", "- 승인: [ ]", tail, count=1)
+        fm.update_drafts(unapprove, drafts)
+        return "✉ 보냈습니다"
+
+    monkeypatch.setattr(fm, "wait_result", fake_wait)
+    fm.cmd_send(["162", "164"])
+    assert len(posted) == 1
+    by_title = {d["title"]: d for d in fm.parse_drafts(drafts.read_text(encoding="utf-8"))}
+    assert by_title["162"]["sent"] is True
+    assert by_title["164"]["sent"] is False and by_title["164"]["approved"] is False
+    assert "164: 안 보냄 — 그사이 승인 [x] 가 풀림" in capsys.readouterr().out
 
 
 def test_wait_keeps_waiting_when_one_looks_stuck_and_bundles_note(tmp_path, monkeypatch, capsys):

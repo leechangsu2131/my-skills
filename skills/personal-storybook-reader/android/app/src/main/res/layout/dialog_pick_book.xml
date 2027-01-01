@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- [다른 책이에요]: 화면 전체. 검색칸이 맨 위에 붙어 있어 플로팅 키보드에 안 가리고, 목록이 줄어도 내려오지 않는다. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp"
+    android:focusableInTouchMode="true" android:defaultFocusHighlightEnabled="false">
+    <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/search_hint" android:inputType="text" android:imeOptions="flagNoExtractUi" android:importantForAutofill="no" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingVertical="4dp" android:text="@string/pick_book_guide" android:textSize="16sp" />
+    <ListView android:id="@+id/books" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+    <Button android:id="@+id/cancel" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/cancel" />
+</LinearLayout>

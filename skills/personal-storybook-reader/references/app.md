@@ -17,16 +17,19 @@
 | `core` (안드로이드를 모름, PC 에서 시험) | `BookCatalog.kt` | 녹음 파일 이름 → 책 목록. `reader.py` 와 같은 규칙 |
 | | `RecordingImport.kt` | 고른 녹음과 앱 안 녹음을 비교하고 안전한 파일 이름을 만든다 |
 | | `CoverMatcher.kt` | 표지 찾기. 문턱·순서는 `reader.py` 와 같음 |
-| | `CoverStore.kt` | 폰에서 찍은 표지 저장 |
+| | `CoverStore.kt` | 폰에서 찍은 표지 저장. `replace` 는 [다시 자르기] 가 그 표지 사진만 바꿈 |
 | | `RecordingSession.kt` | 새 녹음의 상태·화면 단추 규칙 |
 | | `ReaderSession.kt` | 언제 틀고 멈출지. 시간과 결과만 받아 시험하기 쉬움 |
 | | `SheetSplitter.kt`·`PendingCovers.kt`·`SheetPhotos.kt` | 사진에서 표지 여럿 찾기(후속 PC 작업) · 이름을 기다리는 표지(`files/pending`) · 원본 사진(`files/sheets`) 안전 저장 |
-| | `CoverCutter.kt` | 한 권을 찍은 사진에서 뒤의 바닥을 잘라 냄. 못 찾으면 null → 네모 그대로(→ ISSUE-018) |
+| | `CoverCutter.kt` | 한 권을 찍은 사진에서 뒤의 바닥을 잘라 냄. 못 찾으면 null(→ ISSUE-018) |
+| | `CropQuad.kt`·`ShotLog.kt` | 귀퉁이 맞추기 규칙(`CropState`) · 찍은 원본과 귀퉁이를 `files/shots` 에 40장까지 |
 | | `PageMarks.kt` | 넘김 표시(`files/marks/*.tsv`, 모양은 ISSUE-014)와 한 번만 울리는 규칙, 넘김 소리 |
 | | `ReadingPlaces.kt` | 읽던 곳. 하루 안에 돌아오면 3초 앞부터 |
 | `app` (폰 화면) | `MainActivity` | 아기 화면 |
-| | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 꾹 누르기) · 표지 찍기 |
-| | `CoverShot` | 카메라 사진 → 표지로 기억할 사진. 표지를 저장하는 화면은 모두 이것을 쓴다 |
+| | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 를 왼쪽으로 밀어 [어른 화면]) · 표지 찍기 |
+| | `CoverShot` | 카메라 사진 한 장과 바닥 자르기·펴기 |
+| | `CropDialog`·`CornerView` | 귀퉁이 점 넷을 맞추는 화면(돋보기). 표지 찍기·[다른 책이에요]·[다시 자르기]가 같이 씀 |
+| | `SearchBox` | '책 이름 찾기' 칸: 화면 맨 위, 찾는 동안 단추·큰 사진 접기 |
 | | `RecordActivity`·`SeedCovers` | 새 책 녹음 · 앱 시작 때 표지 미리 넣기(화면 밖 단일 작업) |
 | | `SheetActivity`·`MarkActivity` | 여러 권 원본 사진 찍기·이름 붙이기 · 들으며 넘김 표시 |
 | | `CameraFeed`·`Narrator`·`Library` | 뒤 카메라 기본 · 소리 · `filesDir/recordings` 에 녹음 복사 · 폰 폴더 읽기 |
@@ -70,7 +73,10 @@ Gradle 프로젝트 속성으로 폴더를 지정한다. 지정하지 않으면 
 - 앱 바로 가기는 자기 작업 묶음을 비우고 연다. 다른 `taskAffinity` 의 징검다리 화면으로 열어야 하던 녹음·가져오기가 남는다(→ ISSUE-015).
 - 노트9 에 없는 이름: `removeLast()` 는 새 안드로이드의 자바 함수와 겹쳐 멈출 수 있다 → `removeAt(lastIndex)`.
 - 아기 화면에 글·단추를 늘리지 않는다. 설정은 어른 화면에.
-- 아기 화면의 ⚙ 는 스치듯 눌러서는 아무 일도 없어야 한다: 1초 = '고치며 읽기', 3초 = 어른 화면. 시간은 `GearHold` 한 곳(→ ISSUE-014).
+- 아기 화면의 ⚙ 는 그냥 누르거나 꾹 눌러서는 아무 일도 없어야 한다. **왼쪽으로 밀어야** [고치며 읽기]·[어른 화면] 창이 뜬다(`GearSwipe`, 선생님 12-29 — 누른 시간으로 가르는 방식은 버림, → ISSUE-019). 화면 읽어 주기(접근성)는 두 번 두드리기.
+- 표지를 저장하는 새 길을 만들면 `CropDialog` 를 거친다. 저절로 자른 것이 없으면 [자르고 저장] 은 점을 옮기기 전에는 안 눌려야 한다(`CropState.canCut`). 안 자른 저장은 [그대로] 단추를 누른 것만(→ ISSUE-018).
+- 글자를 치는 검색칸은 화면 **맨 위**에 둔다(`SearchBox`). 플로팅 키보드는 화면을 밀어 올리지 않는다(→ ISSUE-020).
+- `files/shots` 원본에는 아이·방이 찍힐 수 있다. PC 로 가져오기(`phone.py shots`)는 선생님께 여쭌 뒤에만, 저장소에 넣지 않는다.
 - `minSdk 29`(노트9 = 안드로이드 10). 자바 새 함수는 폰에 없을 수 있다: `Stream.toList()` 는 안드로이드 14부터라 노트9 에서 멈춘다 → `collect(Collectors.toList())`. `core` 는 자바 8 함수만 쓰게 빌드가 막고(`-Xjdk-release=1.8` 을 풀지 않는다), `app` 은 `:app:lintDebug` 의 NewApi 가 본다. lint 는 `core` 의 것을 못 잡았다.
 
 ## 만들기·시험
@@ -89,4 +95,4 @@ PR 전에 `core` 시험만 먼저 보려면 kotlinc 로 바로 돌린다(123개 
 
 설치 파일: `app/build/outputs/apk/debug/app-debug.apk`. 저장소에 넣지 않는다. 서명은 만든 PC 것이라 **다른 곳에서 만든 파일로는 덮어 설치가 안 된다** — 노트9 용은 늘 교사 집 PC 에서 만든다.
 
-기록 보기: `adb logcat -s Storybook` — `준비: 책 N권, 표지 N장` · `봄: <제목|모름> · 일치 N · Nms` · `읽기: <제목> · 시작` · `표지 등록: <제목> · 됨` · `배경 자르기: 가로×세로 · Nms`
+기록 보기: `adb logcat -s Storybook` — `준비: 책 N권, 표지 N장` · `봄: <제목|모름> · 일치 N · Nms` · `읽기: <제목> · 시작` · `배경 자르기: 찾음|못 찾음 · Nms` · `표지 등록: <제목> · 됨|흐림 · 배경 자름|손으로 맞춤|네모 그대로` · `표지 다시 자름: <제목> · 됨|흐림`

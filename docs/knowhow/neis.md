@@ -19,6 +19,7 @@
 4. **확인창은 글이 보인 뒤에 한 번만 누른다.** 연타 금지. → §5
 5. **"저장됨"은 다시 [조회]해서 본 서버 값으로만 말한다.** → §4
 6. 저장·접수·승인요청·상신은 **그 실행마다** 교사에게 먼저 묻는다(CLAUDE.md). 학생 정보는 필요한 열만 읽고, 이름은 출력하지 않는다.
+7. **결석신고서 접수는 기존 결석 구분을 보존한다.** 접수 전에 학생별 구분을 읽어 보여 주고, 하나라도 빈칸이거나 읽을 수 없으면 접수를 멈춘다. 구분을 자동으로 기본값에 맞추지 않는다. 상세창에서 값을 읽고 접수 상태만 바꾸는 참고 흐름은 `skills/admin-neis-bot/neis_absence_report.py` 의 `inspect_absence_category`·`process_detail_popup`.
 
 ---
 
@@ -26,6 +27,7 @@
 
 - **전용 탭을 만들고 그 탭만 쓴다.** 업무포털 탭의 `a.menuBtn[id*="gbe.neis.go.kr/cmc_fcm"]` 의 `id` 가 나이스 SSO 주소다 → 브라우저 CDP `Target.createTarget({url, background: true})` 로 **뒤에서** 새 탭을 연다(창을 가리지 않음). 탭 id 는 스킬 `data_dir()` 파일에 저장해 다음에도 그 탭만 쓴다. 다시 로그인하면 같은 계정이 두 번 접속돼 한쪽이 끊기니, 이미 로그인된 세션을 쓴다. (neis-bot#004·#013, neis-bot#011-5)
   - 업무포털 탭이 막혔거나 첫 화면이 아니면 **로그인된 나이스 탭의 주소만 빌려** 새 전용 탭을 연다(그 탭 자체는 건드리지 않음). (neis-bot#016, 진행기록 12-03)
+  - 빌릴 탭도 없고 업무포털 탭은 있으면 `https://gbe.neis.go.kr/cmc_fcm_lg01_000.do` 를 바로 연다. `assign-…` 주소(자체 관사·상훈)는 빌리지 않는다. 바로 연 탭이 끝내 안 열리면 닫는다(남기면 다음에도 그 탭만 본다). (semester-grading#018)
   - 구현 예: `skills/classmanage-semester-grading/scripts/neis_grading.py` 의 `open_own_tab`·`own_tab_id`, `skills/admin-neis-bot/neis_student_athlete.py`(`data_dir/student_athlete/tab.txt`).
 - **붙을 때 8초 안에 답하는지 시험하고, 답이 없으면 건너뛴다.** 다른 세션 탭이 알림창(alert)에 막혀 있으면 CDP 가 아예 답하지 않아(120초 타임아웃) 탭 목록을 도는 스크립트가 통째로 멈춘다. 남의 탭이므로 알림창도 닫지 않는다. → `neis_grading.py` 의 `Tab(target, probe=8)`. (neis-bot#016)
 - **탭이 얼었을 때**: 오래 안 쓴 탭은 `Runtime.evaluate` 가 시간 초과, `Page.captureScreenshot` 이 `-32603 Internal error` → `Page.setWebLifecycleState({state:"active"})` 로 창 전환·새로고침 없이 깨운다. 깨운 뒤 `app/cmn/alert` 에 「세션이 종료되었습니다」가 있으면 로그인부터다. (서류점검 T287, 2026-12-29 한 번 확인)
@@ -149,7 +151,7 @@
 
 | 보이는 것 | 원인 | 처방 | 절 |
 |---|---|---|---|
-| `업무포털 첫 화면의 나이스 링크도, 로그인된 나이스 탭도 없습니다` / 나이스가 열렸는데 메뉴가 관사·연수관리대장뿐이고 `dsAllMenu` 가 0줄 | 업무포털에 나이스 메뉴가 안 실림(포털의 '나이스 통신이 원활하지 않아' 안내) / `assign-gbe.neis.go.kr` 은 **자체(관사, 상훈)** 전용이라 진짜 나이스가 아님 | 업무포털이 로그인돼 있으면 `https://gbe.neis.go.kr/cmc_fcm_lg01_000.do` 를 `Target.createTarget`(뒤에서)으로 바로 연다 → `dsAllMenu` 가 300개쯤인지 확인(2026-12-28, 322개). 업무포털 첫 화면을 새 탭으로 열면 로그인 화면으로 감 | §1 |
+| `업무포털 첫 화면의 나이스 링크도, 로그인된 나이스 탭도 없습니다` / 나이스가 열렸는데 메뉴가 관사·연수관리대장뿐이고 `dsAllMenu` 가 0줄 | 업무포털에 나이스 메뉴가 안 실림(포털의 '나이스 통신이 원활하지 않아' 안내) / `assign-gbe.neis.go.kr` 은 **자체(관사, 상훈)** 전용이라 진짜 나이스가 아님 | 업무포털이 로그인돼 있으면 `https://gbe.neis.go.kr/cmc_fcm_lg01_000.do` 를 `Target.createTarget`(뒤에서)으로 바로 연다 → `dsAllMenu` 가 300개쯤인지 확인(2026-12-28, 322개). 업무포털 첫 화면을 새 탭으로 열면 로그인 화면으로 감. `neis_grading.py`·`neis_club.py` 는 2026-12-29 부터 저절로 함(가짜 시험만) | §1 |
 | 출력 뷰어(크로닉스) 저장 단추에 CDP 마우스를 보내도 이벤트가 하나도 안 옴(덮개 없음, 단추 켜짐) | 원인 모름(2026-12-23, 같은 날 오전에는 됐음) | 뷰어 iframe 안에서 `pointerdown`·`mousedown`·`pointerup`·`mouseup`·`click` 을 그 단추에 차례로 보냄 → 목록이 열리고 `#crownix-toolbar-hwpx > button` 도 같은 방법으로 저장됨 | §7 |
 | K-에듀파인(Nexacro) 연장 단추(`.btn_TF_Continue`)에 `el.click()` 을 보내도 무반응(`눌렀는데 안 늘어남`) | Nexacro `BODY#mainframe` 에 `click` 리스너가 없고 `mousedown` → (`window`) `mouseup` 만 처리(`isTrusted` 검사 없음) | 버튼 가운데 좌표로 `mousedown`(button 0, buttons 1) → `mouseup`(button 0, buttons 0) 을 `bubbles: true` 로 보냄(from-neis#009 v1.7.9) | §8 |
 | `장시간 서비스를 이용하지 않아 세션이 종료되었습니다`(CM-SYE-0029)인데 다른 화면은 되고 전용 탭도 로그인 상태 / 같은 까닭의 `자료권한이 존재하지 않습니다`(CM000) | 로그인 문제가 아닐 수 있다. 다른 화면을 닫을 때 전역 권한 필터(`_SWCDATA`)가 지워짐 | 알림을 닫고 **그 화면 탭을 닫았다가 새로 연다**(2026-12-23 학생부조회및출력에서도 그대로 풀림). 새로 열어도 나오면 그때 재로그인 (neis-bot#017 함정 3, 성적처리#016) **이때는 조회·저장이 모두 거절된 것** — 표에 앞 글이 남아 저장된 것처럼 보이니, 조회 전에 데이터셋을 비우고 새로 연 화면에서 다시 읽어 확인(grading#017) | §2 |

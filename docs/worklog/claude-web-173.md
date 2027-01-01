@@ -75,3 +75,16 @@
 - 2026-11-30 07:46 T79 PR 올림 — 따라잡기 '뒤 차시 밀기'(push_rest, 화면 체크 기본 켜짐). CatchUpTest +9·변이 10 잡음·크롬 점검. 다음: 교사 PC 에서 실제 진도표로 따라잡기 한 번 해 보고 시간표 확인
 - 2026-12-28 13:40 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-todo-gear-hold)
 - 2026-12-28 13:40 S8(personal-storybook-reader) PR 올림 — 선생님 할 일의 ⚙ '짧게' 안내를 1초 누르기로 바로잡는 줄 추가(GearHold 코드 1000·3000ms 확인), 얕은 복제 도구 문제 한 줄. 문서만, build_catalog --check 통과
+- 2026-12-29 10:40 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-cover-gear-keyboard)
+- 2026-12-29 18:04 S8 (personal-storybook-reader) 진행 — 선생님 "추천대로": ISSUE-019(⚙ 밀기)·020(키보드)·018 다시(귀퉁이 맞추기) 계획 적음 / 다음: 검색칸 → ⚙ → 표지 차례로 구현
+- 2026-12-29 18:09 S8 (personal-storybook-reader) 진행 — ① 검색칸 맨 위(어른 화면·다른 책이에요·이름 붙이기·새로 들어온 것·다음 책) 코드 넣음, 앱 빌드는 PR 자동 검사로 확인 / 다음: ⚙ 밀어서 열기 → 귀퉁이 맞추기
+- 2026-12-29 18:10 S8 (personal-storybook-reader) 진행 — ② ⚙ 왼쪽으로 밀어 [고치며 읽기]·[어른 화면] (core GearSwipe 시험 3개, ToddlerRulesTest 6개 통과) / 다음: 귀퉁이 맞추기
+- 2026-12-30 05:10 S8 (personal-storybook-reader) 진행 — ①② 자동 빌드 검사(storybook-android) 통과 확인 / 다음: ③ 귀퉁이 맞추기(core CropState·ShotLog·CoverStore.replace → CornerView·화면)
+- 2026-12-30 05:14 S8 (personal-storybook-reader) 진행 — ③-1 core: CropQuad·CropState·ShotLog·CoverStore.replace, 새 시험 11개 + CoverSeedTest 3개 통과 / 다음: 앱 화면(CornerView·CropDialog, 표지 찍기·다른 책이에요·다시 자르기)
+- 2026-12-30 10:59 S8 (personal-storybook-reader) 진행 — ③-2 앱: CoverShot·CornerView·CropDialog·dialog_crop 만듦(로컬, 아직 안 올림) / 다음: RegisterActivity·MainActivity·ParentActivity 연결 → 올려서 자동 빌드 검사
+- 2026-12-30 11:01 S8 (personal-storybook-reader) 진행 — ③-2 앱 연결(표지 찍기·다른 책이에요·어른 화면 다시 자르기가 CropDialog) 올림, 버전 0.6.0 / 다음: 자동 빌드 검사 확인 → 문서·PR
+- 2026-12-30 11:04 S8 (personal-storybook-reader) 진행 — 문서(SKILL·KNOWHOW·app.md·이슈 018~020·TEACHER_TODO·묶음 쪽지)와 `phone.py shots`(시험 24개) / 다음: 자동 빌드(storybook-android) 확인 → PR 설명·초안 해제
+- 2026-12-30 16:59 S8 (personal-storybook-reader) PR 올림 — #340 ⚙ 밀기·검색칸 위로·표지 귀퉁이 맞추기(0.6.0), storybook-android(core 시험·앱 빌드·lint) 통과, phone 시험 24개. 폰 확인은 교사 PC 설치 뒤. CI check 의 수업 비서 날짜 시험 실패는 main 에도 있음(그 스킬 ISSUES 에 적음) / 그만둠 아님 — 검토 지적이 오면 이어서
+- 2027-01-01 09:15 S8 (teacherlesson-assistant) 시작 (브랜치 fix/teacherlesson-assistant-test-date) — 교사 승인(01-01 "응"): main 자동 검사를 막는 날짜 시험에 날짜 고정 한 줄
+- 2027-01-01 09:17 S8 (teacherlesson-assistant) PR 올림 — 날짜 지나 실패하던 시험 2개: 시험의 오늘을 2026-12-28 로 고정(한 줄)·ISSUES 기록. 자동 검사 대상 1421 통과·5 건너뜀·3 xfail
+- 2027-01-01 09:19 S8 (personal-storybook-reader) PR 올림 — #340 에 main 합침(날짜 시험은 #355 로 고쳐짐), 낡은 수업 비서 백로그 줄 지움. 검토·합치기 대기

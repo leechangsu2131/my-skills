@@ -11,12 +11,16 @@
     </LinearLayout>
 
     <!-- 이름 붙이기 -->
-    <LinearLayout android:id="@+id/naming" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:visibility="gone">
+    <LinearLayout android:id="@+id/naming" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp" android:visibility="gone"
+        android:focusableInTouchMode="true" android:defaultFocusHighlightEnabled="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+            <EditText android:id="@+id/search" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:hint="@string/search_hint" android:inputType="text" android:imeOptions="flagNoExtractUi" android:importantForAutofill="no" />
+            <Button android:id="@+id/searchClose" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/search_close" android:visibility="gone" />
+        </LinearLayout>
         <TextView android:id="@+id/left" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" />
         <ImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="3" android:scaleType="fitCenter" android:contentDescription="@string/sheet_cover" />
         <TextView android:id="@+id/nameHint" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:textSize="16sp" />
         <Button android:id="@+id/addToKnown" android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
-        <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/search_hint" android:inputType="text" android:imeOptions="flagNoExtractUi" android:importantForAutofill="no" />
         <TextView android:id="@+id/nothing" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" android:visibility="gone" />
         <ListView android:id="@+id/books" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" />
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">

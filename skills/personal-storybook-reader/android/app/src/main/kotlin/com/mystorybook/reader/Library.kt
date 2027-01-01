@@ -2,6 +2,7 @@ package com.mystorybook.reader
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.content.ContentValues
 import android.provider.DocumentsContract
@@ -13,10 +14,16 @@ import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverStore
 import com.mystorybook.reader.core.Place
 import com.mystorybook.reader.core.RecordingImport
+import com.mystorybook.reader.core.ShotLog
 import com.mystorybook.reader.core.Titles
+import org.opencv.core.Point
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
 
 /** 폰에 저장하는 것 전부: 녹음, 폴더 위치, 카메라 방향, 등록한 표지. */
 class Library(private val context: Context) {
@@ -24,6 +31,17 @@ class Library(private val context: Context) {
     /** 표지 목록은 앱에 하나만. 미리 넣기와 직접 찍기가 따로 쓰면 한쪽이 적은 것이 사라진다. */
     val covers: CoverStore = synchronized(Library::class.java) { shared ?: CoverStore(File(context.filesDir, "covers")).also { shared = it } }
     private val recordings = File(context.filesDir, "recordings")
+    private val shots = ShotLog(File(context.filesDir, "shots"))
+
+    /** 찍은 원본과 귀퉁이를 폰 안(files/shots)에 조금 남긴다 — 저절로 자르기를 고칠 때 본다(→ ISSUE-018). */
+    fun keepShot(photo: Bitmap, title: String, how: String, auto: List<Point>?, used: List<Point>?) {
+        thread(name = "shot-log") {
+            try {
+                val name = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
+                shots.save(name, CoverShot.jpeg(photo), title, how, auto, used)
+            } catch (e: Exception) { android.util.Log.w(TAG, "찍은 원본을 남기지 못함", e) }
+        }
+    }
 
     /** 뒤 카메라가 기본: 선생님 결정(2026-12-26). 어른 화면에서 바꿀 수 있다. */
     var frontCamera: Boolean

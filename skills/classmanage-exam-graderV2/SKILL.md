@@ -18,3 +18,7 @@ metadata:
 - [README.md](README.md)
 - [Restore Git-Reverted Changes.md](Restore%20Git-Reverted%20Changes.md)
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일
+
+## 고칠 때
+
+- 마킹 때 review_status=approved 문항의 교사 확인 점수·총점을 보존한다. (→ ISSUE-004)

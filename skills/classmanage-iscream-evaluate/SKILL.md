@@ -158,6 +158,8 @@ i-scream 과목별 평가 페이지에 자동 입력
 
 ## 주의사항
 
+- Supabase 기록은 날짜 내림차순과 `id` 오름차순을 고정해 1,000건씩 나눠 읽습니다. 중간 조회가 실패하면 일부 기록만으로 자동 입력을 이어가지 않습니다.
+
 - i-scream은 교육용 사이트이므로 과도한 자동 접근은 삼가주세요
 - `--dry-run`으로 먼저 테스트를 권장합니다
 - DOM 셀렉터는 사이트 업데이트 시 변경될 수 있으므로 `explore_dom.py`로 재확인하세요
@@ -175,3 +177,7 @@ i-scream 과목별 평가 페이지에 자동 입력
 - `@classmanage-student-eval-generator` — LLM 기반 평가 문장 생성
 - `@classmanage-student-classifier` — 수업 기록 자동 분류
 - `@admin-edufine` — 에듀파인 기안 자동화 (CDP 패턴 원본)
+
+## 고칠 때
+
+- Supabase 조회는 날짜와 고유 키로 정렬해 반복한다. 응답 누락·오류는 전체 조회 실패로 다룬다. (→ ISSUE-002)

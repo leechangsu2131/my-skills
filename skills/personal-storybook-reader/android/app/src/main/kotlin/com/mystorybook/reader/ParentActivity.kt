@@ -19,6 +19,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.widget.doAfterTextChanged
 import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.Catalog
+import com.mystorybook.reader.core.CoverStore
+import com.mystorybook.reader.core.CropQuad
 import com.mystorybook.reader.core.NotBooks
 import com.mystorybook.reader.core.Shelf
 import com.mystorybook.reader.core.Titles
@@ -50,6 +52,9 @@ class ParentActivity : AppCompatActivity() {
     @Volatile private var destroyed = false
     @Volatile private var importing = false
     private var failedImports = 0
+    private lateinit var search: SearchBox
+    /** [다시 자르기] 로 열린 화면. */
+    private var editor: CropDialog? = null
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) { library.setFolder(uri); load() }
@@ -62,7 +67,7 @@ class ParentActivity : AppCompatActivity() {
 
     /** 새 표지를 저장하고 돌아왔으면 앞 책을 찾던 검색어는 지운다. */
     private val register = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (it.resultCode == RESULT_OK) ui.search.text.clear()
+        if (it.resultCode == RESULT_OK) search.stop()
     }
 
     override fun onCreate(state: Bundle?) {
@@ -88,11 +93,19 @@ class ParentActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() { Toast.makeText(this@ParentActivity, R.string.import_back_blocked, Toast.LENGTH_SHORT).show() }
         }.also { backGuard = it })
+        // 뒤로 가기를 누르면 화면을 나가기 전에 찾기부터 끝낸다.
+        val leaveSearch = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = search.stop()
+        }.also { onBackPressedDispatcher.addCallback(this, it) }
+        search = SearchBox(ui.search, ui.searchClose, ui.screen) { searching ->
+            ui.tools.visibility = if (searching) View.GONE else View.VISIBLE
+            leaveSearch.isEnabled = searching
+        }
     }
 
     private lateinit var backGuard: OnBackPressedCallback
 
-    override fun onDestroy() { destroyed = true; super.onDestroy() }
+    override fun onDestroy() { destroyed = true; editor?.dismiss(); super.onDestroy() }
 
     override fun onStart() { super.onStart(); load(); namePending(); countNewItems() }
 
@@ -139,16 +152,54 @@ class ParentActivity : AppCompatActivity() {
     private fun open(book: Book) {
         val take = { register.launch(Intent(this, RegisterActivity::class.java).putExtra("title", book.title)) }
         if (book.key !in photos) { take(); return }
-        val choices = arrayOf(getString(R.string.mark_open), getString(R.string.take_cover), getString(R.string.remove_cover))
+        val choices = arrayOf(getString(R.string.mark_open), getString(R.string.take_cover), getString(R.string.recut_cover), getString(R.string.remove_cover))
         AlertDialog.Builder(this).setTitle(book.title)
             .setItems(choices) { _, which ->
                 when (which) {
                     0 -> startActivity(Intent(this, MarkActivity::class.java).putExtra("title", book.title))
                     1 -> take()
+                    2 -> recut(book)
                     else -> { library.covers.remove(book.title); load() }
                 }
             }
             .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** 저장한 표지에서 남은 바닥을 마저 잘라 낸다. 그 책의 사진을 보여 주는 것부터 하나씩. */
+    private fun recut(book: Book) {
+        check(OpenCVLoader.initLocal()) { "OpenCV 를 열지 못함" }
+        recutOne(book, library.covers.covers().filter { Titles.key(it.title) == book.key }.asReversed(), 0)
+    }
+
+    private fun recutOne(book: Book, covers: List<CoverStore.Cover>, at: Int) {
+        val cover = covers.getOrNull(at) ?: return
+        val photo = BitmapFactory.decodeFile(library.covers.photo(cover).path) ?: return recutOne(book, covers, at + 1)
+        val title = if (covers.size > 1) "${book.title} (${at + 1}/${covers.size})" else book.title
+        val crop = CropDialog(this, title, photo, CropQuad.full(photo.width, photo.height), R.string.crop_drag)
+        crop.ui.skip.setText(R.string.cancel)
+        crop.ui.asIs.setText(R.string.crop_next)
+        crop.ui.asIs.visibility = if (at + 1 < covers.size) View.VISIBLE else View.GONE
+        crop.ui.cut.setText(R.string.crop_store)
+        crop.ui.skip.setOnClickListener { crop.dismiss() }
+        crop.ui.asIs.setOnClickListener { crop.dismiss(); recutOne(book, covers, at + 1) }
+        crop.ui.cut.setOnClickListener {
+            val corners = crop.state.corners
+            crop.busy = true
+            thread(name = "recut") {
+                val saved = library.covers.replace(cover.id, CoverShot.jpeg(CoverShot.cut(photo, corners)))
+                Log.i(TAG, "표지 다시 자름: ${book.title} · ${if (saved) "됨" else "흐림"}")
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    crop.busy = false
+                    if (!saved) { crop.say(R.string.cover_too_plain); return@runOnUiThread }
+                    crop.dismiss()
+                    load()
+                    recutOne(book, covers, at + 1)
+                }
+            }
+        }
+        editor = crop
+        crop.show()
     }
 
     private fun mark(book: Book) {

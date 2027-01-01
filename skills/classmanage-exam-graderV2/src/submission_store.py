@@ -221,6 +221,19 @@ def score_submission(submission: dict, answers: list[dict]) -> dict:
         if answer is None:
             answer = answers_by_number.get(q_num)
             
+        if item.get("review_status") == "approved":
+            # 교사가 확인한 점수는 마킹 단계에서 자동 채점으로 덮지 않는다.
+            possible = float(item.get("points_possible", (answer or {}).get("points", 0)) or 0)
+            points_earned = float(item.get("points_earned", 0) or 0)
+            if possible.is_integer():
+                possible = int(possible)
+            if points_earned.is_integer():
+                points_earned = int(points_earned)
+            item["points_possible"] = possible
+            item["points_earned"] = max(0, min(points_earned, possible))
+            total += possible
+            earned += item["points_earned"]
+            continue
         if answer is None:
             item["is_correct"] = False
             item["points_possible"] = 0

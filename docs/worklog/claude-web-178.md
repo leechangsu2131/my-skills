@@ -22,3 +22,4 @@
 - 2026-12-29 09:38 S8 (admin-meeting-board) 시작 (브랜치 task/S8-admin-meeting-board-tv-guide)
 - 2026-12-29 09:40 S8 PR 올림 — 회의판 폰 화면에 TV 연결 안내(admin-meeting-board ISSUE-008). test_function 17개·e2e fault·390/820px 화면 확인 통과 / e2e real 은 Gemini 키가 없어 못 함
 - 2027-01-01 20:21 T304 시작 (브랜치 task/T304-weekly-usage)
+- 2027-01-01 20:27 T304 PR 올림 — 클로드 웹 주간 사용량 기록(weekly_usage.py)·pick 순서·ISSUES(292·080). 작업반장+사용량 시험 286 통과(기존 job_steps 2개 실패 그대로), 윈도우 부품 가짜로 매니저 연결 1·주간 한도 13 통과. 합치기: 총괄

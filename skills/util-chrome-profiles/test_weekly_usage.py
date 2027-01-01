@@ -115,3 +115,24 @@ def test_left_if_soon():
     assert left(100, "2027-01-02T10:00") is None
     assert left(23, None) is None
     assert wu.label(wu.view(None, NOW)) == "주간 모름"
+
+
+def test_manager_passes_read_text_to_weekly_record(tmp_path, monkeypatch, request):
+    """매니저 on_texts 가 읽은 글을 pauses.json 옆 파일에 적는다 — 윈도우에서만(PySide6·pywin32)."""
+    pytest.importorskip("PySide6")
+    pytest.importorskip("win32api")
+    import chrome_profiles as cp
+    from test_chrome_profiles_ui import _make_manager
+    request.getfixturevalue("qapp")
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.windows = {701: {"key": "Profile 1", "folder": "Profile 1", "browser": "chrome", "item": cp.QListWidgetItem(),
+                             "watch": False, "last_change": 0.0, "alerted": False, "last_read": 0.0,
+                             "text_watch": set(), "text_seen": set()}}
+        mgr.note_spent = lambda _hwnd: None
+        mgr.notify = lambda *args, **kwargs: None
+        mgr.on_texts({701: {"text": "답\n" + BAN, "pause_line": None, "url": "https://claude.ai/chat/1"}})
+        saved = wu.load(mgr.pause_path.with_name(wu.FILE_NAME))
+        assert saved[mgr.sid("Profile 1")]["pct"] == 77
+    finally:
+        mgr.close()

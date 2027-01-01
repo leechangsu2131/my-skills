@@ -9,14 +9,17 @@ import weekly_usage as wu
 NOW = datetime(2027, 1, 1, 9, 36)
 BAN = "주간 한도의 77%를 사용했습니다"
 LIMIT = "주간 메시지 한도에 도달했습니다. 한도는 1월 3일 오전 10:00에 초기화됩니다."
+ME = "acct:a@x"
 
 
 @pytest.fixture(autouse=True)
 def _fresh_cache():
     wu._last_seen.clear()
+    wu._lower.clear()
+    wu._unreadable.clear()
 
 
-@pytest.mark.parametrize("line", [BAN, BAN + ".", "답을 마쳤습니다. 오후 8:28 " + BAN, BAN + " · 업그레이드"])
+@pytest.mark.parametrize("line", [BAN, BAN + ".", "오후 8:28 " + BAN, "12월 31일 오후 8:28 " + BAN, BAN + " · 업그레이드"])
 def test_banner_line_is_read(line):
     assert wu.parse(f"앞 답\n{line}\nClaude는 AI이며 실수할 수 있습니다", now=NOW) == (77, None)
 
@@ -26,12 +29,25 @@ def test_banner_line_is_read(line):
     "- 주간 메시지 한도에 도달했습니다. 한도는 1월 3일 오전 10:00에 초기화됩니다.",
     "168 은 주간 한도에 도달해 1월 3일 오전 10:00에 풀립니다",
     "세션 한도의 90%를 사용했습니다", "5시간 한도의 91%를 사용했습니다",
+    # PR #363 검토 댓글(claude-web-195) 1번 표
+    f"{BAN} 문구가 뜨면 초기화 날짜도 적기", f"{BAN} 라고 뜨는데 언제 초기화돼?", f"{BAN} 업그레이드 화면은 열지 않는다",
+    f"- 예: 오후 8:28 {BAN}", "> 화면 글: 오후 8:28 주간 한도의 99%를 사용했습니다",
+    "주간 한도에 도달했습니다 라는 안내가 뜬 168 계정은 1월 3일 오전 10:00에 풀립니다",
+    "답을 마쳤습니다. 오후 8:28 " + BAN,   # 앞에 다른 말 — 애매하면 안 적는다
+    LIMIT + " 라고 뜨면 알려 줘",
 ])
 def test_quoted_or_other_limit_is_not_read(line):
     assert wu.parse(f"앞 답\n{line}\n끝", now=NOW) is None
 
 
+def test_banner_with_reset_notice():
+    assert wu.parse(BAN + " · 1월 3일 오전 10:00에 초기화됩니다", now=NOW) == (77, datetime(2027, 1, 3, 10))
+
+
 def test_limit_banner_gives_100_and_reset():
+    real = ("주간 메시지 한도에 도달했습니다. 한도는 1월 3일 오전 10:00에 초기화되며, 또는 업그레이드하여 "
+            "더 높은 한도를 이용하실 수 있습니다.")
+    assert wu.parse(real, now=NOW) == (100, datetime(2027, 1, 3, 10))
     assert wu.parse(LIMIT, now=NOW) == (100, datetime(2027, 1, 3, 10))
     assert wu.parse("", pause_line="업그레이드하고 계속 채팅하기 " + LIMIT, now=NOW) == (100, datetime(2027, 1, 3, 10))
     wrapped = "주간 메시지 한도에 도달했습니다.\n한도는 1월 3일 오전 10:00에 초기화됩니다."
@@ -66,7 +82,7 @@ def test_stale_window_after_reset_is_ignored(tmp_path):
     assert wu.view(wu.load(path)["a"], NOW)["pct"] is None
 
 
-def test_same_value_is_not_rewritten_and_lower_value_is_old_screen(tmp_path):
+def test_same_value_is_not_rewritten_and_one_lower_read_is_ignored(tmp_path):
     path = tmp_path / wu.FILE_NAME
     assert wu.record(path, "a", 77, None, NOW)
     before = path.read_bytes()
@@ -76,35 +92,84 @@ def test_same_value_is_not_rewritten_and_lower_value_is_old_screen(tmp_path):
     assert wu.record(path, "a", 80, None, datetime(2027, 1, 1, 12))["pct"] == 80
 
 
-def test_two_pcs_newer_read_wins(tmp_path):
+def test_wrong_high_value_is_replaced_after_two_lower_reads(tmp_path):
     path = tmp_path / wu.FILE_NAME
-    wu.record(path, "a", 80, None, datetime(2027, 1, 1, 12))
-    assert wu.record(path, "a", 90, None, NOW) is None   # 더 옛 시각에 읽은 것은 못 덮는다
+    wu.record(path, "a", 99, None, datetime(2027, 1, 1, 11))
+    assert wu.record(path, "a", 40, None, datetime(2027, 1, 2, 9)) is None
+    assert wu.record(path, "a", 40, None, datetime(2027, 1, 2, 9, 30)) is None   # 30분 '넘게'
+    entry = wu.record(path, "a", 41, None, datetime(2027, 1, 2, 9, 31))
+    assert (entry["pct"], entry["corrected_at"]) == (41, "2027-01-02T09:31")
+    assert wu.record(path, "a", 45, None, datetime(2027, 1, 2, 12))["corrected_at"] == "2027-01-02T09:31"
+    # 다른 PC 사본에 남은 옛 99% 는 되살아나지 않는다
+    (tmp_path / "weekly_usage-PC2.json").write_text(json.dumps(
+        {"a": {"pct": 99, "read_at": "2027-01-01T11:00", "reset": None}}), encoding="utf-8")
+    assert wu.load(path)["a"]["pct"] == 45
+
+
+def test_higher_read_between_keeps_the_high_value(tmp_path):
+    path = tmp_path / wu.FILE_NAME
+    wu.record(path, "a", 91, None, datetime(2027, 1, 1, 9))
+    for minute in (0, 20, 40):   # 옛 창(50)과 지금 창(91)이 번갈아 읽힘
+        assert wu.record(path, "a", 50, None, datetime(2027, 1, 1, 10, minute)) is None
+        assert wu.record(path, "a", 91, None, datetime(2027, 1, 1, 10, minute + 1)) is None
+    assert wu.load(path)["a"]["pct"] == 91
+
+
+def test_note_confirms_lower_value_despite_cache(tmp_path):
+    pauses = tmp_path / "pauses.json"
+    result = lambda pct: {"text": f"주간 한도의 {pct}%를 사용했습니다", "url": "claude.ai/chat/1"}
+    assert wu.note(pauses, ME, result(99), now=datetime(2027, 1, 1, 9))
+    for minute in (0, 11, 22):
+        assert wu.note(pauses, ME, result(40), now=datetime(2027, 1, 1, 10, minute)) is None
+    assert wu.note(pauses, ME, result(40), now=datetime(2027, 1, 1, 10, 33))["pct"] == 40
+
+
+@pytest.mark.parametrize("second_pct, second_at, want", [
+    (95, "2027-01-01T13:00", 95), (50, "2027-01-01T13:00", 91), (95, "2027-01-01T08:00", 95),
+])
+def test_two_pcs_same_week_keeps_higher(tmp_path, second_pct, second_at, want):
+    path = tmp_path / wu.FILE_NAME
+    wu.record(path, "a", 91, datetime(2027, 1, 3, 10), datetime(2027, 1, 1, 9))
     (tmp_path / "weekly_usage-PC2.json").write_text(json.dumps({
-        "a": {"pct": 91, "read_at": "2027-01-01T13:00", "reset": "2027-01-03T10:00"},
+        "a": {"pct": second_pct, "read_at": second_at, "reset": None},
         "b": {"pct": 10, "read_at": "2027-01-01T08:00", "reset": None}}), encoding="utf-8")
     data = wu.load(path)
-    assert (data["a"]["pct"], data["a"]["reset"]) == (91, "2027-01-03T10:00")
+    assert (data["a"]["pct"], data["a"]["reset"]) == (want, "2027-01-03T10:00")
     assert data["b"]["pct"] == 10
 
 
-def test_unreadable_file_is_not_overwritten_and_retried(tmp_path):
+def test_unreadable_file_is_not_overwritten_logged_once_and_retried(tmp_path):
     pauses, path = tmp_path / "pauses.json", tmp_path / wu.FILE_NAME
     path.write_text("{쓰다 만", encoding="utf-8")
-    result = {"text": BAN, "url": "claude.ai/chat/1"}
-    assert wu.note(pauses, "a", result) is None and path.read_text(encoding="utf-8") == "{쓰다 만"
+    result, logs = {"text": BAN, "url": "claude.ai/chat/1"}, []
+    for _ in range(3):
+        assert wu.note(pauses, ME, result, log=lambda title, lines: logs.append(title)) is None
+    assert path.read_text(encoding="utf-8") == "{쓰다 만" and len(logs) == 1
     path.write_text("{}", encoding="utf-8")
-    assert wu.note(pauses, "a", result)["pct"] == 77
+    assert wu.note(pauses, ME, result)["pct"] == 77
 
 
-def test_note_stores_numbers_only_and_skips_other_sites(tmp_path):
-    pauses = tmp_path / "pauses.json"
-    assert wu.note(pauses, "a", {"text": BAN, "url": "https://example.com"}) is None
-    assert wu.note(pauses, "a", {"text": "안내 없음", "url": "claude.ai/new"}) is None
+@pytest.mark.parametrize("url", ["", None, "https://example.com", "https://www.google.com/search?q=claude.ai",
+                                 "https://claude.ai.example.com/x", "https://evil.com/claude.ai",
+                                 "claude.ai@evil.com/x"])
+def test_other_or_unknown_address_is_not_written(tmp_path, url):
+    assert wu.note(tmp_path / "pauses.json", ME, {"text": BAN, "url": url}) is None
     assert not (tmp_path / wu.FILE_NAME).exists()
-    wu.note(pauses, "a", {"text": "비밀 대화 글\n" + BAN, "url": "claude.ai/chat/1"})
+
+
+@pytest.mark.parametrize("key", ["Profile 1", "Default", "@other", "memo:1"])
+def test_profile_without_known_email_is_not_written(tmp_path, key):
+    assert wu.note(tmp_path / "pauses.json", key, {"text": BAN, "url": "claude.ai/new"}) is None
+    assert not (tmp_path / wu.FILE_NAME).exists()
+
+
+def test_note_stores_numbers_only(tmp_path):
+    pauses = tmp_path / "pauses.json"
+    assert wu.note(pauses, ME, {"text": "안내 없음", "url": "claude.ai/new"}) is None
+    assert not (tmp_path / wu.FILE_NAME).exists()
+    wu.note(pauses, ME, {"text": "비밀 대화 글\n" + BAN, "url": "https://claude.ai/chat/1"})
     saved = json.loads((tmp_path / wu.FILE_NAME).read_text(encoding="utf-8"))
-    assert set(saved["a"]) == {"pct", "read_at", "reset"} and "비밀" not in json.dumps(saved, ensure_ascii=False)
+    assert set(saved[ME]) == {"pct", "read_at", "reset"} and "비밀" not in json.dumps(saved, ensure_ascii=False)
 
 
 def test_left_if_soon():
@@ -131,8 +196,13 @@ def test_manager_passes_read_text_to_weekly_record(tmp_path, monkeypatch, reques
                              "text_watch": set(), "text_seen": set()}}
         mgr.note_spent = lambda _hwnd: None
         mgr.notify = lambda *args, **kwargs: None
-        mgr.on_texts({701: {"text": "답\n" + BAN, "pause_line": None, "url": "https://claude.ai/chat/1"}})
-        saved = wu.load(mgr.pause_path.with_name(wu.FILE_NAME))
-        assert saved[mgr.sid("Profile 1")]["pct"] == 77
+        read = {701: {"text": "답\n" + BAN, "pause_line": None, "url": "https://claude.ai/chat/1"}}
+        weekly_path = mgr.pause_path.with_name(wu.FILE_NAME)
+        mgr.sid = lambda key: key   # 이메일을 모르는 프로필
+        mgr.on_texts(read)
+        assert not weekly_path.exists()
+        mgr.sid = lambda key: "acct:a@x"
+        mgr.on_texts(read)
+        assert wu.load(weekly_path)["acct:a@x"]["pct"] == 77
     finally:
         mgr.close()

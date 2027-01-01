@@ -4,7 +4,8 @@
     「주간 한도의 77%를 사용했습니다」                 → 쓴 77%
     「주간 메시지 한도에 도달했습니다. 한도는 12월 27일 오전 10:00에 초기화됩니다.」 → 쓴 100%, 초기화 시각
 
-적는 곳: pauses.json 과 같은 공유 폴더의 weekly_usage.json — {계정 키: {pct, read_at, reset}}. 대화 글은 안 적는다.
+적는 곳: pauses.json 과 같은 공유 폴더의 weekly_usage.json — {계정 키: {pct, read_at, reset, corrected_at?}}. 대화 글은 안 적는다.
+corrected_at 은 잘못 적힌 높은 값을 낮춘 시각 — 다른 PC 사본의 옛 높은 값이 되살아나지 않게.
 reset 은 안내에서 **실제로 읽은** 시각만 적는다. 지난 뒤의 7일 뒤 시각은 볼 때마다 셈하고 '추정'으로 표시한다.
 
 보는 법: python weekly_usage.py <weekly_usage.json 경로>
@@ -16,6 +17,7 @@ import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import atomic_file
 import usage_pause
@@ -24,15 +26,24 @@ FILE_NAME = "weekly_usage.json"
 WEEK = timedelta(days=7)
 SOON = timedelta(hours=48)
 MAX_AHEAD = timedelta(days=8)   # 주간 초기화는 7일 안 — 더 먼 날짜는 옛 안내가 다음 해로 넘어간 것
+CONFIRM_LOWER = timedelta(minutes=30)   # 같은 주에 더 낮은 값이 이만큼 떨어져 두 번 읽히면 앞 값이 틀린 것
+RECHECK = timedelta(minutes=10)   # 같은 글을 다시 읽어도 이 뒤에는 파일을 다시 본다(낮은 값 두 번째 확인)
 TAIL_CHARS, TAIL_LINES = 6000, 60   # 안내는 입력칸 근처에 뜬다. 화면 스레드에서 도니 끝부분만 본다
 
-_BAN = r"주간\s*한도의\s*(?P<pct>\d{1,3})\s*%를\s*사용했습니다\.?"
-_REST = r"(?:\s*[·∙|]?\s*(?:업그레이드.{0,60}|.{0,40}초기화.{0,20}))?"
-_PCT_LINE = re.compile(rf"^{_BAN}{_REST}$")
-_PCT_AFTER_CLOCK = re.compile(rf"(?:오전|오후)\s*\d{{1,2}}:\d{{2}}\s+{_BAN}$")   # 답 끝 시각 뒤에 붙어 읽힌 꼴
-_LIMIT_LINE = re.compile(r"^(?:업그레이드하고\s*계속\s*채팅하기\s*[—–-]?\s*)?주간\s*(?:메시지\s*|사용량\s*)?한도에\s*도달했습니다")
+# 줄 **전체**가 안내 꼴일 때만 읽는다. 대화 속 인용·설명은 앞뒤에 다른 말이 붙는다 — 애매하면 안 적는다
+_WHEN = (r"\d{1,2}월\s*\d{1,2}일(?:\s*\([월화수목금토일]\))?\s*(?:오전|오후)\s*"
+         r"\d{1,2}(?::\d{2}|\s*시(?:\s*\d{1,2}\s*분)?)")
+_STAMP = r"(?:\d{1,2}월\s*\d{1,2}일\s*)?(?:(?:오전|오후)\s*\d{1,2}:\d{2}\s*)?"   # 앞에 붙는 것은 시각·날짜뿐
+_NOTICE = rf"(?:업그레이드|(?:한도는\s*)?{_WHEN}에\s*초기화(?:됩니다)?\.?)"            # 뒤에 붙는 것은 정해진 안내뿐
+_PCT_LINE = re.compile(rf"{_STAMP}주간\s*한도의\s*(?P<pct>\d{{1,3}})\s*%를\s*사용했습니다\.?(?:\s*[·∙|]\s*{_NOTICE})*")
+_LIMIT_LINE = re.compile(
+    r"(?:업그레이드하고\s*계속\s*채팅하기\s*[—–-]?\s*)?주간\s*(?:메시지\s*|사용량\s*)?한도에\s*도달했습니다\."
+    rf"\s*한도는\s*{_WHEN}에\s*초기화(?:됩니다|되며)\.?"
+    r"(?:,?\s*또는\s*업그레이드하여\s*더\s*높은\s*한도를\s*이용하실\s*수\s*있습니다\.?)?")
 
-_last_seen: dict[tuple[str, str], tuple] = {}   # 같은 값을 다시 읽으면 파일도 안 연다
+_last_seen: dict[tuple[str, str], tuple] = {}   # (경로, 계정) → (읽은 값, 파일을 본 시각)
+_lower: dict[tuple[str, str], tuple] = {}       # 같은 주에 더 낮은 값을 처음 읽음 → (적힌 값의 표지, 그 시각)
+_unreadable: set[str] = set()                   # '못 읽음'을 이미 로그에 남긴 파일
 
 
 def parse(text: str | None, pause_line: str | None = None, now: datetime | None = None) -> tuple[int, datetime | None] | None:
@@ -46,12 +57,12 @@ def parse(text: str | None, pause_line: str | None = None, now: datetime | None 
     for i, line in enumerate(lines):
         if len(line) >= 300:
             continue
-        if _LIMIT_LINE.match(line):
-            reset = _reset_in(line, now) or (_reset_in(" ".join(lines[i:i + 2]), now) if i + 1 < len(lines) else None)
-            if reset:   # 지난 날짜·시각 없는 줄은 지금 한도라고 볼 근거가 없다
-                return 100, reset
-            continue
-        m = _PCT_LINE.match(line) or _PCT_AFTER_CLOCK.search(line)
+        for joined in (line, " ".join(lines[i:i + 2])):   # 한도 안내는 두 줄로 넘어가기도 한다
+            if _LIMIT_LINE.fullmatch(joined):
+                reset = _reset_in(joined, now)
+                if reset:   # 지난 날짜는 지금 한도라고 볼 근거가 없다
+                    return 100, reset
+        m = _PCT_LINE.fullmatch(line)
         if m and 0 <= int(m.group("pct")) <= 100:
             found = (int(m.group("pct")), _reset_in(line, now))   # 아래쪽(나중) 줄이 이긴다
     return found
@@ -80,13 +91,35 @@ def _valid_until(read_at: datetime, reset: datetime | None) -> datetime:
     return reset
 
 
-def _merged_entry(old: dict | None, new: dict) -> dict:
-    """두 기록(두 PC) — 읽은 시각이 더 새로운 쪽. 초기화 시각은 더 늦게 읽힌 것을 남긴다."""
-    if not isinstance(old, dict) or not _time(old.get("read_at")):
-        return new
-    keep = new if (new.get("read_at") or "") >= old["read_at"] else old
-    resets = [r for r in (old.get("reset"), new.get("reset")) if _time(r)]
-    return {**keep, "reset": max(resets) if resets else None}
+def _same_week(older: dict, newer: dict) -> bool:
+    read_at, later = _time(older["read_at"]), _time(newer["read_at"])
+    old_reset, new_reset = _time(older.get("reset")), _time(newer.get("reset"))
+    if new_reset and read_at < new_reset - WEEK:
+        return False
+    return later < _valid_until(read_at, old_reset or new_reset)
+
+
+def combine(a: dict | None, b: dict) -> dict:
+    """두 기록을 하나로 — 적을 때와 두 PC 를 합칠 때 모두 이 규칙.
+    같은 주: 높은 값(같으면 먼저 읽은 것). 다만 낮은 쪽이 상대를 읽은 뒤에 '고친'(corrected_at) 값을 이어받았으면 낮은 쪽.
+    다른 주: 새로 읽은 쪽. 다만 초기화 시각 없이 똑같은 % 면 열어 둔 옛 창으로 보고 앞 기록."""
+    if not isinstance(a, dict) or not _time(a.get("read_at")):
+        return b
+    older, newer = sorted((a, b), key=lambda e: _time(e["read_at"]))
+    if _same_week(older, newer):
+        if (newer.get("corrected_at") or "") > older["read_at"]:
+            win = newer
+        else:
+            win = newer if newer["pct"] > older["pct"] else older
+    else:
+        stale = newer["pct"] == older["pct"] and newer.get("reset") in (None, older.get("reset"))
+        win = older if stale else newer
+    resets = [e["reset"] for e in (older, newer) if _time(e.get("reset"))]
+    out = {"pct": win["pct"], "read_at": win["read_at"], "reset": max(resets) if resets else None}
+    fixed = [e["corrected_at"] for e in (older, newer) if e.get("corrected_at")]
+    if fixed:
+        out["corrected_at"] = max(fixed)
+    return out
 
 
 def _read(path: Path) -> dict | None:
@@ -105,8 +138,8 @@ def load(path: Path) -> dict:
     out: dict = {}
     for p in [path, *sorted(path.parent.glob(f"{path.stem}-*{path.suffix}"))]:
         for key, entry in (_read(p) or {}).items():
-            if isinstance(entry, dict) and _time(entry.get("read_at")):
-                out[key] = _merged_entry(out.get(key), entry)
+            if isinstance(entry, dict) and _time(entry.get("read_at")) and isinstance(entry.get("pct"), int):
+                out[key] = combine(out.get(key), entry)
     return out
 
 
@@ -116,21 +149,23 @@ def record(path: Path, key: str, pct: int, reset: datetime | None = None, now: d
     data = _read(path)
     if data is None:
         raise ValueError(f"{path.name} 을 지금 못 읽어 안 씀")
-    old = data.get(key) if isinstance(data.get(key), dict) else None
-    read_at = _time((old or {}).get("read_at"))
-    entry = {"pct": pct, "read_at": now.isoformat(timespec="minutes"),
-             "reset": reset.isoformat(timespec="minutes") if reset else None}
-    if old and read_at:
-        if read_at > now:   # 다른 PC 가 더 새로 읽었다
+    old = data.get(key)
+    if not (isinstance(old, dict) and _time(old.get("read_at")) and isinstance(old.get("pct"), int)):
+        old = None
+    seen = {"pct": pct, "read_at": now.isoformat(timespec="minutes"),
+            "reset": reset.isoformat(timespec="minutes") if reset else None}
+    slot = (str(path), key)
+    if old and pct < old["pct"] and _same_week(old, seen):
+        sig = (old["pct"], old["read_at"])
+        first = _lower.get(slot)
+        if not first or first[0] != sig:
+            _lower[slot] = (sig, now)
             return None
-        old_reset = _time(old.get("reset"))
-        entry["reset"] = entry["reset"] or old.get("reset")
-        same_week = now < _valid_until(read_at, old_reset or reset) and not (reset and read_at < reset - WEEK)
-        if same_week and isinstance(old.get("pct"), int) and pct <= old["pct"]:
-            # 같은 주에 쓴 양은 줄지 않는다 — 안 고쳐진 옛 창을 읽은 것. 값이 같으면 처음 읽은 시각을 둔다
-            entry["pct"], entry["read_at"] = old["pct"], old["read_at"]
-        elif not same_week and pct == old.get("pct") and reset is None:
-            return None   # 초기화가 지났는데 똑같은 % — 열어 둔 창의 지난주 안내
+        if now - first[1] <= CONFIRM_LOWER:
+            return None
+        seen["corrected_at"] = seen["read_at"]
+    _lower.pop(slot, None)   # 높은 값이 다시 읽히면 낮은 값 확인은 처음부터
+    entry = combine(old, seen)
     if entry == old:
         return None
     data[key] = entry
@@ -138,22 +173,39 @@ def record(path: Path, key: str, pct: int, reset: datetime | None = None, now: d
     return entry
 
 
-def note(pause_path: Path, key: str, result: dict) -> dict | None:
-    """매니저가 창 하나를 읽은 결과를 넘기는 자리. 새로 적었을 때만 기록을 돌려준다. 실패해도 매니저를 안 멈춘다."""
+def _is_claude(url) -> bool:
+    """호스트가 claude.ai 인가. 주소창 글은 'claude.ai/chat/…' 처럼 앞부분이 빠지기도 한다."""
+    url = str(url or "").strip()
+    if not url:
+        return False
+    parts = urlsplit(url if "://" in url else "https://" + url)
+    return parts.scheme in ("http", "https") and parts.hostname in ("claude.ai", "www.claude.ai")
+
+
+def note(pause_path: Path, key: str, result: dict, log=None, now: datetime | None = None) -> dict | None:
+    """매니저가 창 하나를 읽은 결과를 넘기는 자리. 새로 적었을 때만 기록을 돌려준다. 실패해도 매니저를 안 멈춘다.
+    key 는 'acct:이메일'만 — 이메일을 모르는 프로필은 폴더 이름이라 다른 PC 의 다른 계정과 섞인다."""
     try:
-        url = result.get("url") or ""
-        if url and "claude.ai" not in url:
+        if not str(key).startswith("acct:") or not _is_claude(result.get("url")):
             return None
-        found = parse(result.get("text"), result.get("pause_line"))
+        now = now or datetime.now()
+        found = parse(result.get("text"), result.get("pause_line"), now)
         if not found:
             return None
         path = Path(pause_path).with_name(FILE_NAME)
-        if _last_seen.get((str(path), key)) == found:
+        last = _last_seen.get((str(path), key))
+        if last and last[0] == found and now - last[1] < RECHECK:
             return None
-        entry = record(path, key, *found)
-        _last_seen[(str(path), key)] = found
+        if _read(path) is None:
+            if str(path) not in _unreadable and log:
+                log(f"주간 사용량 파일을 못 읽어 안 적음: {path.name} (ISSUE-292)", [])
+            _unreadable.add(str(path))
+            return None
+        _unreadable.discard(str(path))
+        entry = record(path, key, *found, now=now)
+        _last_seen[(str(path), key)] = (found, now)
         return entry
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, KeyError):
         return None   # 못 적으면 _last_seen 에 안 남아 다음 읽기에 다시 해 본다
 
 

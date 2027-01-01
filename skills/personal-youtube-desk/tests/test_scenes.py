@@ -775,6 +775,21 @@ def test_all_collects_each_slide_once(talk, capsys):
     assert len(list(out.glob("*.jpg"))) == 3
 
 
+@pytest.mark.parametrize("asked, drop, kept", [
+    (["0:45", "0:58"], "2", [1, 2]),  # 시각으로 찍고 첫 장을 뺌
+    (["0:35~1:05"], "1-2,1-3", [1, 2]),  # 구간으로 찍고 첫 장을 뺌
+], ids=["time", "range"])
+def test_all_does_not_revive_a_slide_dropped_from_asked_places(talk, capsys, asked, drop, kept):
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, *asked]) == 0
+    assert yt.main(["scenes", VID, "--keep", drop]) == 0
+    capsys.readouterr()
+    assert yt.main(["scenes", VID, "--all"]) == 0  # 찍은 시각이 달라도 같은 슬라이드면 안 살린다
+    assert "전에 뺀 슬라이드 1장은 다시 넣지 않아요" in capsys.readouterr().out
+    shown = [which(photo(p)) for p in out.glob("*.jpg")]
+    assert [0] not in shown and all([k] in shown for k in kept)
+
+
 def test_all_takes_no_times(talk, capsys):
     assert yt.main(["scenes", VID, "0:10", "--all"]) == 1
     assert "시각 없이" in capsys.readouterr().out

@@ -540,7 +540,7 @@ def read_frames(cap, start: float, end: float | None = None, step: float = 1):
 def find_slides(frames, backdrop: Backdrop | None = None) -> tuple[list[dict], list[tuple[float, float]]]:
     """(시각, 장면) 흐름에서 서로 다른 슬라이드를 모두.
 
-    ([{at, frame, score}] 나온 순서, [(처음, 끝)] 슬라이드가 떠 있던 때). 장면은 흐름으로 받아
+    ([{at, frame, score, moved}] 나온 순서, [(처음, 끝)] 슬라이드가 떠 있던 때). 장면은 흐름으로 받아
     슬라이드 대표 장만 들고 있는다(긴 영상). 같은 슬라이드가 여러 번 나오면 가장 오래 떠 있던 때를 쓴다
     — 예고편에서 스친 장은 본편과 하나가 된다. backdrop 은 영상 전체에서 잰 배경(없으면 받은 장들로 만든다).
     """
@@ -597,7 +597,7 @@ def find_slides(frames, backdrop: Backdrop | None = None) -> tuple[list[dict], l
         elif r["count"] > slides[n]["count"]:
             slides[n] = r
     slides.sort(key=lambda s: s["at"])
-    return [{"at": s["at"], "frame": s["frame"], "score": s["score"]} for s in slides], covered
+    return [{"at": s["at"], "frame": s["frame"], "score": s["score"], "moved": s["moved"]} for s in slides], covered
 
 
 def gaps_between(covered: list[tuple[float, float]], length: float) -> list[tuple[int, int]]:
@@ -1106,6 +1106,25 @@ def _old_items(out: Path, state: dict) -> dict[int, list[dict]]:
     return old
 
 
+def _removed_features(out: Path, state: dict) -> list[dict]:
+    """뺀 사진의 특징. 찍은 시각이 달라도 같은 슬라이드면 --all 이 되살리지 않게."""
+    import cv2
+    import numpy as np
+
+    found = []
+    for item in state["items"]:
+        if not item["removed"]:
+            continue
+        for path in (out / "후보" / _chosen(item)["file"], out / "뺀것" / item["file"]):
+            if not path.exists():
+                continue
+            image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+            if image is not None:
+                found.append(_features(image))
+                break
+    return found
+
+
 def _add_item(yt, out: Path, state: dict, number: int, part: int, at: float, want: dict, picks: list[dict]) -> None:
     cands = []
     for letter, pick in zip("abc", picks):
@@ -1213,7 +1232,8 @@ def cmd_all_slides(yt, value: str) -> int:
     if skipped:
         print(f"전에 뺀 번호는 되살리지 않아요: {', '.join(skipped)}")
     number = max((item["no"] for item in state["items"]), default=0)
-    failed = []
+    removed = _removed_features(out, state)
+    failed, dropped = [], 0
     cap = cv2.VideoCapture(str(video))
     try:
         for slide in slides:
@@ -1224,12 +1244,19 @@ def cmd_all_slides(yt, value: str) -> int:
             if frame is None:
                 failed.append(clock(seconds))
                 continue
+            feat = _features(frame)
+            if any(feat["gray"].shape == old_feat["gray"].shape and _same_slide(old_feat, feat, slide["moved"])
+                   for old_feat in removed):
+                dropped += 1
+                continue
             number += 1
             want = {"seconds": seconds, "desc": "", "star": False}
             _add_item(yt, out, state, number, 1, seconds, want,
                       [{"at": slide["at"], "frame": frame, "graph": True, "check": False}])
     finally:
         cap.release()
+    if dropped:
+        print(f"전에 뺀 슬라이드 {dropped}장은 다시 넣지 않아요.")
     if not state["items"]:
         print(f"슬라이드 없음: 영상 전체({clock(length)})에서 슬라이드를 못 찾았어요.")
         return 1

@@ -21,3 +21,8 @@
 - 2026-12-28 10:59 T272 이어받음 (브랜치 task/T272-title-matcher, 앞 — claude-web-185, 총괄 지시) — #315 검토(claude-web-162) 반영: 맞춘 줄 밖에 큰 줄이 남으면 모름, 시험 4개 추가(3개는 고치기 전 실패 확인), TitleMatcherTest 20/20 (kotlinc). 다음: 다른 작업자 재검토·합치기
 - 2026-12-29 09:38 S8 (admin-meeting-board) 시작 (브랜치 task/S8-admin-meeting-board-tv-guide)
 - 2026-12-29 09:40 S8 PR 올림 — 회의판 폰 화면에 TV 연결 안내(admin-meeting-board ISSUE-008). test_function 17개·e2e fault·390/820px 화면 확인 통과 / e2e real 은 Gemini 키가 없어 못 함
+- 2027-01-01 20:21 T304 시작 (브랜치 task/T304-weekly-usage)
+- 2027-01-01 20:27 T304 PR 올림 — 클로드 웹 주간 사용량 기록(weekly_usage.py)·pick 순서·ISSUES(292·080). 작업반장+사용량 시험 286 통과(기존 job_steps 2개 실패 그대로), 윈도우 부품 가짜로 매니저 연결 1·주간 한도 13 통과. 합치기: 총괄
+- 2027-01-01 20:41 T304 PR 올림 — #363 검토(claude-web-195) 1~5·깨진 파일 로그 반영, origin/main 합침(ISSUE-080·081 모두 남김). 작업반장+사용량 314 통과·job_steps 2 실패(main 과 같음), 윈도우 부품 가짜로 weekly 50+13 통과. 합치기: 총괄
+- 2027-01-01 20:45 T304 PR 올림 — #363 재검토 3개 반영(edge:acct 적기, 같은 주엔 높은 값만, 읽은 시각 순 합치기). 작업반장+사용량 317 통과·job_steps 2 실패(main 과 같음), 윈도우 부품 가짜로 weekly 53+13 통과. 합치기: 총괄
+- 2027-01-01 20:48 T304 PR 올림 — #363 '이상' 꼴 주간 안내(추정) 읽기, 5시간 안내는 안 적음. 작업반장+사용량 325 통과·job_steps 2 실패(main 과 같음), 윈도우 부품 가짜로 weekly 61+13 통과. 합치기: 총괄

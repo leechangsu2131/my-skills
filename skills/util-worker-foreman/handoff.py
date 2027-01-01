@@ -2,6 +2,7 @@
 
     python foreman.py pick <낱말 …> [--group 홈페이지] [--all]
         해 본 계정 찾기 — 공유 대화 기록(제목·프로젝트)에서 낱말을 찾고, 마지막 활동이 5시간 안인 계정은 뒤로(선생님 기준 12-14).
+        점수가 같으면 주간 한도가 48시간 안에 초기화되는 계정을 남은 양 많은 순으로 앞에(줄 끝 '주간 …').
     python foreman.py track <그룹> <T번호> [--worker 이름] [--max 분] [--every 초]
         끝났는지 지켜보기 — 채팅 말고 저장소(작업 가지 커밋·MR·TASKS 상태)와 작업자 사용량을 본다.
         바뀔 때마다 한 줄씩 찍고 'MR 올라옴 / 합쳐짐 / 소진으로 멈춤 / 답은 끝났는데 MR 없음 / 시간 다 됨'에서 끝난다.
@@ -29,6 +30,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import foreman as fm
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "util-chrome-profiles"))
+import weekly_usage  # noqa: E402  주간 사용량 읽기(ISSUE-080)
 
 MANAGER = "util-chrome-profiles"
 ACTIVE_HOURS = 5          # 선생님 기준(12-14): 마지막 활동이 5시간 안이면 선생님이 시킨 일이 있거나 한도가 덜 찬 계정
@@ -207,7 +211,8 @@ def role_bonus(card: dict, cfg: dict, words: list[str]) -> tuple[int, list[str]]
 
 
 def rank_accounts(state: dict, cfg: dict, pauses: dict, log_act: dict, words: list[str], now: datetime,
-                  groups: list[str] | None = None, include_unsorted: bool = False) -> list[dict]:
+                  groups: list[str] | None = None, include_unsorted: bool = False,
+                  weekly: dict | None = None) -> list[dict]:
     rows = []
     for g in state.get("groups") or []:
         gname = g.get("name", "")
@@ -222,13 +227,17 @@ def rank_accounts(state: dict, cfg: dict, pauses: dict, log_act: dict, words: li
             exp_score, titles = experience(hist, words)
             role_hit, role_notes = role_bonus(c, cfg, words)
             why = st["why"] + (f" · {' · '.join(role_notes)}" if role_notes else "")
+            week = weekly_usage.view((weekly or {}).get(sid), now)
             rows.append({
                 "name": c.get("name") or c.get("key"), "group": gname,
                 "score": exp_score + role_hit, "exp_score": exp_score, "role_hit": role_hit,
                 "titles": titles, **{**st, "why": why},
+                "week": weekly_usage.label(week), "week_left": weekly_usage.left_if_soon(week, now),
             })
     order = {"free": 0, "recent": 1, "busy": 2, "paused": 3}
-    rows.sort(key=lambda r: (order[r["state"]], -r["score"], r["last"] or datetime.min))
+    # 점수가 같으면 48시간 안에 초기화되는(곧 사라질) 계정을 남은 양 많은 순으로 앞에. 모르는 계정은 안 올린다
+    rows.sort(key=lambda r: (order[r["state"]], -r["score"], r["week_left"] is None, -(r["week_left"] or 0),
+                             r["last"] or datetime.min))
     return rows
 
 
@@ -273,7 +282,8 @@ def cmd_pick(args: list[str]) -> None:
     pauses = _load_json(manager_shared_dir() / "pauses.json")
     log_path = fm.data_dir(MANAGER) / "automation.log"
     log_act = log_activity(log_path.read_text(encoding="utf-8", errors="replace")) if log_path.is_file() else {}
-    rows = rank_accounts(fm.call("GET", "/api/state"), cfg, pauses, log_act, words, now, groups, "--all" in rest)
+    weekly = weekly_usage.load(manager_shared_dir() / weekly_usage.FILE_NAME)
+    rows = rank_accounts(fm.call("GET", "/api/state"), cfg, pauses, log_act, words, now, groups, "--all" in rest, weekly)
     title = {"free": "✅ 맡길 수 있음", "recent": "⏳ 5시간 안에 활동 — 선생님 일이 있거나 한도가 덜 참(되도록 피함)",
              "busy": "🔄 지금 일하는 중", "paused": "⏸ 사용량 대기"}
     print(f"## pick — 낱말: {', '.join(words) or '(없음 — 경험 순위 없이)'} · {now:%m-%d %H:%M} 기준")
@@ -286,8 +296,8 @@ def cmd_pick(args: list[str]) -> None:
             exp_n = r.get("exp_score", r["score"])
             exp = f"경험 {exp_n}: " + " / ".join(f"'{fm.short(t, 28)}'" for t in r["titles"]) if exp_n else "경험 없음"
             role_s = f" · 역할 +{r['role_hit']}" if r.get("role_hit") else ""
-            print(f"- {r['name']} ({r['group']}) — {exp}{role_s} · {r['why']}" if state in ("free", "recent")
-                  else f"- {r['name']} ({r['group']}) — {r['why']}")
+            print((f"- {r['name']} ({r['group']}) — {exp}{role_s} · {r['why']}" if state in ("free", "recent")
+                   else f"- {r['name']} ({r['group']}) — {r['why']}") + f" · {r['week']}")
     order = {"free": 0, "recent": 1, "busy": 2, "paused": 3}
     exp_rows = [r for r in rows if r.get("exp_score", 0) > 0]
     exp_top = (min(exp_rows, key=lambda r: (-r["exp_score"], order[r["state"]], -r["score"], r["last"] or datetime.min))
@@ -702,7 +712,9 @@ def cmd_track(args: list[str]) -> None:
         if "merged" in states:
             _say("끝: 합쳐짐 → python foreman.py finish " + f"{group} {max(i for i, s in seen_mr.items() if s == 'merged')} --no-merge (배포 확인·기록)")
             return
-        if "opened" in states and (status.startswith("검토") or not status):
+        # 깃허브 작업자는 TASKS 를 「검토」로 안 바꾼다 — PR 이 열렸고 답이 끝났으면 끝(ISSUE-081)
+        answered = bool(card) and not fm.is_busy(card) and fm.kind_of(card) in ("done", "ask")
+        if "opened" in states and (status.startswith("검토") or not status or answered):
             iid = max(i for i, s in seen_mr.items() if s == "opened")
             _say(f"끝: MR !{iid} 올라옴 → python foreman.py finish {group} {iid}" + (f" --worker {who}" if who else ""))
             return

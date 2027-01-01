@@ -604,7 +604,10 @@ def _attach_files(tab: CDP, paths: list[Path]) -> None:
     """입력칸에 파일을 붙이고 붙은 것을 확인한다."""
     tab.call("Page.setInterceptFileChooserDialog", {"enabled": True})
     try:
-        opened = tab.js("(() => {const b=[...document.querySelectorAll('button,[role=button]')].find(x=>/attach|add files|upload|업로드|파일 추가|파일 첨부|첨부/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('title')||'')+' '+(x.innerText||''))); if(!b)return false;b.click();return true})()", user_gesture=True)
+        find_and_click = "(() => {const b=[...document.querySelectorAll('button,[role=button]')].find(x=>/attach|add files|upload|업로드|파일 추가|파일 첨부|첨부/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('title')||'')+' '+(x.innerText||''))); if(!b)return false;b.click();return true})()"
+        button_deadline = time.monotonic() + 10   # 입력칸이 먼저 뜨고 단추 설명은 늦게 붙는 일이 있다
+        while not (opened := tab.js(find_and_click, user_gesture=True)) and time.monotonic() < button_deadline:
+            time.sleep(.5)
         if not opened:
             shot = _save_debug(tab, "add-menu-missing")
             raise GeminiWebError(f"Gemini 파일 추가 단추를 찾지 못했습니다.{f' 진단 그림: {shot}' if shot else ''}")

@@ -2487,7 +2487,9 @@ def choose_project(candidates: list[tuple[str, str]], name: str) -> tuple[tuple[
         if len(unique) > 1:
             return None, "프로젝트 이름이 비어 있고 프로젝트가 여럿: " + ", ".join(x[0] for x in unique)
         return None, "못 찾음 (프로젝트 이름이 비어 있음)"
-    exact = [candidate for candidate in unique if _project_name_key(candidate[0]) == want]
+    # 한 프로젝트에 대화 제목 같은 딴 이름이 먼저 적혀 있어도 맞는 이름을 찾는다 — unique 는 첫 이름만 남긴다(ISSUE-295)
+    exact = list({str(value): (clean_project_title(title), str(value)) for title, value in candidates
+                  if value and _project_name_key(title) == want}.values())
     if len(exact) == 1:
         return exact[0], ""
     matches = exact or [candidate for candidate in unique if want in _project_name_key(candidate[0])]

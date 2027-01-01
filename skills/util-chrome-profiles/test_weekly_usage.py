@@ -170,6 +170,38 @@ def test_note_stores_numbers_only(tmp_path):
     assert set(saved[ME]) == {"pct", "read_at", "reset"} and "비밀" not in json.dumps(saved, ensure_ascii=False)
 
 
+@pytest.mark.parametrize("line", [   # 이 PC 기록의 5시간 안내(글자 그대로) — 주간으로 적지 않는다
+    "5시간 사용량 제한의 90% 이상 사용됨 · 오전 12:30에 초기화업그레이드",
+    "5시간 사용량 제한의 90% 이상 사용됨 · 오전 2:20에 초기화",
+    "오후 8:385시간 사용량 제한의 90% 이상 사용됨 · 오전 1:10에 초기화",
+])
+def test_five_hour_banner_is_not_weekly(line):
+    assert wu.parse(f"주간 계획 답\n{line}", pause_line=line, now=NOW) is None
+
+
+# 추정한 주간 꼴 — 진짜 글은 못 봄
+WEEK_LEAST = "주간 사용량 제한의 90% 이상 사용됨 · 1월 3일 오전 10:00에 초기화"
+
+
+@pytest.mark.parametrize("line", [WEEK_LEAST, WEEK_LEAST + "업그레이드", "오후 8:38" + WEEK_LEAST])
+def test_guessed_weekly_least_banner(line):
+    assert wu.parse(line, now=NOW) == (90, datetime(2027, 1, 3, 10), True)
+
+
+def test_guessed_banner_without_date_or_not_whole_line(tmp_path):
+    clock = "주간 사용량 제한의 90% 이상 사용됨 · 오전 2:20에 초기화"
+    assert wu.parse(clock, now=NOW) == (90, None, True)
+    for line in (clock + " 라고 뜨면", "- " + clock, "주간 사용량 제한의 90% 이상 사용됨"):
+        assert wu.parse(line, now=NOW) is None
+    assert wu.parse(WEEK_LEAST, now=datetime(2027, 1, 4)) is None   # 적힌 날짜가 지난 옛 안내
+
+
+def test_least_value_is_shown_as_upper_bound(tmp_path):
+    assert wu.note(tmp_path / "pauses.json", ME, {"text": WEEK_LEAST, "url": "claude.ai/new"}, now=NOW)["least"]
+    v = wu.view(wu.load(tmp_path / wu.FILE_NAME)[ME], NOW)
+    assert wu.label(v) == "주간 10% 이하 남음(01-01 09:36 읽음) · 01-03 10:00 초기화"
+
+
 def test_left_if_soon():
     def left(pct, reset):
         return wu.left_if_soon(wu.view({"pct": pct, "read_at": "2027-01-01T09:00", "reset": reset}, NOW), NOW)

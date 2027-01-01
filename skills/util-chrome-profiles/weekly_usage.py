@@ -4,7 +4,8 @@
     「주간 한도의 77%를 사용했습니다」                 → 쓴 77%
     「주간 메시지 한도에 도달했습니다. 한도는 12월 27일 오전 10:00에 초기화됩니다.」 → 쓴 100%, 초기화 시각
 
-적는 곳: pauses.json 과 같은 공유 폴더의 weekly_usage.json — {계정 키: {pct, read_at, reset}}. 대화 글은 안 적는다.
+적는 곳: pauses.json 과 같은 공유 폴더의 weekly_usage.json — {계정 키: {pct, read_at, reset, least?}}. 대화 글은 안 적는다.
+least 는 '90% 이상'처럼 아래 끝만 아는 값(남은 양은 '10% 이하').
 reset 은 안내에서 **실제로 읽은** 시각만 적는다. 지난 뒤의 7일 뒤 시각은 볼 때마다 셈하고 '추정'으로 표시한다.
 
 보는 법: python weekly_usage.py <weekly_usage.json 경로>
@@ -34,6 +35,10 @@ _WHEN = (r"\d{1,2}월\s*\d{1,2}일(?:\s*\([월화수목금토일]\))?\s*(?:오�
 _STAMP = r"(?:\d{1,2}월\s*\d{1,2}일\s*)?(?:(?:오전|오후)\s*\d{1,2}:\d{2}\s*)?"   # 앞에 붙는 것은 시각·날짜뿐
 _NOTICE = rf"(?:업그레이드|(?:한도는\s*)?{_WHEN}에\s*초기화(?:됩니다)?\.?)"            # 뒤에 붙는 것은 정해진 안내뿐
 _PCT_LINE = re.compile(rf"{_STAMP}주간\s*한도의\s*(?P<pct>\d{{1,3}})\s*%를\s*사용했습니다\.?(?:\s*[·∙|]\s*{_NOTICE})*")
+# '주간 사용량 제한의 90% 이상 사용됨 · …에 초기화(업그레이드)' — **추정, 진짜 글은 못 봄**. 5시간 안내의 틀을 옮긴 것
+_LEAST_LINE = re.compile(
+    rf"{_STAMP}주간\s*사용량\s*제한의\s*(?P<pct>\d{{1,3}})\s*%\s*이상\s*사용됨\s*·\s*"
+    rf"(?P<when>{_WHEN}|(?:오전|오후)\s*\d{{1,2}}:\d{{2}})에\s*초기화\s*(?:업그레이드)?")
 _LIMIT_LINE = re.compile(
     r"(?:업그레이드하고\s*계속\s*채팅하기\s*[—–-]?\s*)?주간\s*(?:메시지\s*|사용량\s*)?한도에\s*도달했습니다\."
     rf"\s*한도는\s*{_WHEN}에\s*초기화(?:됩니다|되며)\.?"
@@ -43,8 +48,8 @@ _last_seen: dict[tuple[str, str], tuple] = {}   # 같은 값을 다시 읽으면
 _unreadable: set[str] = set()                   # '못 읽음'을 이미 로그에 남긴 파일
 
 
-def parse(text: str | None, pause_line: str | None = None, now: datetime | None = None) -> tuple[int, datetime | None] | None:
-    """글에서 (쓴 %, 초기화 시각 또는 None). 안내 줄이 없으면 None. 인용·설명 속 문구는 안 믿는다(줄 전체 꼴만)."""
+def parse(text: str | None, pause_line: str | None = None, now: datetime | None = None) -> tuple | None:
+    """글에서 (쓴 %, 초기화 시각 또는 None). '이상' 꼴이면 뒤에 True. 안내 줄이 없으면 None. 인용·설명 속 문구는 안 믿는다(줄 전체 꼴만)."""
     now = now or datetime.now()
     lines = [pause_line.strip()] if pause_line and "주간" in pause_line else []
     if text and "주간" in text[-TAIL_CHARS:]:
@@ -59,6 +64,12 @@ def parse(text: str | None, pause_line: str | None = None, now: datetime | None 
                 reset = _reset_in(joined, now)
                 if reset:   # 지난 날짜는 지금 한도라고 볼 근거가 없다
                     return 100, reset
+        m = _LEAST_LINE.fullmatch(line)
+        if m and 0 <= int(m.group("pct")) <= 100:
+            when = m.group("when")
+            reset = _reset_in(when + "에 초기화", now)
+            if reset or "월" not in when:   # 적힌 날짜가 지났으면 옛 안내. 시각만 있으면 초기화는 모름
+                found = (int(m.group("pct")), reset, True)
         m = _PCT_LINE.fullmatch(line)
         if m and 0 <= int(m.group("pct")) <= 100:
             found = (int(m.group("pct")), _reset_in(line, now))   # 아래쪽(나중) 줄이 이긴다
@@ -109,11 +120,14 @@ def combine(a: dict | None, b: dict) -> dict:
         stale = newer["pct"] == older["pct"] and newer.get("reset") in (None, older.get("reset"))
         win = older if stale else newer
     resets = [e["reset"] for e in (older, newer) if _time(e.get("reset"))]
-    return {"pct": win["pct"], "read_at": win["read_at"], "reset": max(resets) if resets else None}
+    out = {"pct": win["pct"], "read_at": win["read_at"], "reset": max(resets) if resets else None}
+    if win.get("least"):
+        out["least"] = True
+    return out
 
 
 def _order(entry: dict) -> tuple:
-    return (_time(entry["read_at"]), entry["pct"], entry.get("reset") or "")
+    return (_time(entry["read_at"]), entry["pct"], entry.get("reset") or "", bool(entry.get("least")))
 
 
 def _read(path: Path) -> dict | None:
@@ -138,7 +152,8 @@ def load(path: Path) -> dict:
     return {key: reduce(combine, sorted(entries, key=_order), None) for key, entries in found.items()}
 
 
-def record(path: Path, key: str, pct: int, reset: datetime | None = None, now: datetime | None = None) -> dict | None:
+def record(path: Path, key: str, pct: int, reset: datetime | None = None, now: datetime | None = None,
+           least: bool = False) -> dict | None:
     """읽은 값을 적는다. 바뀐 게 없으면 쓰지 않고 None, 썼으면 그 기록."""
     now = (now or datetime.now()).replace(second=0, microsecond=0)
     data = _read(path)
@@ -149,6 +164,8 @@ def record(path: Path, key: str, pct: int, reset: datetime | None = None, now: d
         old = None
     seen = {"pct": pct, "read_at": now.isoformat(timespec="minutes"),
             "reset": reset.isoformat(timespec="minutes") if reset else None}
+    if least:
+        seen["least"] = True
     entry = combine(old, seen)
     if entry == old:
         return None
@@ -186,7 +203,7 @@ def note(pause_path: Path, key: str, result: dict, log=None, now: datetime | Non
             _unreadable.add(str(path))
             return None
         _unreadable.discard(str(path))
-        entry = record(path, key, *found, now=now)
+        entry = record(path, key, found[0], found[1], now, *found[2:])
         _last_seen[(str(path), key)] = found
         return entry
     except (OSError, ValueError, TypeError, KeyError):
@@ -204,7 +221,7 @@ def view(entry: dict | None, now: datetime | None = None) -> dict:
     estimated = False
     while reset and reset <= now:
         reset, estimated = reset + WEEK, True
-    return {"pct": pct, "read_at": read_at, "reset": reset, "estimated": estimated}
+    return {"pct": pct, "read_at": read_at, "reset": reset, "estimated": estimated, "least": bool(entry.get("least"))}
 
 
 def left_if_soon(v: dict, now: datetime) -> int | None:
@@ -215,7 +232,8 @@ def left_if_soon(v: dict, now: datetime) -> int | None:
 
 
 def label(v: dict) -> str:
-    text = f"주간 {100 - v['pct']}% 남음({v['read_at']:%m-%d %H:%M} 읽음)" if v["pct"] is not None else "주간 모름"
+    bound = " 이하" if v.get("least") else ""
+    text = f"주간 {100 - v['pct']}%{bound} 남음({v['read_at']:%m-%d %H:%M} 읽음)" if v["pct"] is not None else "주간 모름"
     if v["reset"]:
         text += f" · {v['reset']:%m-%d %H:%M} 초기화" + ("(추정)" if v["estimated"] else "")
     return text

@@ -10,6 +10,9 @@
 파일 원문: https://raw.githubusercontent.com/leechangsu2131/my-skills/main/<경로>
 GitHub 연결(커넥터)이 안 될 때: 멈추지 말고 샌드박스에서 `git clone https://github.com/leechangsu2131/my-skills.git` — 공개 저장소라 토큰 없이 받아진다(선생님 확인 2026-12-23). 올리기(push)는 로그인이 따로 필요하니, 안 되면 아래 3) 대로 교사에게 알린다. 토큰은 저장소·일지에 적지 않는다.
 
+■ 2027-01-01 에 저장소 기록을 새로 썼다 — 그 전에 받은 폴더는 쓰지 않는다
+`git merge-base --is-ancestor 29cfe2ce8cd55be68be61d31a5bbd2d06bf98bf5 HEAD && echo 옛것` 에 "옛것"이 나오면 그 폴더에서 푸시·합치기를 하지 않는다. 다른 폴더에 새로 clone 하고, 하던 일은 바뀐 파일만 옮겨 새 가지로 올린다. 옛 가지를 새 main 에 merge·rebase 하지 않는다(지운 기록이 되살아난다).
+
 ■ 일하는 순서
 1) 처음과 새 일을 시작할 때 docs/WORKER_GUIDE.md 를 읽는다. 맡은 스킬은 그 폴더의 SKILL.md → KNOWHOW.md(있으면) 부터, ISSUES.md 는 노하우가 가리키는 번호와 열린 항목만(나이스 등 공용 화면은 docs/knowhow/<분야>.md 도). 큰 파일은 필요한 부분만. 배운 것은 이슈(경위)와 노하우(규칙)에 같은 커밋으로.
 2) 교사가 "○○ 묶음 이어서"라고 하면 python tools/claim_task.py --next --bundle ○○ --name <내 이름> 만 되풀이한다(묶음 밖의 일은 잡지 않음). 하는 법은 docs/bundles/README.md.

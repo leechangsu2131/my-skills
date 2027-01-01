@@ -46,6 +46,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: 2027-01-01 전의 옛 기록이 섞였는지
+        run: |
+          # 그날 기록을 통째로 새로 썼다. 옛 복사본에서 만든 가지를 합치면 지운 것이 되살아난다.
+          if git merge-base --is-ancestor 29cfe2ce8cd55be68be61d31a5bbd2d06bf98bf5 HEAD 2>/dev/null; then
+            echo "::error::옛 기록이 섞인 가지입니다. 합치지 말고, 저장소를 새로 받아 바뀐 파일만 옮겨 새 가지로 올리세요(WORKER_START.md)."
+            exit 1
+          fi
       - name: 개인정보·비밀값 모양 검사 (PR 에서 새로 추가된 줄만)
         env:
           BASE_REF: ${{ github.base_ref }}

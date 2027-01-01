@@ -866,6 +866,33 @@ def test_refresh_codex_fixes_manager_cells(monkeypatch, tmp_path, capsys):
     assert "코덱스 남은 양을 못 읽어 옛 값 그대로인 계정 1개: out(다시 로그인 필요)" in capsys.readouterr().out
 
 
+def test_refresh_codex_clears_false_login_mark(monkeypatch, tmp_path, capsys):
+    """ISSUE-127: 사용량이 읽히면 로그인된 것 — 묵은 '로그인 안 됨'을 풀어 start 가 빠뜨리지 않게. 못 읽으면 그대로."""
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "codex")
+    config = tmp_path / "chrome-config.json"
+    config.write_text("{}", encoding="utf-8")
+    row = lambda mail: {"email": mail, "status": "login", "paused_until": None, "last_used": None}
+    d._save({"codex": {"alive": row("a@x"), "dead": row("d@x")}, "agy": {}})
+    reads = {"alive": {"used_percent": 0.0, "resets_at": None, "reached": False}}
+    monkeypatch.setattr(d, "_read_codex_live", lambda n, exe: (reads.get(n), "다시 로그인 필요"))
+    assert d.main(["start", "codex", "--dry-run"]) == 0
+    rows = d._state()["codex"]
+    assert rows["alive"]["status"] == "ok" and rows["dead"]["status"] == "login"
+    target = capsys.readouterr().out.split("기간을 시작시킬 계정")[1]   # default 줄은 도구가 스스로 만들어 함께 나온다
+    assert "codex/alive" in target and "codex/dead" not in target
+
+
+def test_help_texts_print(capsys):
+    """ISSUE-127: 도움말 글의 % 는 %% 로 — 아니면 그 명령의 --help 가 오류로 죽는다."""
+    import pytest
+    for command in ("run", "continue", "app-account", "accounts", "start", "add", "add-all", "relogin", "pause", "resume", "pin-pc", "remove"):
+        with pytest.raises(SystemExit) as stop:
+            d.main([command, "--help"])
+        assert stop.value.code == 0
+    capsys.readouterr()
+
+
 def test_codex_live_talks_to_app_server(monkeypatch, tmp_path):
     """앱 서버와 주고받는 차례 — 대화(turn)는 보내지 않는다(사용량이 안 들게)."""
     import sys

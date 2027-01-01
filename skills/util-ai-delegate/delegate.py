@@ -723,6 +723,8 @@ def _refresh_codex(names):
                 failed.append(f"{name}({why})")
             elif entry:
                 _apply_limits("codex", entry, limits)
+                if entry.get("status") == "login":   # 읽혔으면 로그인된 것 — 두면 start·자동 선택에서 계속 빠진다(ISSUE-127)
+                    entry["status"] = "ok"
                 _save_entry("codex", name, entry)
                 done.append(entry)
     return done, failed
@@ -1729,7 +1731,7 @@ def main(argv=None):
     appacc.add_argument("--next", action="store_true")
     appacc.add_argument("--restore", action="store_true")
     acc = sub.add_parser("accounts")
-    acc.add_argument("--refresh", action="store_true", help="안티그래비티·코덱스 계정마다 남은 % 새로 읽기(사용량 안 듦)")
+    acc.add_argument("--refresh", action="store_true", help="안티그래비티·코덱스 계정마다 남은 %% 새로 읽기(사용량 안 듦)")
     start = sub.add_parser("start", help="다시 찬 계정에 한 줄을 보내 사용량 기간(Codex 30일·안티그래비티 7일)을 시작시키기")
     start.add_argument("engine", nargs="?", choices=("all", *ENGINES), default="all")
     start.add_argument("--dry-run", action="store_true", help="보내지 않고 누가 해당하는지만")

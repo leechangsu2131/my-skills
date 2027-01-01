@@ -169,6 +169,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 로그인·메일 창은 `quiet_window` 로 안 보이게 다룬다. 진짜 마우스 클릭 전에는 꼭 `reveal`(잘린 창은 그 자리의 다른 창이 눌린다), 읽기 전에는 `keep`(매니저가 처음 본 창의 모양을 되돌린다), 클리커는 `terminate` 대신 표준 입력을 닫아 끝낸다 (→ ISSUE-120).
 - 창의 앱 ID 는 크롬 프로필 매니저가 `MySkills.*` 로 바꿔 둔다 — `login_clicker._aumid` 로만 읽는다(원래 값을 돌려줌) (→ ISSUE-119).
 - 코덱스 지금 사용량은 `codex app-server` 의 `account/rateLimits/read` 로 읽는다(`_read_codex_live`). 첫 대화 전 계정은 '다시 참'이 늘 지금+30일로 나오므로 `resets_at` 을 비워 둔다 — 적으면 `start` 가 건너뛴다. 매니저 칸은 엣지에만 있는 계정이면 `edge:acct:<메일>` (→ ISSUE-118).
+- '로그인 안 됨'인데 남은 %가 보이면 묵은 표시다 — `accounts --refresh` 가 사용량을 읽은 코덱스 계정은 표시를 푼다. 그래도 남으면 진짜로 풀린 것이니 `relogin` (→ ISSUE-127).
 - CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).

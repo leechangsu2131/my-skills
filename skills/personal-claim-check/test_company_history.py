@@ -38,3 +38,12 @@ def test_lease_total_only_and_notes_payable_are_counted():
               LongTermNotesPayable=[u(50e9, "2025-12-31")])
     r = c.history(f)[0]
     assert r["capital"] == 120 and not r["nodebt"]
+
+
+def test_total_revenue_wins_over_contract_revenue_filed_together():
+    """월마트처럼 한 공시에 총매출(Revenues)과 계약 매출(순매출)이 함께 있으면 총매출 — 더 늦게 낸 공시는 그대로 앞선다."""
+    y25 = ("2026-01-31", "2025-02-01")
+    y24 = ("2025-01-31", "2024-02-01")
+    f = facts(Revenues=[u(713e9, *y25, filed="2026-03-13"), u(681e9, *y24, filed="2025-03-14")],
+              RevenueFromContractWithCustomerExcludingAssessedTax=[u(706e9, *y25, filed="2026-03-13"), u(674e9, *y24, filed="2026-03-13")])
+    assert [r["revenue"] for r in c.history(f)] == [674.0, 713.0]

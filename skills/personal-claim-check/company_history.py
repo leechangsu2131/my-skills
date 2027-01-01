@@ -37,9 +37,10 @@ def _rows(facts, tag):
 
 
 def yearly(facts, tags):
+    """tags 는 앞쪽이 우선 — 같은 날 낸 공시에 둘 다 있으면 앞 것(Revenues=총매출, 계약 매출은 그 일부일 수 있음)."""
     def full(u):
         return u.get("start") and 350 <= (dt.date.fromisoformat(u["end"]) - dt.date.fromisoformat(u["start"])).days <= 380
-    return _latest([u for t in tags for u in _rows(facts, t) if full(u)])
+    return _latest([u for t in reversed(tags) for u in _rows(facts, t) if full(u)])  # _latest 는 같은 날이면 뒤의 것
 
 
 def history(facts):

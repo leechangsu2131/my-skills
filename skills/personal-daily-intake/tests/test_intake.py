@@ -749,3 +749,17 @@ def test_notion_check_after_cutoff_asks_only_for_reading_db(capsys):
     intake.show_notion(call=call, today=date(2026, 12, 31))
     out = capsys.readouterr().out
     assert "❌ 업무" in out and "아직 없어요" not in out
+
+
+def test_filling_later_record_keeps_earlier_none_line(tmp_path):
+    """같은 날 둘째 기록의 빠진 줄을 채울 때 첫 기록의 '없음' 줄까지 지워졌다 (ISSUE-019)."""
+    now = datetime(2026, 12, 13, 21, 0)
+    first = intake.parse("---\ndate: 2026-12-13\n---\n## 조각\n### [일기] 아침\n- 내용: 산책\n")
+    second = intake.parse(TWO_TODOS.format(second="2026-12-15"))
+    intake.write_daily(tmp_path, first, [], now)
+    intake.write_daily(tmp_path, second, [], now)  # 시트 실패 → 둘째도 '없음'
+    intake.write_daily(tmp_path, second, ["- [할일] 가짜 일 하나 → 일정DB (새 행)"], now)
+    text = (tmp_path / "daily" / "2026-12-13.md").read_text(encoding="utf-8")
+    head, tail = text.split(f"<!-- intake:{first.digest} -->")
+    assert "## 보낸 곳\n- 없음 (daily 에만)\n" in head
+    assert "## 보낸 곳\n- [할일] 가짜 일 하나 →" in tail and "- 없음" not in tail

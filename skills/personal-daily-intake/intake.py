@@ -280,7 +280,8 @@ def write_daily(vault: Path, doc: Doc, sent: list, now: datetime) -> str:
             missing = [ln for ln in sent if ln.split(" → ")[0] not in listed]
             if not missing:
                 return f"daily/{doc.date}.md — 이미 넣은 기록, 건너뜀"
-            head = head.replace("## 보낸 곳\n- 없음 (daily 에만)\n", "## 보낸 곳\n")
+            at = head.rfind("## 보낸 곳")  # 이 기록의 절만 — 앞 기록의 '없음' 줄은 둔다(ISSUE-019)
+            head = head[:at] + head[at:].replace("## 보낸 곳\n- 없음 (daily 에만)\n", "## 보낸 곳\n")
             path.write_text(head + "\n".join(missing) + "\n" + old[old.index(marker):], encoding="utf-8")
             return f"daily/{doc.date}.md — 보낸 곳 {len(missing)}줄 더함"
         if sens and "\n민감: true" not in old.split("\n---", 1)[0] and old.startswith("---\n"):

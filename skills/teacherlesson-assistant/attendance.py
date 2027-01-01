@@ -72,8 +72,10 @@ def _write(path: Path, entries: list[dict]) -> None:
                 return
             except PermissionError:
                 if time.monotonic() >= end:
-                    raise
+                    raise ValueError("출결을 저장하지 못했어요. 다시 눌러 주세요.") from None
                 time.sleep(0.005 + (time.monotonic() % 0.02))
+    except OSError:
+        raise ValueError("출결을 저장하지 못했어요. 다시 눌러 주세요.") from None
     finally:
         tmp.unlink(missing_ok=True)
 

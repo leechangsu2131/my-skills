@@ -40,7 +40,6 @@ import json
 import os
 import tempfile
 import time
-import os
 import re
 import subprocess
 import sys
@@ -2126,7 +2125,17 @@ def cmd_check(group: str, path: Path) -> None:
         sent_now = {w: st for w, st in recent_sent(dp.read_text(encoding="utf-8") if dp.is_file() else "", now,
                                                     minutes=24 * 60).items()
                     if not since or (_sent_time(st, now) or now) >= since}
-        found += round_followups(state, sent_now, _json_file("wait_seen.json")[1], _json_file("wait_spent.json")[1])
+        try:
+            _, seen = _json_file("wait_seen.json")
+        except OSError as exc:
+            print(f"⚠ 읽은 표시를 읽지 못했어요: {exc}")
+            seen = {}
+        try:
+            _, spent = _json_file("wait_spent.json")
+        except OSError as exc:
+            print(f"⚠ 기다린 시간을 읽지 못했어요: {exc}")
+            spent = {}
+        found += round_followups(state, sent_now, seen, spent)
         idle = idle_section(state, _recent(state))
         group_idle = next((line for line in idle if line.startswith(f"### {group} — 놀고 있는 ")), "")
         assigned = assigned_count(scoped_entries)
@@ -2805,11 +2814,12 @@ def _locked_json(name: str, update=None) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_suffix(path.suffix + ".lock")
     with lock_path.open("a+b") as lock:
-        if lock.tell() == 0:
-            lock.write(b"0"); lock.flush()
         end = time.monotonic() + 3
         while True:
             try:
+                lock.seek(0, os.SEEK_END)
+                if lock.tell() == 0:
+                    lock.write(b"0"); lock.flush()
                 lock.seek(0)
                 if msvcrt:
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -2825,7 +2835,10 @@ def _locked_json(name: str, update=None) -> dict:
             _, data = _json_file(name)
             if update is None:
                 return data
+            before = json.dumps(data, ensure_ascii=False, sort_keys=True)
             update(data)
+            if json.dumps(data, ensure_ascii=False, sort_keys=True) == before:
+                return data
             fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
             tmp = Path(temp_name)
             try:
@@ -3066,12 +3079,11 @@ def cmd_wait(args: list[str]) -> None:
     groups, rest = group_args(args)
     mx = float(rest[rest.index("--max") + 1]) if "--max" in rest and rest.index("--max") + 1 < len(rest) else 15.0
     names = [a for i, a in enumerate(rest) if not a.startswith("--") and (i == 0 or rest[i - 1] != "--max")]
-    seen_path = data_dir(SKILL) / "wait_seen.json"
     try:
         seen = _locked_json("wait_seen.json")
     except OSError as exc:
         print(f"⚠ 읽은 표시를 읽지 못했어요: {exc}")
-        return
+        seen = {}
     sent = recent_sent(drafts_path().read_text(encoding="utf-8") if drafts_path().is_file() else "", datetime.now())
     who_list = names or wait_targets(sent, seen)
     state = only_groups(call("GET", "/api/state"), groups)

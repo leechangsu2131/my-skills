@@ -76,3 +76,19 @@ def test_unreadable_or_corrupt_day_is_not_replaced(tmp_path, monkeypatch):
     clock[0] = 10
     with pytest.raises(ValueError, match="오늘 출결 기록을 읽지 못했어요"):
         attendance.get(data, roster, "2026-11-30")
+
+
+def test_save_failure_is_reported_and_old_records_remain(tmp_path, monkeypatch):
+    data, roster = tmp_path / "attendance", roster_file(tmp_path)
+    original = attendance.add(data, roster, {"date": "2026-11-30", "student_name": "학생A", "kind": "출석"})
+    path = data / "2026-11-30.json"
+    before = path.read_bytes()
+    clock = [0.0]
+    monkeypatch.setattr(attendance.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(attendance.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 0.3)))
+    monkeypatch.setattr(attendance.os, "replace", lambda *_args: (_ for _ in ()).throw(PermissionError("held")))
+    with pytest.raises(ValueError, match="출결을 저장하지 못했어요. 다시 눌러 주세요."):
+        attendance.add(data, roster, {"date": "2026-11-30", "student_name": "학생B", "kind": "지각"})
+    assert path.read_bytes() == before
+    assert attendance.get(data, roster, "2026-11-30")["entries"] == [original["entry"]]
+    assert not list(data.glob("*.tmp"))

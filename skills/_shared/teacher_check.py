@@ -133,11 +133,12 @@ def save_result(name: str, result: dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_suffix(path.suffix + ".lock")
     with lock_path.open("a+b") as lock:
-        if lock.tell() == 0:
-            lock.write(b"0"); lock.flush()
         end = time.monotonic() + 3
         while True:
             try:
+                lock.seek(0, os.SEEK_END)
+                if lock.tell() == 0:
+                    lock.write(b"0"); lock.flush()
                 lock.seek(0)
                 if msvcrt:
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -145,9 +146,9 @@ def save_result(name: str, result: dict, path: Path) -> None:
                     import fcntl
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except OSError:
+            except OSError as exc:
                 if time.monotonic() >= end:
-                    return
+                    raise OSError("교사 확인 결과 잠금 실패") from exc
                 time.sleep(0.01 + (time.monotonic() % 0.02))
         try:
             data = _load_results(path, strict=True)
@@ -161,9 +162,9 @@ def save_result(name: str, result: dict, path: Path) -> None:
                 while True:
                     try:
                         os.replace(tmp, path); break
-                    except PermissionError:
+                    except PermissionError as exc:
                         if time.monotonic() >= end:
-                            return
+                            raise OSError("교사 확인 결과 저장 실패") from exc
                         time.sleep(0.01 + (time.monotonic() % 0.02))
             finally:
                 tmp.unlink(missing_ok=True)
@@ -225,9 +226,13 @@ class Runner:
                     return
                 self.known.pop(name, None)
                 result = run_check(name, check, self.root)
-                save_result(name, result, self.path)
             except Exception as exc:
                 result = {"state": "error", "passed": 0, "total": 0, "failed": [f"{type(exc).__name__}: {exc}"[:120]], "at": "", "rev": ""}
+            if result["state"] != "error":
+                try:
+                    save_result(name, result, self.path)
+                except OSError:
+                    pass   # 시험 결과는 화면에 남기고, 기록 파일 실패는 별도로 알린다.
             self.known[name] = result
         self.on_done(name, result)
 
@@ -237,7 +242,10 @@ def main(argv: list[str]) -> int:
     checks, path = find_checks(), results_path()
     if argv[:1] == ["run"] and len(argv) == 2 and argv[1] in checks:
         result = run_check(argv[1], checks[argv[1]])
-        save_result(argv[1], result, path)
+        try:
+            save_result(argv[1], result, path)
+        except OSError as exc:
+            print(f"⚠ 시험 결과를 저장하지 못했어요: {exc}", file=sys.stderr)
         print(note(result), *result["failed"], sep="\n  ")
         return 0 if result["state"] == "passed" else 1
     old = load_results(path)

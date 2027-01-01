@@ -262,11 +262,12 @@ def _locked_session(session_id: str, state_dir: Path, callback, *args):
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:120] or "unknown"
     lock_path = state_dir / (safe + ".lock")
     with lock_path.open("a+b") as lock:
-        if lock.tell() == 0:
-            lock.write(b"0"); lock.flush()
-        end = time.monotonic() + 0.5
+        end = time.monotonic() + 2
         while True:
             try:
+                lock.seek(0, os.SEEK_END)
+                if lock.tell() == 0:
+                    lock.write(b"0"); lock.flush()
                 lock.seek(0)
                 if msvcrt:
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -575,7 +576,15 @@ def main(raw: str | None = None, state_dir: Path | None = None) -> str:
         action = None
         if isinstance(command, str):
             action = _direct_action(command, obj.get("cwd"))
-        return _locked_session(sid, target, _process_hook, obj, action)
+        try:
+            result = _locked_session(sid, target, _process_hook, obj, action)
+        except OSError:
+            result = ""
+        if action == "merge" and not result:
+            context = ("총괄이 직접 합치기를 실행했습니다.\n"
+                       "합치기는 해당 작업자에게 맡기세요. 맡긴 일이 끊겼으면 이어받지 말고 다른 작업자에게 맡기세요.")
+            return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}, ensure_ascii=False)
+        return result
     except Exception:
         return ""
 

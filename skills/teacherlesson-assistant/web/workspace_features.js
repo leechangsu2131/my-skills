@@ -66,12 +66,15 @@
 
   async function renderAttendance(panel, day) {
     panel.innerHTML = '<section class="workspace-card workspace-loading">출결 기록을 읽고 있어요…</section>';
-    const data = await attendanceData(day);
-    const roster = Object.entries(data.roster || {});
+    let data = null;
+    let readError = '';
+    try { data = await attendanceData(day); }
+    catch (error) { readError = error.message || '출결 기록을 읽지 못했어요. 잠시 뒤 다시 해 주세요.'; }
+    const roster = Object.entries(data?.roster || {});
     const studentField = roster.length
       ? `<label class="attendance-field"><span>학생</span><select name="student_no"><option value="">번호·이름 선택</option>${roster.map(([no, name]) => `<option value="${escapeHtml(no)}">${escapeHtml(no)}번 · ${escapeHtml(name)}</option>`).join('')}</select></label><label class="attendance-field"><span>직접 입력</span><input name="student_name" maxlength="80" placeholder="명단에 없는 경우 이름 입력"></label>`
       : `<label class="attendance-field"><span>번호</span><input type="number" name="student_no" min="1" max="60" placeholder="번호"></label><label class="attendance-field"><span>이름</span><input name="student_name" maxlength="80" placeholder="학생 이름"></label>`;
-    const records = data.entries || [];
+    const records = data?.entries || [];
     panel.innerHTML = `<div class="workspace-heading"><div><h1>학생 출결</h1><p>${escapeHtml(day)} · 임시 기록이며 이 PC의 데이터 폴더에만 저장돼요. 공식 출결 시스템에는 보내지 않아요.</p></div><button type="button" class="workspace-secondary" data-attendance-reload>새로 읽기</button></div>
       <section class="workspace-card attendance-card"><div class="workspace-card-head"><div><h2>출결 메모 추가</h2><span class="attendance-note">이름은 이 PC 밖으로 보내지 않습니다.</span></div><span class="workspace-count">${records.length}건</span></div>
         <form id="attendanceForm" class="attendance-form"><input type="hidden" name="date" value="${escapeHtml(day)}">${studentField}
@@ -81,7 +84,7 @@
           <button type="submit" class="workspace-primary attendance-submit">기록 추가</button><div id="attendanceMessage" class="attendance-message" role="status"></div>
         </form></section>
       <section class="workspace-card attendance-records"><div class="workspace-card-head"><div><span class="workspace-eyebrow">${escapeHtml(day)}</span><h2>출결 기록</h2></div></div>
-        ${records.length ? `<div class="attendance-list">${records.map(item => `<article class="attendance-row"><div><b>${escapeHtml(item.student_name || (item.student_no ? `${item.student_no}번` : '이름 없음'))}</b><span>${item.student_no ? `${escapeHtml(item.student_no)}번 · ` : ''}${escapeHtml(item.period ? `${item.period}교시` : '하루')} · ${escapeHtml(item.created_at || '')}</span></div><strong class="attendance-kind kind-${escapeHtml(item.kind)}">${escapeHtml(item.kind)}</strong>${item.note ? `<p>${escapeHtml(item.note)}</p>` : ''}</article>`).join('')}</div>` : '<p class="workspace-empty">아직 출결 기록이 없어요.</p>'}</section>`;
+        ${readError ? `<p class="workspace-error" role="alert">${escapeHtml(readError)}</p><button type="button" data-attendance-reload class="workspace-primary">다시 읽기</button>` : records.length ? `<div class="attendance-list">${records.map(item => `<article class="attendance-row"><div><b>${escapeHtml(item.student_name || (item.student_no ? `${item.student_no}번` : '이름 없음'))}</b><span>${item.student_no ? `${escapeHtml(item.student_no)}번 · ` : ''}${escapeHtml(item.period ? `${item.period}교시` : '하루')} · ${escapeHtml(item.created_at || '')}</span></div><strong class="attendance-kind kind-${escapeHtml(item.kind)}">${escapeHtml(item.kind)}</strong>${item.note ? `<p>${escapeHtml(item.note)}</p>` : ''}</article>`).join('')}</div>` : '<p class="workspace-empty">아직 출결 기록이 없어요.</p>'}</section>`;
   }
 
   async function renderPhotos(panel, day) {

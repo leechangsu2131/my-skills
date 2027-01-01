@@ -136,11 +136,16 @@ def watch(env: Path | None = None, st_path: Path | None = None, now: float | Non
             save(st_path, {"names": st["names"], "good": copy})
         return {}
     saved_copies = copies(env)
-    good_file = (saved_copies[-2] if st.get("__broken__") and len(saved_copies) > 1 else
-                 saved_copies[-1] if st.get("__broken__") and saved_copies else
-                 folder / st.get("good", ""))
-    good = parse(good_file) if good_file.is_file() else dict.fromkeys(st.get("names", []), "?")   # 기준 사본이 밀려났으면 이름만
-    previous_name = good_file.name if st.get("__broken__") else st.get("good", "")
+    if st.get("__broken__"):
+        good_file = saved_copies[-2] if len(saved_copies) > 1 else saved_copies[-1] if saved_copies else None
+        if good_file is None:
+            return {}
+        good = parse(good_file)
+        st = {"names": sorted(k for k, v in good.items() if v), "good": good_file.name}
+    else:
+        good_file = folder / st.get("good", "")
+        good = parse(good_file) if good_file.is_file() else dict.fromkeys(st.get("names", []), "?")   # 기준 사본이 밀려났으면 이름만
+    previous_name = st.get("good", "")
     older = [parse(p) for p in copies(env) if p.name < previous_name] if good_file.is_file() else []
     lost, back = compare(cur, good, older)
     if not lost and not back:
@@ -159,7 +164,9 @@ def watch(env: Path | None = None, st_path: Path | None = None, now: float | Non
 def accept(env: Path | None = None, st_path: Path | None = None) -> None:
     env = env or skill_env.central_env_path()
     path = st_path or state_file()
-    load(path)
+    st = load(path)
+    if st.get("__broken__"):
+        raise OSError("깨진 상태 파일을 보존했어요. watch()로 문제를 확인한 뒤 다시 받아 주세요.")
     save(path, {"names": sorted(k for k, v in parse(env).items() if v), "good": keep_copy(env)})
 
 

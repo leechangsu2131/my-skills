@@ -6,9 +6,9 @@
 
 ### ISSUE-229: 출결 기록을 못 읽었는데 새 기록으로 덮어씀 (2027-01-02)
 - **종류**: 동시 실행
-- **상태**: 🟢 고침 — 출결 읽기 실패·깨진 JSON·잘못된 모양을 빈 목록으로 바꾸지 않고 안내 오류로 반환. 저장은 고유 임시 파일 뒤 `os.replace` 하며 잠금 오류를 다시 시도.
-- **시험**: `tests/test_attendance.py` 통과. 서버 GET 은 JSON 오류, POST 는 `workspace_features.js` 가 `result.message` 를 폼에 표시함.
-- **남은 것**: GET 오류는 `attendanceData` 에서 던진 뒤 `renderAttendance` 가 받아 표시하지 않아 화면에 남지 않음. 브라우저 확인은 안 했고, 화면 오류 표시 개선은 범위 밖.
+- **상태**: 🟢 고침 — 읽기 실패·깨진 JSON은 안내 오류로 반환. `os.replace` 저장 실패도 정해진 `ValueError`로 바꿔 기존 기록을 보존.
+- **시험**: `C:\Python313\python.exe -m pytest -q skills/teacherlesson-assistant/tests/test_attendance.py` 10개 통과. `node --check skills/teacherlesson-assistant/web/workspace_features.js` 통과. 읽기 오류는 목록 자리에 표시하고 다시 읽기를 제공; 저장 오류는 폼 메시지로 보이며 입력값은 그대로 남음.
+- **남은 것**: 브라우저에서 화면을 직접 열어 보는 확인은 안 함.
 - → 노하우: `docs/knowhow/shared-state-files.md`
 
 ### ISSUE-068: 신고를 수업 비서 밖에서도 — 나이스 등 지금 보는 창에서 (2026-12-29, 신고 `20261229-134527-report`·제안 `20261229-134620-idea`)

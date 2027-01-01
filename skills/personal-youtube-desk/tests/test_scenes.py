@@ -571,3 +571,335 @@ def test_failed_download_uses_largest_existing(tmp_path, monkeypatch, capsys):
     assert scenes.get_video(yt, VID, folder) == folder / "video" / f"{VID}.720.mp4"
     assert calls and "height<=1080" in " ".join(calls[0])
     assert f"{H}p" in capsys.readouterr().out
+
+
+# ── 슬라이드와 발표자가 번갈아 (T309) ─────────────────────────
+# 글자 대신 도형만 쓴다 — OpenCV 4 와 5 는 글자 모양이 달라 점수가 갈린다.
+
+def _checks(frame, x0, y0, x1, y1, dx, dy):
+    """무늬 옷. 몸과 함께 움직인다."""
+    cv2.rectangle(frame, (x0 + dx, y0 + dy), (x1 + dx, y1), (110, 70, 60), -1)
+    for x in range(x0, x1, 28):
+        cv2.line(frame, (x + dx, y0 + dy), (x + dx, y1), (225, 225, 225), 3)
+    for y in range(y0, y1, 28):
+        cv2.line(frame, (x0 + dx, y + dy), (x1 + dx, y + dy), (40, 30, 30), 3)
+
+
+def check_person(i: int):
+    """(가) 밝은 벽 앞의 발표자만 크게 — 무늬 셔츠와 노트북. 점수가 0.3 을 넘는다."""
+    frame = np.full((720, 1280, 3), (215, 220, 225), np.uint8)
+    dx, dy = int(14 * math.sin(i / 3)), int(8 * math.cos(i / 4))
+    _checks(frame, 400, 340, 880, 720, dx, dy)
+    cv2.ellipse(frame, (640 + dx, 240 + dy), (75, 100), 0, 0, 360, (130, 165, 215), -1)
+    for x in (610, 670):
+        cv2.circle(frame, (x + dx, 220 + dy), 9, (40, 30, 30), -1)
+    cv2.rectangle(frame, (150, 420), (370, 500), (60, 60, 60), 3)  # 노트북(안 움직임)
+    for row in range(2):
+        _glyphs(frame, 165, 432 + row * 34, 5, (40, 40, 40))
+    return frame
+
+
+def dark_host(i: int):
+    """어두운 책상 앞의 양복 진행자 — 얼굴을 못 찾는데 점수는 높다."""
+    frame = np.full((720, 1280, 3), (35, 28, 24), np.uint8)
+    dx, dy = int(16 * math.sin(i / 3)), int(9 * math.cos(i / 4))
+    for row in range(4):  # 옷 무늬가 작은 조각과 긴 선으로 읽힌다
+        _glyphs(frame, 380 + dx, 280 + row * 56 + dy, 15, (235, 235, 235))
+        cv2.line(frame, (370 + dx, 316 + row * 56 + dy), (900 + dx, 316 + row * 56 + dy), (200, 200, 200), 3)
+    cv2.ellipse(frame, (640 + dx, 180 + dy), (70, 85), 0, 0, 360, (150, 150, 150), -1)
+    for x in (610, 670):
+        cv2.circle(frame, (x + dx, 165 + dy), 10, (20, 20, 20), -1)
+    cv2.line(frame, (0, 520), (1280, 520), (190, 190, 190), 4)  # 책상
+    return frame
+
+
+def slide(kind: int):
+    """(나) 남색 바탕, 왼쪽 큰 슬라이드 + 오른쪽 작은 발표자. kind 마다 내용이 다르다."""
+    def scene(i: int):
+        frame = np.full((720, 1280, 3), (70, 35, 20), np.uint8)
+        cv2.rectangle(frame, (30, 60), (930, 500), (250, 250, 250), -1)
+        _glyphs(frame, 70, 90, 12 + kind * 3, (20, 20, 20))
+        if kind == 0:  # 글 슬라이드
+            for row in range(4):
+                _glyphs(frame, 90, 170 + row * 70, 18, (30, 30, 30))
+        elif kind == 1:  # 막대 차트
+            cv2.line(frame, (100, 440), (880, 440), (0, 0, 0), 3)
+            for k, top in enumerate((380, 300, 330, 220, 250, 170)):
+                cv2.rectangle(frame, (140 + k * 125, top), (210 + k * 125, 440), (190, 100, 30), -1)
+                _glyphs(frame, 145 + k * 125, 455, 2, (30, 30, 30))
+        else:  # 표
+            for y in range(160, 461, 60):
+                cv2.line(frame, (70, y), (890, y), (60, 60, 60), 2)
+            for x in range(70, 891, 205):
+                cv2.line(frame, (x, 160), (x, 460), (60, 60, 60), 2)
+            for row in range(5):
+                for column in range(4):
+                    _glyphs(frame, 100 + column * 205, 178 + row * 60, 3, (20, 20, 20))
+        dx, dy = int(8 * math.sin(i / 3)), int(5 * math.cos(i / 4))
+        _checks(frame, 1020, 420, 1220, 720, dx, dy)
+        cv2.ellipse(frame, (1120 + dx, 340 + dy), (48, 64), 0, 0, 360, (130, 165, 215), -1)
+        return frame
+    return scene
+
+
+@pytest.mark.parametrize("person_scene", [check_person, dark_host], ids=["checked_shirt", "dark_host"])
+def test_slide_beats_a_moving_person_who_scores_high(tmp_path, person_scene):
+    assert scenes.frame_score(person_scene(0)) >= scenes.SURE_MIN  # 점수로는 안 갈린다
+    picks = pick_wide(tmp_path, [(0, person_scene), (32, slide(0)), (40, person_scene)], 20)
+    assert picks[0]["graph"] and looks_like(picks[0]["frame"], slide(0))
+
+
+@pytest.mark.parametrize("person_scene", [check_person, dark_host], ids=["checked_shirt", "dark_host"])
+def test_moving_person_only_is_no_slide(tmp_path, person_scene):
+    assert not pick_wide(tmp_path, [(0, person_scene)], 20)[0]["graph"]
+
+
+def slides_in(tmp_path, parts, seconds, start=0, end=None):
+    video = make_video(tmp_path / "v.mp4", parts, seconds=seconds, size=(1280, 720))
+    cap = cv2.VideoCapture(str(video))
+    try:
+        return scenes.find_slides(scenes.read_frames(cap, start, end))
+    finally:
+        cap.release()
+
+
+def which(image):
+    return [k for k in range(3) if looks_like(image, slide(k))]
+
+
+def test_frozen_person_is_not_a_slide(tmp_path):
+    frozen = lambda _i: check_person(0)  # noqa: E731 — 3초 동안 가만히
+    slides, _ = slides_in(tmp_path, [(0, check_person), (20, frozen), (23, check_person), (30, slide(0))], 45)
+    assert [which(x["frame"]) for x in slides] == [[0]]
+
+
+def test_lines_appearing_one_by_one_are_one_slide(tmp_path):
+    def upto(rows):
+        def scene(_i):
+            frame = np.full((720, 1280, 3), 245, np.uint8)
+            for row in range(rows):
+                _glyphs(frame, 90, 100 + row * 110, 20, (20, 20, 20))
+            return frame
+        return scene
+
+    slides, _ = slides_in(tmp_path, [(0, upto(2)), (6, upto(3)), (12, upto(4))], 20)
+    assert len(slides) == 1 and looks_like(slides[0]["frame"], upto(4))
+
+
+# ── 건너뛰라는 줄 · 구간 · --all ──────────────────────────────
+
+def test_words_about_skipping_are_not_skip_lines():
+    assert parsed("- 12:42 이 단계를 건너뛰면 생기는 문제 표\n- 13:00 사진을 찍지 않는 이유 그래프") == [
+        (762, "이 단계를 건너뛰면 생기는 문제 표"), (780, "사진을 찍지 않는 이유 그래프")]
+    assert parsed("05:00 표. 00:00~01:39 구간은 넘어가셔도 됩니다.") == [(300, "표")]
+
+
+def test_skip_lines_are_dropped_but_ad_charts_stay():
+    text = """00:00~01:39는 예고편과 광고라 건너뛰셔도 됩니다.
+
+| 시각 | 화면 |
+|---|---|
+| 00:00~01:00 | 광고 |
+| 03:10~04:10 | 광고 매출 추이 |
+- 05:00 금리 표. 06:00~07:00은 캡처할 필요는 없습니다."""
+    items = scenes.parse_scene_text(text)
+    assert [(x["seconds"], x["end"], x["desc"]) for x in items] == [
+        (190, 250, "광고 매출 추이"), (300, None, "금리 표")]
+
+
+@pytest.fixture
+def talk(tmp_path, monkeypatch):
+    """발표자와 슬라이드가 번갈아 나오는 150초. 앞 3초는 예고편, 62초부터 표, 끝에 첫 장 다시."""
+    folder = tmp_path / f"강의 {VID}"
+    parts = [(0, slide(0)), (3, check_person), (40, slide(0)), (52, slide(1)), (54, slide(2)),
+             (62, check_person), (105, dark_host), (115, slide(0)), (122, check_person)]
+    video = make_video(folder / "video" / f"{VID}.1080.mp4", parts, seconds=150, size=(1280, 720))
+    small = cv2.VideoWriter(str(folder / "video" / f"{VID}.360.mp4"),
+                            cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    cap = cv2.VideoCapture(str(video))
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        small.write(cv2.resize(frame, (W, H), interpolation=cv2.INTER_AREA))
+    cap.release()
+    small.release()
+    (folder / "info.json").write_text(json.dumps({"title": "강의", "duration": 150}), encoding="utf-8")
+    monkeypatch.setattr(yt, "saved_root", lambda: tmp_path)
+    monkeypatch.setattr(yt, "maybe_reexec", lambda: None)
+    monkeypatch.setattr(yt, "yt_dlp", lambda *a, **k: pytest.fail("영상을 받으면 안 됨"))
+    monkeypatch.setattr(yt, "cmd_get", lambda *a: pytest.fail("유튜브를 부르면 안 됨"))
+    return folder
+
+
+def photo(path):
+    return cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+
+
+def test_range_keeps_every_slide_and_keep_takes_sub_numbers(talk, capsys):
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, "0:35~1:05"]) == 0
+    assert "사진 3장" in capsys.readouterr().out
+    names = sorted((p.name for p in out.glob("*.jpg")), key=lambda n: n.split("_")[0])
+    assert [n.split("_")[0] for n in names] == ["01", "01-2", "01-3"]
+    assert [which(photo(out / n)) for n in names] == [[0], [1], [2]]
+    assert photo(out / names[0]).shape[:2] == (720, 1280)
+    assert 'data-no="1-2"' in (out / "고르기.html").read_text(encoding="utf-8")
+
+    assert yt.main(["scenes", VID, "--keep", "1,1-3"]) == 0
+    assert {p.name for p in out.glob("*.jpg")} == {names[0], names[2]}
+    assert (out / "뺀것" / names[1]).exists()
+    assert yt.main(["scenes", VID, "0:35~1:05"]) == 0
+    assert not (out / names[1]).exists()
+    assert "되살리지 않아요: 1-2" in capsys.readouterr().out
+
+
+def test_range_without_slide_says_so(talk, capsys):
+    assert yt.main(["scenes", VID, "1:10~1:40"]) == 0
+    assert "슬라이드 없음: 1번" in capsys.readouterr().out
+    assert "슬라이드 없음" in (talk / "장면" / "장면.md").read_text(encoding="utf-8")
+
+
+def test_all_collects_each_slide_once(talk, capsys):
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, "--all"]) == 0
+    said = capsys.readouterr().out
+    assert "사진 3장" in said and "슬라이드 없음: 0:" in said
+    names = sorted((p.name for p in out.glob("*.jpg")), key=lambda n: n.split("_")[0])
+    assert [which(photo(out / n)) for n in names] == [[0], [1], [2]]
+    assert photo(out / names[0]).shape[:2] == (720, 1280)  # 훑기는 360p, 사진은 큰 영상에서
+    state = json.loads((out / "장면.json").read_text(encoding="utf-8"))
+    assert 40 <= state["items"][0]["seconds"] < 52  # 예고편 3초가 아니라 본편
+    assert len(state["gaps"]) == 2
+    assert yt.main(["scenes", VID, "--all"]) == 0  # 다시 돌려도 늘지 않는다
+    assert len(list(out.glob("*.jpg"))) == 3
+
+
+@pytest.mark.parametrize("asked, drop, kept", [
+    (["0:45", "0:58"], "2", [1, 2]),  # 시각으로 찍고 첫 장을 뺌
+    (["0:35~1:05"], "1-2,1-3", [1, 2]),  # 구간으로 찍고 첫 장을 뺌
+], ids=["time", "range"])
+def test_all_does_not_revive_a_slide_dropped_from_asked_places(talk, capsys, asked, drop, kept):
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, *asked]) == 0
+    assert yt.main(["scenes", VID, "--keep", drop]) == 0
+    capsys.readouterr()
+    assert yt.main(["scenes", VID, "--all"]) == 0  # 찍은 시각이 달라도 같은 슬라이드면 안 살린다
+    assert "전에 뺀 슬라이드 1장은 다시 넣지 않아요" in capsys.readouterr().out
+    shown = [which(photo(p)) for p in out.glob("*.jpg")]
+    assert [0] not in shown and all([k] in shown for k in kept)
+
+
+def test_all_takes_no_times(talk, capsys):
+    assert yt.main(["scenes", VID, "0:10", "--all"]) == 1
+    assert "시각 없이" in capsys.readouterr().out
+
+
+# ── 얌전히 앉아 말하는 발표자 (T309 두 번째) ──────────────────
+# 총괄이 진짜 영상에서 잰 움직임(_live): 발표자 0.14~0.53, 가운데 0.38. 0.45 를 넘는 장은 29%뿐.
+
+def calm_person(i: int):
+    """책꽂이·창틀은 그대로이고 앉은 사람의 얼굴·손·윗몸만 조금씩 움직인다. 움직임 크기는 때마다 다르다."""
+    frame = np.full((720, 1280, 3), (200, 206, 212), np.uint8)
+    for y in (90, 200, 310, 420):
+        cv2.line(frame, (40, y), (330, y), (40, 50, 60), 4)
+        _glyphs(frame, 55, y - 40, 8, (30, 30, 30))
+    for x in (960, 1090, 1220):
+        cv2.line(frame, (x, 60), (x, 430), (60, 60, 60), 4)
+    step = (i // 5) % 2  # 1초마다 조금 옮겨 앉는다
+    size = (3, 0, 4, 2, 4, 3, 5, 1, 5)[(i // 25) % 9]  # 5초마다 손짓 크기가 바뀐다
+    dx, dy = step * 12, step * 8
+    body = (dx, dy) if size else (0, 0)  # 가장 얌전할 때는 얼굴만
+    _checks(frame, 470, 360, 810, 720, *body)
+    cv2.ellipse(frame, (640 + dx, 250 + dy), (75, 100), 0, 0, 360, (130, 165, 215), -1)
+    for x in (610, 670):
+        cv2.circle(frame, (x + dx, 230 + dy), 9, (40, 30, 30), -1)
+    for k, (x, y) in enumerate(((345, 400), (860, 400), (345, 250), (860, 250))):  # 손
+        move = step * 40 if k < size - 1 else 0
+        _glyphs(frame, x + move, y, 3, (40, 40, 40))
+        _glyphs(frame, x + move, y + 34, 3, (40, 40, 40))
+    return frame
+
+
+def live_of(tmp_path, scene, seconds=70):
+    video = make_video(tmp_path / "live.mp4", [(0, scene)], seconds=seconds, size=(1280, 720))
+    cap = cv2.VideoCapture(str(video))
+    try:
+        feats = [scenes._features(frame) for _, frame in scenes.read_frames(cap, 0)]
+    finally:
+        cap.release()
+    return [scenes._live(feats, i)[0] for i in range(len(feats))]
+
+
+def test_calm_person_moves_like_the_real_one(tmp_path):
+    live = np.array(live_of(tmp_path, calm_person))
+    assert 0.25 <= np.median(live) <= 0.45 and live.max() <= 0.6
+    assert float(np.mean(live > scenes.LIVE_MAX)) < 0.35
+    assert scenes.frame_score(calm_person(0)) >= scenes.GRAPH_MIN  # 점수로는 안 갈린다
+
+
+def test_calm_person_who_keeps_coming_back_is_not_a_slide(tmp_path):
+    parts = [(0, calm_person), (30, slide(0)), (36, calm_person), (66, slide(1)), (72, calm_person),
+             (102, slide(2)), (108, calm_person)]
+    slides, _ = slides_in(tmp_path, parts, 140)
+    assert [which(x["frame"]) for x in slides] == [[0], [1], [2]]
+
+
+def test_slide_held_for_a_fifth_of_the_video_stays(tmp_path):
+    parts = [(0, calm_person), (20, slide(1)), (60, calm_person), (90, slide(2)), (96, calm_person),
+             (130, slide(2)), (136, calm_person)]
+    slides, _ = slides_in(tmp_path, parts, 170)
+    assert [which(x["frame"]) for x in slides] == [[1], [2]]
+
+
+def test_video_with_hardly_any_presenter_keeps_every_slide(tmp_path):
+    # 같은 틀의 슬라이드로 몇 번씩 돌아온다 — 되풀이만으로는 빼지 않는다
+    parts = [(0, slide(0)), (15, slide(1)), (30, slide(2)), (45, slide(0)), (60, slide(1)),
+             (75, calm_person), (80, slide(2)), (95, slide(0))]
+    slides, _ = slides_in(tmp_path, parts, 110)
+    assert sorted(which(x["frame"]) for x in slides) == [[0], [1], [2]]
+
+
+@pytest.fixture
+def calm_talk(tmp_path, monkeypatch):
+    """얌전한 발표자가 여러 번 돌아오는 160초. 30초에 첫 장, 100초에 둘째 장."""
+    folder = tmp_path / f"차분한 강의 {VID}"
+    parts = [(0, calm_person), (30, slide(0)), (40, calm_person), (100, slide(1)), (110, calm_person)]
+    make_video(folder / "video" / f"{VID}.1080.mp4", parts, seconds=160, size=(1280, 720))
+    (folder / "info.json").write_text(json.dumps({"title": "차분한 강의", "duration": 160}), encoding="utf-8")
+    monkeypatch.setattr(yt, "saved_root", lambda: tmp_path)
+    monkeypatch.setattr(yt, "maybe_reexec", lambda: None)
+    monkeypatch.setattr(yt, "yt_dlp", lambda *a, **k: pytest.fail("영상을 받으면 안 됨"))
+    monkeypatch.setattr(yt, "cmd_get", lambda *a: pytest.fail("유튜브를 부르면 안 됨"))
+    return folder
+
+
+@pytest.mark.parametrize("scan_small", [False, True], ids=["full", "360p"])
+def test_asked_places_use_the_whole_video_to_know_the_presenter(calm_talk, capsys, scan_small):
+    # 구간·시각 하나만 봐서는 발표자가 몇 번 나오는지 알 수 없다
+    out = calm_talk / "장면"
+    if scan_small:  # 360p 에서 잰 배경을 1080p 장면에 대도 같아야 한다
+        cap = cv2.VideoCapture(str(calm_talk / "video" / f"{VID}.1080.mp4"))
+        small = cv2.VideoWriter(str(calm_talk / "video" / f"{VID}.360.mp4"),
+                                cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            small.write(cv2.resize(frame, (W, H), interpolation=cv2.INTER_AREA))
+        cap.release()
+        small.release()
+    assert yt.main(["scenes", VID, "0:10", "0:35~0:55", "1:05~1:25", "2:20"]) == 0
+    assert "슬라이드 없음: 3, 4번" in capsys.readouterr().out
+    state = json.loads((out / "장면.json").read_text(encoding="utf-8"))
+    mine = [x for x in state["items"] if x["no"] < 3]
+    assert [(x["no"], x["sub"], which(photo(out / x["file"]))) for x in mine] == [(1, 1, [0]), (2, 1, [0])]
+
+
+def test_all_drops_the_calm_presenter(calm_talk, monkeypatch, capsys):
+    # 작은 화질을 못 받으면 큰 것을 그대로 훑는다
+    monkeypatch.setattr(yt, "yt_dlp", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "403"))
+    out = calm_talk / "장면"
+    assert yt.main(["scenes", VID, "--all"]) == 0
+    names = sorted((p.name for p in out.glob("*.jpg")), key=lambda n: n.split("_")[0])
+    assert [which(photo(out / n)) for n in names] == [[0], [1]]

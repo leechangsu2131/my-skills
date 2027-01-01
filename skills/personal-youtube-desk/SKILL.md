@@ -38,7 +38,7 @@ metadata:
 | "좋아요 쌓인 것 정리" (여러 편) | [personal-knowledge-inbox](../personal-knowledge-inbox/SKILL.md) '유튜브 좋아요' |
 | "채널 영상 목록" | [personal-video-url](../personal-video-url/SKILL.md) |
 | "재생목록 새로 담아 줘" | `new "<재생목록>"` → `notebook.py fetch/build/status "<재생목록>"`; 올릴 때만 `notebook.py upload "<재생목록>"`. |
-| "AI 재생목록에서 작업자 기억 관리하는 법 뽑아 줘" | `notebook.py ask "AI·코딩" --question-file <물음.json> --out <채점\답>` — 물음마다 새 대화로 묻고 답·인용을 저장한 뒤 대본과 견준다. |
+| "AI 재생목록에서 작업자 기억 관리하는 법 뽑아 줘" | `notebook.py ask "AI·코딩" --question-file <물음.txt 또는 JSON> --out <채점\답>` — 물음 파일만 받으며, JSON은 `이름`·`물음` 목록으로 여러 질문을 실행한다. 답·인용은 저장한 묶음 대본과 견주고 결과 제목은 물음 이름을 쓴다. |
 | "따라 만들어 보자" (DIY·코딩) | 대본에서 차례·부품·❌ 를 뽑고 손이 필요한 장면은 `shots`. DIY 부품은 [personal-diy-parts](../personal-diy-parts/SKILL.md) |
 | "수업에 쓰자" | 대본에서 쓸 구간(시각)을 고르고 수업 스킬로 |
 | "무슨 내용이야" | 대본을 읽고 바로 답한다. 파일을 만들지 않는다 |
@@ -63,7 +63,7 @@ metadata:
 ## 고칠 때
 
 - `render_video` 는 시간 범위를 덮지 못한 `screen.txt` 를 전체 대본으로 쓰지 않는다. `build` 는 긴 영상의 짧은 대본을 경고한다. 질문·인용 대조는 `notebook.py ask` 가 `util-notebooklm/nb_ask.py` 를 부른다 (→ ISSUE-004).
-- `ask` 의 대본 대조는 NotebookLM 에 실제 올린 묶음 md 의 시각·소제목·문단을 기준으로 한다. 줄바꿈을 복구하고 `[1]` 인용 단추와 아이콘 글자는 본문에서 걷는다. 답 시각은 인용 앞이나 `(영상 제목, [분:초])` 뒤를 읽으며, 소제목 이름을 영상 제목으로 쓴 경우 실제 제목과 함께 표시한다 (→ ISSUE-004).
+- `ask` 는 물음 파일만 입력으로 받는다. JSON은 `[ {"이름":"물음-1","물음":"..."} ]` 모양이며 번호·영상 ID를 코드에 박지 않는다. 대본 대조는 실제 업로드된 묶음 md를 먼저 쓰고 원본 자막이 없어도 묶음이 있으면 비교한다. 제목은 인용 뒤 `(영상 제목, [분:초])`와 가장 가까운 번호 항목에서 읽고, 시각이 여러 개면 하나라도 대본 시각과 30초 안이면 맞음이다 (→ ISSUE-004).
 - `new` 는 재생목록 화면에 실제로 표시된 정렬 이름을 우선한다. `직접` 정렬은 좋아요 순서와 비교해 최근 방향을 알리고, 인기순처럼 저장 시각과 무관한 정렬은 최근이라고 안내하지 않는다. 정렬 단추는 누르지 않는다 (→ ISSUE-002).
 - 영상 받기가 403 이면 `personal-claim-check` 의 `claimcheck.py setup`(최신 yt-dlp). (→ ISSUE-001)
 - 화면 자막은 480p H.264 로 받는다. 형식을 안 정하면 AV1 이 와서 30배 느리다. 프로세스는 2개까지. (→ ISSUE-001)

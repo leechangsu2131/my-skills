@@ -69,7 +69,7 @@ def test_quote_check_splits_ellipsis_and_keeps_unreadable_time_unknown(monkeypat
     rows=nb.transcript_quote_checks('“하나의 마크다운 파일부터 시작해라... 맥락을 추려내서 저장을 하는 겁니다.”',[video])
     assert len(rows)==1
     assert rows[0]["status"]=="있음"
-    assert rows[0]["timestamp_match"]=="시각 모름"
+    assert rows[0]["timestamp_match"]=="모름"
 
 
 def test_quote_check_prefers_uploaded_bundle_heading_and_timestamp(monkeypatch,tmp_path):
@@ -77,14 +77,58 @@ def test_quote_check_prefers_uploaded_bundle_heading_and_timestamp(monkeypatch,t
     folder=tmp_path/"one"; folder.mkdir()
     (folder/"auto.txt").write_text("[0:00] fallback should not win\n[4:50] end\n",encoding="utf-8")
     bundle=tmp_path/"bundle";bundle.mkdir()
-    (bundle/"topic.md").write_text("# 주제\n\n## 실제 영상 제목\n- 주소: https://www.youtube.com/watch?v=video-one\n\n### 0:00 서론\n[0:00:00] 처음 문장입니다.\n\n### 2:23 5살에게 설명하는 AI 공용 일기장\n[0:02:23] 첫 번째는 아이 정보는 되게 중요하네. 저장해야 된다.\n\n---\n",encoding="utf-8")
+    (bundle/"topic.md").write_text("# 주제\n\n## 실제 영상 제목\n- 주소: https://www.youtube.com/watch?v=video-one\n- 대본: 자동 자막(auto.txt)\n\n### 0:00 서론\n[0:00:00] 처음 문장입니다.\n\n### 2:23 5살에게 설명하는 AI 공용 일기장\n[0:02:23] 첫 번째는 아이 정보는 되게 중요하네. 저장해야 된다.\n\n---\n",encoding="utf-8")
     monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"실제 영상 제목","duration":300},folder))
     rows=nb.transcript_quote_checks('영상: 5살에게 설명하는 AI 공용 일기장 “첫 번째는 아이 정보는 되게 중요하네. 저장해야 된다.” [0:02:23]',[video],bundle)
     assert rows[0]["status"]=="있음"
     assert rows[0]["timestamp"]=="0:02:23"
     assert rows[0]["timestamp_match"]=="맞음"
     assert rows[0]["subtitle"]=="5살에게 설명하는 AI 공용 일기장"
-    assert rows[0]["video_match"]=="소제목을 제목으로 적음"
+    assert rows[0]["video_match"]=="소제목"
+
+
+def test_quote_check_handles_multiple_times_and_subtitle_title(monkeypatch,tmp_path):
+    video={"id":"synthetic-video","title":"짧은 대본 제목","length":"3분"}
+    folder=tmp_path/"synthetic"; folder.mkdir()
+    (folder/"auto.txt").write_text("## 1:00 작은 주제\n[1:01] 지어낸 짧은 대본 문장입니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"짧은 대본 제목","duration":180},folder))
+    answer='[분:초]: [0:58] / [1:22]\n(작은 주제) “지어낸 짧은 대본 문장입니다.”'
+    row=nb.transcript_quote_checks(answer,[video])[0]
+    assert row["status"]=="있음"
+    assert row["answer_timestamp"]==["0:58","1:22"]
+    assert row["timestamp_match"]=="맞음"
+    assert row["video_match"]=="소제목"
+
+
+def test_quote_check_reads_hour_minute_second_and_leaves_unknown_title(monkeypatch,tmp_path):
+    video={"id":"synthetic-video","title":"짧은 대본 제목","length":"2시간"}
+    folder=tmp_path/"synthetic"; folder.mkdir()
+    (folder/"auto.txt").write_text("[1:00:00] 지어낸 또 다른 문장입니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"짧은 대본 제목","duration":7200},folder))
+    row=nb.transcript_quote_checks('[1:00:20] “지어낸 또 다른 문장입니다.”',[video])[0]
+    assert row["status"]=="있음"
+    assert row["answer_timestamp"]==["1:00:20"]
+    assert row["timestamp_match"]=="맞음"
+    assert row["video_match"]=="모름"
+
+
+def test_quote_check_uses_real_bundle_without_auto_file_and_prefers_citation_title(monkeypatch,tmp_path):
+    video={"id":"synthetic-video","title":"대본에 있는 영상","length":"3분"}
+    folder=tmp_path/"synthetic"; folder.mkdir()
+    bundle=tmp_path/"bundle"; bundle.mkdir()
+    (bundle/"guide.md").write_text("# 길잡이\n- 대본에 있는 영상 — https://www.youtube.com/watch?v=synthetic-video\n",encoding="utf-8")
+    (bundle/"topic.md").write_text("## 대본에 있는 영상\n- 주소: https://www.youtube.com/watch?v=synthetic-video\n- 대본: 자동 자막(auto.txt)\n### 1:00 작은 주제\n[1:01] 묶음 글에서만 읽히는 짧은 문장입니다.\n---\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"대본에 있는 영상","duration":180},folder))
+    answer='앞에 다른 영상 제목이 있어도 괜찮습니다. “묶음 글에서만 읽히는 짧은 문장입니다.” (대본에 있는 영상, [1:00])'
+    row=nb.transcript_quote_checks(answer,[],bundle)[0]
+    assert row["status"]=="있음"
+    assert row["timestamp_match"]=="맞음"
+    assert row["video_match"]=="맞음"
+
+
+def test_cited_title_uses_nearest_numbered_video_item_when_answer_is_unbroken():
+    answer="1. 영상: 첫 영상 제목 (채널: A) 요약 2. 영상: 두 번째 영상 제목 (채널: B) 인용 문장"
+    assert nb._cited_video_title(answer,"인용 문장",["첫 영상 제목","두 번째 영상 제목"])=="두 번째 영상 제목"
 
 
 def test_page_reader_scrolls_until_all_137_playlist_links_are_collected():

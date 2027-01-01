@@ -146,7 +146,7 @@ def _send_question(client: CDP, question: str, owned_questions: list[str] | None
 
 
 def _wait_answer(client: CDP, question: str) -> str:
-    deadline = time.monotonic() + 240
+    deadline = time.monotonic() + 600
     last = None; stable = 0
     while time.monotonic() < deadline:
         snap = _turn_snapshot(client)
@@ -229,7 +229,7 @@ def ask(title: str, account_env: str, question_files: list[Path], out: Path,
             if (out/f'{stem}.json').exists() or (out/f'{stem}.md').exists():
                 raise RuntimeError(f"결과 파일이 이미 있어 덮어쓰지 않습니다: {stem}")
             (out/f'{stem}.json').write_text(json.dumps(record,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-            lines=[f'# 물음 {i}', '', '## 물음', question, '', '## 답', answer, '', '## 인용 출처']
+            lines=[f'# {stem}', '', '## 물음', question, '', '## 답', answer, '', '## 인용 출처']
             for c in record['citations']:
                 lines.append(f"- [{c['number']}] 소스: {c.get('source_name') or '읽을 수 없음'} · 원문: {c.get('quoted_text') or '읽을 수 없음'}")
             (out/f'{stem}.md').write_text('\n'.join(lines)+'\n',encoding='utf-8',newline='\n')

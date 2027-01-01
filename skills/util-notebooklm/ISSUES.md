@@ -17,6 +17,9 @@
 - **시험**: `test_nb_upload.py` 17 passed, 2 subtests passed. 전체 지정 pytest 209 passed, 5 subtests passed (35.08초). `build_catalog.py --check` 종료 코드 0, 기존 경고가 남았다.
 - → 노하우: KNOWHOW.md §1
 
+- **질의 답 대본 대조 보완(2027-01-01)**: 저장 답 10개를 읽기 전용으로 재채점했다. 묶음 md가 있으면 원본 자막 파일이 없어도 대조하고, 길잡이 URL 대신 `- 대본:`이 있는 실제 영상 섹션을 고른다. 번호가 붙은 답 항목·괄호 속 영상 제목·소제목 및 여러 답 시각을 함께 판정한다. 질문 JSON은 `이름`·`물음` 목록으로 일반화하고 대기 한도를 10분으로 늘렸다. 결과는 개인 데이터 `채점\견주기-다시\`에 기록했다.
+- **최종 시험(2027-01-01)**: 지정 pytest 234 passed, 3 subtests passed (33.91초). `build_catalog.py --check` 종료 0, 기존 경고만. NotebookLM·Chrome은 열지 않았다.
+
 - **이름 기반 삭제·실제 확인(2027-01-01)**: 카드 ID 대신 정확한 소스 이름이 하나일 때만 지우도록 했다. 한글 이름이 깨진 원인은 `nb_upload.py` 하위 프로세스의 기본 cp949 출력과 상위 `notebook.py`의 UTF-8 읽기 불일치였다. stdout·stderr를 UTF-8로 맞춘 뒤 환경변수 `PYTHONUTF8`·`PYTHONIOENCODING` 없이 실제 하위 `--check`가 한글 이름을 정상 전달했다. `유튜브 AI·코딩`에서 해시 이름 소스는 다시 올리지 않고 `하드웨어·로컬 AI.md`만 삭제했으며 나머지 묶음을 완료했다. 최종 11개 소스 이름이 `올림.json`과 모두 일치하고 공유는 `제한됨`; `status` 새 묶음 0, 재실행은 `올릴 새 묶음이 없습니다.`
 - **최종 시험(2027-01-01)**: `C:\Python313\python.exe -m pytest skills/personal-youtube-desk/tests skills/util-notebooklm -q` — 216 passed, 3 subtests passed (33.70초). 카탈로그 검사 종료 0, 기존 경고만.
 - **2단계 구현(2027-01-01)**: `nb_ask.py` 에 계정·노트북 확인, 대화별 새 질문, 질문 재확인, 답 진행 상태 확인, 한도/오류 차단, JSON·md 저장을 추가했다. 기존 대화를 지울 코드 경로는 없고 새 대화 단추가 없으면 보존 후 멈춘다. 개인 물음 JSON을 재생목록 명령으로 10개 펼쳐 묻고, 물음마다 따옴표 인용을 대본과 비교하도록 연결했다.

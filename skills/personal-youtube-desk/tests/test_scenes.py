@@ -266,6 +266,115 @@ def test_previous_slide_wins_when_only_a_person_follows(tmp_path):
     assert picks[0]["graph"] and looks_like(picks[0]["frame"], table)
 
 
+# ── 진행자와 차트가 한 화면 (검토 claude-web-179) ─────────────
+
+def presenter_chart(_i: int):
+    """화면 A: 왼쪽 860×484 막대 차트(눈금·숫자) + 오른쪽 진행자."""
+    frame = np.full((720, 1280, 3), (120, 90, 60), np.uint8)
+    cv2.rectangle(frame, (20, 40), (880, 524), (245, 245, 245), -1)
+    _write(frame, "Operating profit by year (bn)", (60, 90), 1.1, (20, 20, 20), 2)
+    for k, y in enumerate(range(140, 461, 64)):
+        cv2.line(frame, (110, y), (850, y), (180, 180, 180), 1)
+        _write(frame, str(50 - k * 10), (50, y + 7), 0.7, (30, 30, 30), 2)
+    cv2.line(frame, (110, 130), (110, 460), (0, 0, 0), 2)
+    for k, top in enumerate((390, 340, 360, 280, 300, 220, 200, 160)):
+        x = 135 + k * 90
+        cv2.rectangle(frame, (x, top), (x + 50, 460), (190, 100, 30), -1)
+        _write(frame, str(2019 + k), (x - 5, 495), 0.6, (30, 30, 30), 1)
+        _write(frame, str((460 - top) // 7), (x + 8, top - 8), 0.6, (30, 30, 30), 1)
+    cv2.rectangle(frame, (960, 520), (1220, 720), (80, 50, 40), -1)
+    cv2.ellipse(frame, (1090, 360), (95, 135), 0, 0, 360, (130, 165, 215), -1)
+    for x in (1055, 1125):
+        cv2.circle(frame, (x, 330), 10, (40, 30, 30), -1)
+    return frame
+
+
+def area_chart(fill):
+    """선 아래를 칠한 영역 차트. fill 은 BGR."""
+    def scene(_i: int):
+        frame = np.full((720, 1280, 3), 248, np.uint8)
+        _write(frame, "Cumulative net inflow (bn)", (100, 70), 1.2, (20, 20, 20), 2)
+        for k, y in enumerate(range(140, 501, 90)):
+            cv2.line(frame, (130, y), (1180, y), (190, 190, 190), 1)
+            _write(frame, str(40 - k * 10), (60, y + 8), 0.8, (30, 30, 30), 2)
+        line = [(130, 420), (280, 360), (430, 390), (580, 280), (730, 310), (880, 210), (1030, 240), (1180, 170)]
+        cv2.fillPoly(frame, [np.array(line + [(1180, 500), (130, 500)])], fill)
+        cv2.line(frame, (130, 500), (1180, 500), (0, 0, 0), 2)
+        for k, (x, _y) in enumerate(line):
+            _write(frame, str(2019 + k), (x - 30, 540), 0.6, (30, 30, 30), 1)
+        return frame
+    return scene
+
+
+blue_area = area_chart((200, 140, 60))
+orange_area = area_chart((100, 160, 230))
+beige_area = area_chart((140, 180, 220))
+
+
+def pick_wide(tmp_path, parts, seconds):
+    video = make_video(tmp_path / "v.mp4", parts, size=(1280, 720))
+    cap = cv2.VideoCapture(str(video))
+    try:
+        return scenes.choose_scenes(scenes.sample_window(cap, seconds), seconds)
+    finally:
+        cap.release()
+
+
+@pytest.mark.parametrize("before", [blue_area, dense_table], ids=["area", "dense_table"])
+def test_chart_with_presenter_beats_the_slide_already_gone(tmp_path, before):
+    picks = pick_wide(tmp_path, [(0, before), (18, presenter_chart), (45, wide(person))], 20)
+    assert looks_like(picks[0]["frame"], presenter_chart)
+    assert picks[0]["check"]  # 얼굴이 있는 화면은 표시는 남긴다
+
+
+def test_chart_with_presenter_beats_a_later_table(tmp_path):
+    picks = pick_wide(tmp_path, [(0, wide(person)), (12, presenter_chart), (38, dense_table)], 20)
+    assert looks_like(picks[0]["frame"], presenter_chart)
+    assert any(looks_like(p["frame"], dense_table) for p in picks[1:])
+
+
+@pytest.mark.parametrize("chart", [orange_area, beige_area], ids=["orange", "beige"])
+def test_warm_area_chart_wins_even_if_read_as_skin(tmp_path, chart):
+    # 살색으로 읽혀도 점수가 충분하면 말할 때 떠 있는 차트가 1등
+    assert scenes.face_share(scenes._score_area(chart(0))) > 0.2
+    picks = pick_wide(tmp_path, [(0, blue_area), (18, chart), (45, wide(person))], 20)
+    assert looks_like(picks[0]["frame"], chart)
+
+
+def _small_presenter(frame):
+    cv2.ellipse(frame, (1150, 330), (70, 95), 0, 0, 360, (130, 165, 215), -1)
+    return frame
+
+
+def sparse_presenter_chart(i: int):
+    """점수는 충분하지만 촘촘한 표의 절반이 안 되는 진행자+차트."""
+    return _small_presenter(blue_area(i))
+
+
+def dim_presenter_chart(i: int):
+    """흐린 차트(0.30 아래) + 진행자."""
+    return _small_presenter(dark_chart(i))
+
+
+def test_sparse_presenter_chart_is_not_pushed_behind_a_later_dense_table(tmp_path):
+    score = scenes.frame_score(sparse_presenter_chart(0))
+    assert scenes.SURE_MIN <= score < scenes.frame_score(dense_table(0)) / 2
+    picks = pick_wide(tmp_path, [(0, wide(person)), (12, sparse_presenter_chart), (38, dense_table)], 20)
+    assert looks_like(picks[0]["frame"], sparse_presenter_chart) and picks[0]["check"]
+
+
+def test_winner_is_marked_when_a_face_screen_was_put_back(tmp_path):
+    # 점수가 모자란 얼굴 화면은 계속 뒤로 미루되, 그래서 올라온 1등에 표시한다
+    assert scenes.GRAPH_MIN <= scenes.frame_score(dim_presenter_chart(0)) < scenes.SURE_MIN
+    picks = pick_wide(tmp_path, [(0, dense_table), (18, dim_presenter_chart), (45, wide(person))], 20)
+    assert looks_like(picks[0]["frame"], dense_table) and picks[0]["check"]
+
+
+def test_winner_is_not_marked_when_nothing_was_put_back(tmp_path):
+    picks = pick_wide(tmp_path, [(0, wide(person)), (18, dense_table), (45, wide(person))], 20)
+    assert looks_like(picks[0]["frame"], dense_table) and not picks[0]["check"]
+
+
 # ── 후보 사진을 지운 뒤 ───────────────────────────────────────
 
 def test_missing_candidates_do_not_crash(desk, capsys):

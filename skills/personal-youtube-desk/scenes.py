@@ -280,8 +280,9 @@ def frame_score(frame) -> float:
     flat = float(np.convolve(histogram, np.ones(13), mode="same").max()) / gray.size
     score *= min(max((flat - 0.2) / 0.3, 0.35), 1.0)
 
+    # 얼굴 감점은 그래프 점수가 모자란 화면에만 — 진행자+차트, 살색으로 읽히는 주황·베이지 차트를 살린다
     share = face_share(small)
-    if share:
+    if share and score < SURE_MIN:
         score *= max(0.45, 1.0 - share * 3)
     return float(score)
 
@@ -390,10 +391,15 @@ def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dic
         distance = min(abs(s["at"] - seconds) for s in group)
         graph = top >= GRAPH_MIN
         face = graph and face_share(_score_area(best["frame"])) > 0
-        picks.append({**best, "score": top, "graph": graph, "face": face, "check": graph and (face or top < SURE_MIN),
+        picks.append({**best, "score": top, "graph": graph, "defer": face and top < SURE_MIN,
+                      "check": graph and (face or top < SURE_MIN),
                       "first": group[0]["at"], "later": group[-1]["at"] >= seconds + HOLD_SEC,
                       "rank": top * (1 - 0.1 * min(distance / AFTER_SEC, 1.0))})
-    picks = _order(picks)
+    ordered = _order(picks)
+    # 얼굴 때문에 미뤄서 1등이 바뀌었으면 새 1등도 확인해 보게 한다
+    if _order([{**p, "defer": False} for p in picks])[0]["i"] != ordered[0]["i"]:
+        ordered[0]["check"] = True
+    picks = ordered
 
     if not picks[0]["graph"]:  # 볼 것이 없으면 물은 시각의 장
         exact = min(shots, key=lambda s: abs(s["at"] - seconds))
@@ -405,18 +411,18 @@ def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dic
 def _order(picks: list[dict]) -> list[dict]:
     """말할 때나 말한 뒤에 떠 있는 그래프·표·글이 먼저, 앞에 지나간 장면은 그다음.
 
-    얼굴이 크게 있는 화면은 얼굴 없는 그래프보다 뒤. 뒤 장면끼리는 먼저 나온 것부터
-    (단, 가장 높은 점수의 절반도 안 되는 것은 밀린다).
+    얼굴이 있고 점수가 SURE_MIN 아래인 화면만 다른 그래프보다 뒤. 뒤 장면끼리는 먼저 나온 것부터
+    (단, SURE_MIN 아래이면서 가장 높은 점수의 절반도 안 되는 것은 밀린다).
     """
     graphs = [p for p in picks if p["graph"]]
     ordered = []
-    for face in (False, True):
+    for defer in (False, True):
         for later in (True, False):
-            tier = [p for p in graphs if p["face"] == face and p["later"] == later]
+            tier = [p for p in graphs if p["defer"] == defer and p["later"] == later]
             if not later:
                 ordered += sorted(tier, key=lambda p: -p["rank"])
                 continue
-            floor = max((p["score"] for p in tier), default=0) * 0.5
+            floor = min(max((p["score"] for p in tier), default=0) * 0.5, SURE_MIN)
             ordered += sorted(tier, key=lambda p: (p["score"] < floor, p["first"]))
     return ordered + sorted((p for p in picks if not p["graph"]), key=lambda p: -p["rank"])
 

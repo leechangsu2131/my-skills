@@ -96,3 +96,4 @@
 - 2027-01-01 19:11 S8 (personal-daily-intake) 진행 — ④ 2027년 표·보낸 곳의 Notion 업무일지 표시와 notion 명령 옛말(ISSUE-018, 시험 39 통과) / 다음: ⑤ 보낸 곳 작은 것·이슈 정리 → PR
 - 2027-01-01 19:11 S8 (personal-daily-intake) 진행 — ⑤ 둘째 기록을 채울 때 첫 기록의 없음 줄이 지워지던 것(ISSUE-019, 시험 40 통과), main 합침 / 다음: 이슈 정리·선생님 할 일 줄 → PR
 - 2027-01-01 19:14 S8 (personal-daily-intake) 진행 — ⑥ 처음 실행 때 지난 대화 마지막 말까지 끌어오던 것(ISSUE-020, 시험 42 통과)·끝난 이슈(004·006·014) 정리 / 다음: 선생님 할 일 줄 → PR
+- 2027-01-01 19:15 S8 (personal-daily-intake) PR 올림 — #360: route 못 넣은 것 다시 넣기 등 6건(ISSUE-015~020)·이슈 정리. 가짜 시험 daily-intake 42·knowledge-inbox 88 통과, 실제 실행은 안 함. 검토·합치기 대기

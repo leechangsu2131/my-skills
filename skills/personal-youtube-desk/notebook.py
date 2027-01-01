@@ -347,18 +347,18 @@ def cmd_status(name: str) -> int:
 def cmd_upload(name: str) -> int:
     item, _ = playlist(name)
     output = out_dir(item["name"])
-    names_path = output / "\uBB36\uC74C.json"
+    names_path = output / "묶음.json"
     if not names_path.is_file():
-        raise RuntimeError("Run build first to create the current bundle list.")
+        raise RuntimeError("현재 묶음 목록이 없습니다. 먼저 build를 실행하세요.")
     files = [output / value for value in json.loads(names_path.read_text(encoding="utf-8"))]
     if len(files) > 40:
-        raise RuntimeError(f"There are {len(files)} current bundles; refusing to exceed the 40-source limit.")
+        raise RuntimeError(f"현재 묶음이 {len(files)}개입니다. 노트북 소스 40개 제한을 넘길 수 없어 멈춥니다.")
     if any(not path.is_file() for path in files):
-        raise RuntimeError("A current bundle file is missing. Run build again.")
-    state_path = output / "\uC62C\uB9BC.json"
+        raise RuntimeError("현재 묶음 파일이 없습니다. build를 다시 실행하세요.")
+    state_path = output / "올림.json"
     uploaded = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     check_command = [sys.executable, str(SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py"),
-                     "--title", f"\uC720\uD29C\uBE0C {item['name']}", "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--check"]
+                     "--title", f"유튜브 {item['name']}", "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--check"]
     checked = subprocess.run(check_command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if checked.returncode:
         print(checked.stderr or checked.stdout, file=sys.stderr)
@@ -366,13 +366,14 @@ def cmd_upload(name: str) -> int:
     try:
         snapshot = json.loads(checked.stdout)
     except json.JSONDecodeError as exc:
-        raise RuntimeError("Could not parse the NotebookLM status response; nothing was uploaded.") from exc
+        raise RuntimeError("NotebookLM 상태 응답을 읽지 못해 아무것도 올리지 않았습니다.") from exc
     if snapshot.get("spinners", 0):
-        raise RuntimeError("NotebookLM has sources still processing; nothing was uploaded.")
+        raise RuntimeError("NotebookLM에서 소스를 읽는 중이라 아무것도 올리지 않았습니다.")
     existing_names = list(snapshot.get("source_names", []))
     source_count = int(snapshot.get("sources", len(existing_names)))
     uploader = str((SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py").resolve())
     changed = False
+    current_names = {path.name for path in files}
     for path in files:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         target_name = _source_name(path, digest)
@@ -388,33 +389,39 @@ def cmd_upload(name: str) -> int:
             record = {"hash": digest, "source_name": target_name, "delete_names": old_names}
 
         target_count = sum(1 for source in existing_names if source.strip() == target_name)
+        legacy_count = sum(1 for source in existing_names if source.strip() == path.name)
+        if (target_count == 1 and legacy_count == 1 and prior
+                and prior["hash"] == digest and prior["source_name"] == target_name
+                and not record["delete_names"] and path.name != target_name):
+            # 기록에는 해시 이름만 남았어도, 중단된 교체의 원본 이름 소스가 남을 수 있다.
+            record["delete_names"] = [path.name]
         if target_count == 1 and prior and prior["hash"] == digest and prior["source_name"] == target_name and not record["delete_names"]:
             continue
         if target_count > 1:
-            raise RuntimeError(f"The new source name {target_name!r} occurs {target_count} times; stopping.")
+            raise RuntimeError(f"새 소스 이름 {target_name!r}이 {target_count}개 있어 멈춥니다.")
         if target_count == 0:
             # Count the temporary second copy against the notebook's 40-source limit.
             if source_count + 1 > 40:
-                raise RuntimeError(f"Adding the new source would temporarily exceed 40 sources (currently {source_count}): {target_name}")
+                raise RuntimeError(f"새 소스를 더하면 일시적으로 소스 40개를 넘습니다(현재 {source_count}개): {target_name}")
             with tempfile.TemporaryDirectory(prefix="youtube-notebook-") as temp_dir:
                 temp_file = Path(temp_dir) / target_name
                 temp_file.write_bytes(path.read_bytes())
                 result = subprocess.run([
-                    sys.executable, uploader, "--title", f"\uC720\uD29C\uBE0C {item['name']}",
+                    sys.executable, uploader, "--title", f"유튜브 {item['name']}",
                     "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", str(temp_file),
                 ], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode:
                 print(result.stderr or result.stdout, file=sys.stderr)
-                print("Upload stopped; the successful sources are recorded in the state file.")
+                print("업로드를 멈췄습니다. 성공한 소스는 올림.json에 기록했습니다.")
                 return result.returncode
             source_count += 1
             existing_names.append(target_name)
+            changed = True
             print(result.stdout.strip())
 
         # Save ownership and pending removals before touching any old source.
         uploaded[path.name] = record
         _save_uploads(state_path, uploaded)
-        changed = True
         for old_name in list(record["delete_names"]):
             old_count = sum(1 for source in existing_names if source.strip() == old_name)
             if old_count == 0:
@@ -423,23 +430,54 @@ def cmd_upload(name: str) -> int:
                 _save_uploads(state_path, uploaded)
                 continue
             if old_count != 1:
-                raise RuntimeError(f"Recorded old source {old_name!r} occurs {old_count} times; nothing was deleted.")
+                raise RuntimeError(f"기록된 옛 소스 {old_name!r}이 {old_count}개 있어 삭제하지 않았습니다.")
             result = subprocess.run([
-                sys.executable, uploader, "--title", f"\uC720\uD29C\uBE0C {item['name']}",
+                sys.executable, uploader, "--title", f"유튜브 {item['name']}",
                 "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--delete-source", old_name,
             ], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode:
                 print(result.stderr or result.stdout, file=sys.stderr)
-                print(f"Recorded old source is still pending removal: {old_name}")
+                print(f"기록된 옛 소스 삭제가 남아 있습니다: {old_name}")
                 return result.returncode
             existing_names.remove(old_name)
             source_count -= 1
+            changed = True
             record["delete_names"].remove(old_name)
             uploaded[path.name] = record
             _save_uploads(state_path, uploaded)
             print(result.stdout.strip())
+
+    # A topic removed from the current bundle list can still have an owned source.
+    # Finish all current uploads first, then remove only exact recorded names.
+    for bundle_name in list(uploaded):
+        if bundle_name in current_names:
+            continue
+        record = _upload_record(uploaded[bundle_name], bundle_name)
+        if not record:
+            continue
+        stale_names = list(dict.fromkeys([record["source_name"], *record["delete_names"]]))
+        for old_name in stale_names:
+            old_count = sum(1 for source in existing_names if source.strip() == old_name)
+            if old_count == 0:
+                continue
+            if old_count != 1:
+                raise RuntimeError(f"기록된 옛 소스 {old_name!r}이 {old_count}개 있어 삭제하지 않았습니다.")
+            result = subprocess.run([
+                sys.executable, uploader, "--title", f"유튜브 {item['name']}",
+                "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--delete-source", old_name,
+            ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode:
+                print(result.stderr or result.stdout, file=sys.stderr)
+                print(f"주제에서 빠진 소스 삭제가 남아 있습니다: {old_name}")
+                return result.returncode
+            existing_names.remove(old_name)
+            source_count -= 1
+            changed = True
+            print(result.stdout.strip())
+        uploaded.pop(bundle_name)
+        _save_uploads(state_path, uploaded)
     if not changed:
-        print("No new bundles to upload.")
+        print("올릴 새 묶음이 없습니다.")
     return 0
 
 

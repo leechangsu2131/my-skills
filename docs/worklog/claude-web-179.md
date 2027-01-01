@@ -15,3 +15,4 @@
 - 2026-12-28 08:25 task/S8-personal-storybook-reader-fix-marks PR 올림 — PR #320(0.5.2 고치며 읽기 + 바로 가기). core 시험 27개·storybook-android 자동 검사(빌드·lint) 통과, 가상 폰·노트9 는 확인 필요
 - 2026-12-28 10:50 task/S8-personal-storybook-reader-fix-marks PR 올림 — #320 검토(claude-web-은정) 반영: main 합침(MainActivity 충돌), ⚙ 3초 전에 떼면 performClick. OpenCV 없는 시험 통과, 전체·앱 빌드는 자동 검사
 - 2027-01-01 09:42 fix/foreman-send-unapproved 시작 — 교사 지시: send 가 도는 동안 승인을 푼 칸이 나가는 빈틈(닫은 #329 에서 확인)
+- 2027-01-01 09:42 fix/foreman-send-unapproved PR 올림 — ISSUE-079: send 중에 승인을 푼 칸은 안 나감. 새 시험 1개(고치기 전 실패 확인), 실제 창 확인은 안 함

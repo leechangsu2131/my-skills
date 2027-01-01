@@ -88,3 +88,4 @@
 - 2027-01-01 09:15 S8 (teacherlesson-assistant) 시작 (브랜치 fix/teacherlesson-assistant-test-date) — 교사 승인(01-01 "응"): main 자동 검사를 막는 날짜 시험에 날짜 고정 한 줄
 - 2027-01-01 09:17 S8 (teacherlesson-assistant) PR 올림 — 날짜 지나 실패하던 시험 2개: 시험의 오늘을 2026-12-28 로 고정(한 줄)·ISSUES 기록. 자동 검사 대상 1421 통과·5 건너뜀·3 xfail
 - 2027-01-01 09:19 S8 (personal-storybook-reader) PR 올림 — #340 에 main 합침(날짜 시험은 #355 로 고쳐짐), 낡은 수업 비서 백로그 줄 지움. 검토·합치기 대기
+- 2027-01-01 09:40 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake)

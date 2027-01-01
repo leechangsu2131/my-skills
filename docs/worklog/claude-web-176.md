@@ -25,3 +25,4 @@
 - 2027-01-01 20:15 T303 시작 (브랜치 task/T303-youtube-scenes)
 - 2027-01-01 20:23 T303 PR 올림 — yt.py scenes(새 scenes.py): AI 답에서 시각 뽑기·그래프 장면 고르기·고르기.html·--keep. 시험: test_scenes 18 통과, 스킬 전체 169 통과·3 실패(main 과 같음, 이 환경에 볼트 경로 없음), build_catalog --check 통과. 남음: 총괄이 교사 PC 에서 진짜 영상 확인. 합치지 않음
 - 2027-01-01 20:42 T303 진행 — PR #362 고침(총괄 A·B, 검토 1·2, 작성 시각). 시험: test_scenes 30 통과, 스킬 전체 181 통과·3 실패(main 과 같음), catalog 통과. 다음: 총괄이 진짜 영상으로 다시 확인
+- 2027-01-02 06:22 T309 시작 (브랜치 task/T309-scenes-slides)

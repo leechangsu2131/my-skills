@@ -49,6 +49,44 @@ def test_transcript_quote_checks_distinguish_exact_similar_missing_wrong_video_a
     assert rows[2]["timestamp_match"]=="틀림"
 
 
+def test_quote_check_keeps_paragraphs_and_accepts_nearby_or_before_timestamps(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"영상 하나","length":"5분"}
+    folder=tmp_path/"one"; folder.mkdir()
+    (folder/"auto.txt").write_text("## 1:00 소제목\n[1:01] 첫 번째 문장입니다. 두 번째 문장이 이어집니다.\n[2:20] 다음 내용입니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"영상 하나","duration":300},folder))
+    answer='첫 인용: “첫 번째 문장입니다.” (영상 하나, [1:25])\n\n뒤 인용 [0:20] “다음 내용입니다.”'
+    rows=nb.transcript_quote_checks(answer,[video])
+    assert [row["status"] for row in rows]==["있음","있음"]
+    assert [row["timestamp_match"] for row in rows]==["맞음","틀림"]
+    assert [row["timestamp"] for row in rows]==["1:01","2:20"]
+
+
+def test_quote_check_splits_ellipsis_and_keeps_unreadable_time_unknown(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"영상 하나","length":"5분"}
+    folder=tmp_path/"one"; folder.mkdir()
+    (folder/"auto.txt").write_text("[0:40] 하나의 마크다운 파일부터 시작해라.\n[1:41] 맥락을 추려내서 저장을 하는 겁니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"영상 하나","duration":300},folder))
+    rows=nb.transcript_quote_checks('“하나의 마크다운 파일부터 시작해라... 맥락을 추려내서 저장을 하는 겁니다.”',[video])
+    assert len(rows)==1
+    assert rows[0]["status"]=="있음"
+    assert rows[0]["timestamp_match"]=="시각 모름"
+
+
+def test_quote_check_prefers_uploaded_bundle_heading_and_timestamp(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"실제 영상 제목","length":"5분"}
+    folder=tmp_path/"one"; folder.mkdir()
+    (folder/"auto.txt").write_text("[0:00] fallback should not win\n[4:50] end\n",encoding="utf-8")
+    bundle=tmp_path/"bundle";bundle.mkdir()
+    (bundle/"topic.md").write_text("# 주제\n\n## 실제 영상 제목\n- 주소: https://www.youtube.com/watch?v=video-one\n\n### 0:00 서론\n[0:00:00] 처음 문장입니다.\n\n### 2:23 5살에게 설명하는 AI 공용 일기장\n[0:02:23] 첫 번째는 아이 정보는 되게 중요하네. 저장해야 된다.\n\n---\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"실제 영상 제목","duration":300},folder))
+    rows=nb.transcript_quote_checks('영상: 5살에게 설명하는 AI 공용 일기장 “첫 번째는 아이 정보는 되게 중요하네. 저장해야 된다.” [0:02:23]',[video],bundle)
+    assert rows[0]["status"]=="있음"
+    assert rows[0]["timestamp"]=="0:02:23"
+    assert rows[0]["timestamp_match"]=="맞음"
+    assert rows[0]["subtitle"]=="5살에게 설명하는 AI 공용 일기장"
+    assert rows[0]["video_match"]=="소제목을 제목으로 적음"
+
+
 def test_page_reader_scrolls_until_all_137_playlist_links_are_collected():
     state = {"page": 0}
     pages = []

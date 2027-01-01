@@ -11,3 +11,4 @@
 - 끼워 부르는 도구는 `stdout`·`stderr`를 UTF-8로 맞추고, 상위 프로세스도 UTF-8로 읽는다. 한글 이름이 깨지면 기존 자료를 못 알아봐 다시 올리거나 지우지 못한다 (→ ISSUE-006).
 - 소스 삭제는 `--delete-source <정확한 이름>` 으로 한다. 읽는 중 표시가 없고 이름이 정확히 하나일 때만 삭제 메뉴를 열며, 삭제 뒤 이름이 0개인지 확인한다. 이름이 없으면 재실행 가능한 완료로 보고, 둘 이상이면 멈춘다. 재생목록 업로더는 새 해시 이름이 읽힘 확인된 뒤 `올림.json` 에 지울 옛 이름을 먼저 기록하고 이 명령을 호출한다 (→ ISSUE-006).
 - 질문은 같은 계정·정확한 제목 확인 뒤 새 대화 단추로 보낸다. 기존 대화만 지울 수 있는 화면이면 멈춘다. 답 완료는 글 길이만 보지 말고 진행 표시가 꺼지고 보내기 단추가 다시 켜진 상태에서 본문이 안정됐는지 확인한다 (→ ISSUE-006).
+- 실제 질의 DOM은 입력 `textarea.query-box-input`, 질문 `.from-user-container .message-text-content`, 답 `.to-user-message-inner-content .message-text-content`, 인용 `button.citation-marker` 이다. 인용 단추의 `span[aria-label]` 은 `2: 소스 이름` 모양이며 단추 글자 숫자는 `[2]` 로 본문에 넣고, 원문 미리보기를 못 읽었으면 null 로 둔다 (→ ISSUE-006).

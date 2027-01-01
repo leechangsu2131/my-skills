@@ -23,6 +23,8 @@
 - **실제 질의 결과(2027-01-01)**: 10개 모두 답을 못 받았다. 화면에 기존 대화가 있고 새 대화 단추는 읽을 수 있는 버튼 목록에 없었다. 각 질문은 처음과 오류 재시도에서 단추를 못 찾아 멈췄다. 질문을 입력·전송하지 않았으며 기존 대화·소스는 보존했다.
 - **시험**: ask UI 가짜 시험과 대본 인용 대조 시험, 지정 전체 시험 및 카탈로그 결과는 최종 기록에 적는다.
 - **최종 확인(2027-01-01)**: 지정 pytest 221 passed, 3 subtests passed. `build_catalog.py --check` 종료 0(기존 경고만). 실제 NotebookLM 질의 0/10; 새 대화 단추 없음으로 멈췄고 기존 대화 보존.
+- **이어받아 보완(2027-01-01)**: 실제 화면 DOM에서 `textarea.query-box-input`, `.from-user-container .message-text-content`, `.to-user-message-inner-content .message-text-content`, `button.citation-marker`와 인용 aria-label `2: 소스 이름`을 확인한 모양으로 시험을 갱신했다. 답 본문은 문단·목록 줄바꿈을 보존하고 인용은 `[2]`로 표시한다. 실제 NotebookLM 탭은 브라우저 인벤토리에 나타나지 않았고 CDP 확인도 응답하지 않아 추가 물음 7·11·12 및 틀 4개는 미실행. 이미 저장한 물음 1·2·6은 재질의하지 않았다.
+- **이어받아 시험(2027-01-01)**: 지정 pytest 228 passed, 3 subtests passed; 카탈로그 검사 종료 0(기존 경고만). 답 원문은 건드리지 않았다.
 - → 노하우: KNOWHOW.md §1
 ### ISSUE-003: 실제 NotebookLM 노트북으로 찾기 질문 시험 (2026-11-22)
 - **상태**: 🔵 진행 중

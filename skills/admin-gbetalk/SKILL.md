@@ -49,7 +49,7 @@ metadata:
 
 - 읽기: `python chat_room.py read --room 3학년 [--pages 6]` → 최근 대화를 이어 붙인 그림 `data_dir()/send_note/chat_NN.png`. 대화 글은 그림이라 글자로 안 나온다 → Claude 가 그림을 본다.
 - 받은 파일 저장: `python chat_room.py save --room 3학년 [--pages 1]` → 아직 [저장] 안 한 파일을 모두 `문서\GBee TALK\Talk 받은 파일` 에.
-- 올리기: `python chat_room.py post --room 3학년 --body-file 글.txt [--attach 파일 ...]` → 방·참여자·글만 보여 주고 멈춤. `--confirm SEND_CHAT` 을 붙이면 파일 → 글 순서로 올리고 `after_chat.png` 를 남긴다. **참여자가 모두 봐도 되는 내용인지** 먼저 본다.
+- 올리기: `python chat_room.py post --room 3학년 --body-file 글.txt [--attach 파일 ...]` → 방·참여자·글만 보여 주고 멈춤. `--confirm SEND_CHAT` 을 붙이면 파일 → 글 순서로 올리고 `after_chat.png` 를 남긴다. **참여자가 모두 봐도 되는 내용인지** 먼저 본다. 글·파일 전송 뒤 오류가 나면 이미 올라갔을 수 있으므로 다시 실행하지 말고 대화방과 `sent_log.jsonl`을 확인한다.
 - 여럿이 함께 만든 자료는 대화방에 최종본을 올려 확인을 받은 뒤 쪽지로 제출한다.
 
 ## 문자(SMS) 보내기 — `gbetalk_sms.py`

@@ -19,6 +19,7 @@
 4. **확인창은 글이 보인 뒤에 한 번만 누른다.** 연타 금지. → §5
 5. **"저장됨"은 다시 [조회]해서 본 서버 값으로만 말한다.** → §4
 6. 저장·접수·승인요청·상신은 **그 실행마다** 교사에게 먼저 묻는다(CLAUDE.md). 학생 정보는 필요한 열만 읽고, 이름은 출력하지 않는다.
+7. **결석신고서 접수는 기존 결석 구분을 보존한다.** 접수 전에 학생별 구분을 읽어 보여 주고, 하나라도 빈칸이거나 읽을 수 없으면 접수를 멈춘다. 구분을 자동으로 기본값에 맞추지 않는다. 상세창에서 값을 읽고 접수 상태만 바꾸는 참고 흐름은 `skills/admin-neis-bot/neis_absence_report.py` 의 `inspect_absence_category`·`process_detail_popup`.
 
 ---
 
@@ -26,13 +27,15 @@
 
 - **전용 탭을 만들고 그 탭만 쓴다.** 업무포털 탭의 `a.menuBtn[id*="gbe.neis.go.kr/cmc_fcm"]` 의 `id` 가 나이스 SSO 주소다 → 브라우저 CDP `Target.createTarget({url, background: true})` 로 **뒤에서** 새 탭을 연다(창을 가리지 않음). 탭 id 는 스킬 `data_dir()` 파일에 저장해 다음에도 그 탭만 쓴다. 다시 로그인하면 같은 계정이 두 번 접속돼 한쪽이 끊기니, 이미 로그인된 세션을 쓴다. (neis-bot#004·#013, neis-bot#011-5)
   - 업무포털 탭이 막혔거나 첫 화면이 아니면 **로그인된 나이스 탭의 주소만 빌려** 새 전용 탭을 연다(그 탭 자체는 건드리지 않음). (neis-bot#016, 진행기록 12-03)
+  - 빌릴 탭도 없고 업무포털 탭은 있으면 `https://gbe.neis.go.kr/cmc_fcm_lg01_000.do` 를 바로 연다. `assign-…` 주소(자체 관사·상훈)는 빌리지 않는다. 바로 연 탭이 끝내 안 열리면 닫는다(남기면 다음에도 그 탭만 본다). (semester-grading#018)
   - 구현 예: `skills/classmanage-semester-grading/scripts/neis_grading.py` 의 `open_own_tab`·`own_tab_id`, `skills/admin-neis-bot/neis_student_athlete.py`(`data_dir/student_athlete/tab.txt`).
 - **붙을 때 8초 안에 답하는지 시험하고, 답이 없으면 건너뛴다.** 다른 세션 탭이 알림창(alert)에 막혀 있으면 CDP 가 아예 답하지 않아(120초 타임아웃) 탭 목록을 도는 스크립트가 통째로 멈춘다. 남의 탭이므로 알림창도 닫지 않는다. → `neis_grading.py` 의 `Tab(target, probe=8)`. (neis-bot#016)
 - **탭이 얼었을 때**: 오래 안 쓴 탭은 `Runtime.evaluate` 가 시간 초과, `Page.captureScreenshot` 이 `-32603 Internal error` → `Page.setWebLifecycleState({state:"active"})` 로 창 전환·새로고침 없이 깨운다. 깨운 뒤 `app/cmn/alert` 에 「세션이 종료되었습니다」가 있으면 로그인부터다. (서류점검 T287, 2026-12-29 한 번 확인)
 - **가려진 창**: Chrome 이 VS Code 등에 가려지면 모든 탭이 `document.visibilityState === "hidden"` → 나이스가 새 MDI 화면·그리드·상세창을 그리지 않고, 5분이 지나면 타이머가 1분 단위로 느려진다. NEIS 탭 연결마다 `Emulation.setFocusEmulationEnabled({enabled:true})` 를 켜고 끝날 때까지 연결을 유지한다. (from-neis#005, 기억 neis-cdp-hidden-window)
   - **하지 말 것**: 새 창을 따로 띄우기(`newWindow`), `Page.bringToFront`. 가려진 채 만든 창은 나이스 초기화가 실패하고(`isOpenMenuId` TypeError), Windows 는 창을 앞으로 가져오는 것을 막는다. 교사 요구: "9222 열린 세션에서 바로 되어야 한다."
 - **연결 방식**: Playwright `connect_over_cdp` 는 확장 대상이 많은 프로필에서 120초 넘게 멈춘다 → `/json` 의 페이지 `webSocketDebuggerUrl` 에 웹소켓으로 직접 붙는다(`skills/_shared/cdp_tab.py` 또는 `neis_grading.py` 의 `Tab`). 60초 넘는 작업은 페이지 안에서 비동기로 돌리고 `window.__변수` 에 결과를 남겨 폴링한다. (neis-bot#001)
-- **확장 프로그램 재로드**는 다른 탭의 콘텐츠 스크립트까지 끊는다(`Extension context invalidated`). 꼭 필요할 때만 하고, 한 뒤에는 NEIS 탭을 새로고침하라고 안내한다. (from-neis#004)
+- **확장 프로그램 재로드**는 다른 탭의 콘텐츠 스크립트까지 끊는다(`Extension context invalidated`). 꼭 필요할 때만 하고, 한 뒤에는 NEIS 탭을 새로고침한다. (from-neis#004)
+  - **화면을 안 뺏고 하는 법**(2026-12-30 확인): 확장 서비스 워커에 CDP 로 붙어 실행 잠금이 없는지 보고 `setTimeout(() => chrome.runtime.reload(), 50)` → 새 워커에서 코드·결재선 확인. 삭제 후 다시 설치하면 결재선이 지워진다. NEIS 탭은 팝업과 저장 안 한 자료가 없는지 본 뒤 `Page.reload` → 표시가 `지켜보는 중` 이면 됨. 로그인은 그대로였다.
 - **세션은 1시간.** 읽고 한참 뒤 저장하려 하면 로그아웃돼 `Inspected target navigated or closed` 로 멈춘다 → **먼저 화면 열기(`open`)를 다시 부른다** — 로그아웃 탭을 닫고 업무포털 링크로 새로 열어, 업무포털 세션이 살아 있으면 재로그인 없이 이어진다(2026-12-17). 그래도 안 열리면 교사에게 재로그인 부탁. (grading#007, grading#009)
 - **9222 프로필 폴더는 `%LOCALAPPDATA%\my-skills\chrome-9222` 하나**(켜기: `skills/admin-edufine/launch_chrome_only.bat` — 사이트를 열지 않고, 이미 떠 있으면 그 창을 앞으로 꺼냄(창이 없으면 새 창 — edufine#017), 다른 폴더 Chrome 이 9222 를 잡고 있으면 멈춤. 나이스까지 열려면 `admin-neis-bot/launch_chrome.bat`(EVPN·나이스 탭). 9222 는 나이스·에듀파인·작업반장 공용이라 `admin-edufine/launch_chrome.bat`(에듀파인 + 봇 서버까지 켬)을 켜는 용도로 쓰지 않는다, 12-11 교사 "에듀파인 안 쓸 때도 열린다"). PC 마다 따로라 그 PC 에서 처음 켜면 빈 폴더 — 한 번 로그인하면 그다음부터 남는다(12-11). `%TEMP%` 는 저장소 센스가 지워 로그인이 사라지고, Chrome 136+ 는 기본 `User Data` 폴더의 원격 조종을 막는다. 같은 9222 를 두 Chrome 이 켜면 하나는 `127.0.0.1`, 하나는 `::1` 을 잡아 엉뚱한 창에 붙는다 — 켜기 전에 `/json/version` 으로 이미 떠 있는지 본다. 크롬을 모두 끄거나 다른 폴더를 쓰던 옛 실행 파일은 지웠다(neis-bot#019). (edufine#014, worker-foreman#008)
 - **실행할 파이썬**: PATH 의 첫 `python` 이 다른 저장소 venv 일 수 있다('websocket-client 설치' 로 멈춤) → 시스템 Python(`%LOCALAPPDATA%\Programs\Python\Python311\python.exe`). (진행기록 12-03)
@@ -115,7 +118,7 @@
 | 출결특기사항등록 | `AMELS40191` | `els_srgaa01_m03` | [조회] → `dsSelectClsAtteSpabl`: 수업일수 `itrtDdCnt`, 결석 누계 `gyulsukIlsu`(마감된 달 + **전입 전 학교 결석**), 글 `spablMteRmkCn`(1500 까지). 저장: 데이터셋에 `setValue` → `grd3` `setCheckRowIndex` 로 그 학생만 체크 → `btnSave` → '해당 자료를 저장하시겠습니까?' → '저장했습니다.'(2026-12-23 확인). 결석 0일 학생의 '개근'은 비워 두어도 자료반영 때 일람표·학생부에 자동. [출결현황및통계] `AMELS40058` 의 종류별 일수는 우리 학교 것만이고 전적교 수업일은 `bfrItrtDds` | 성적처리#016 |
 | 학생부조회및출력 | `AMELS40218` | `els_slrcm00_m05` | [조회] → `dsStu` → `grdStu` `clearAllCheck()`·`setCheckRowIndex(i,true)` 로 한 명 → {개별출력} `btnPrintScrgP` → 확인창 '선택한 학생(들)을 출력 하시겠습니까?'(종이 인쇄 아님, 뷰어만 뜸) → '양면/단면' 알림 [확인] → 6초쯤 뒤 뷰어 iframe. 글은 캔버스라 못 읽음 → `#m2soft-crownix-canvas` `toDataURL()` 로 쪽 전체 그림을 얻어 **필요한 표만 잘라 본다**(1쪽에 주민번호·주소·사진, 본 뒤 지움). **전 학교 결석의 종류(질병·미인정·기타)는 여기서만 확인됨** — 반영된 날까지의 숫자이고 날짜·사유는 없음. 선생님 허락 뒤에만 | 성적처리#016 |
 | 결석신고서관리 | `AMEDS40531` | `eds_eaaae03_m01` | 상세 저장 `/eds_eaa_ae03_003.do`. 결재 진행·완료면 편집 잠김. 첨부는 RAONK 업로더 iframe(파일 수·선택 수를 맞춰 본 뒤 받기) | from-neis#003·#007·#010 |
-| 교외체험학습 신청서관리 | `AMEDS40501` | `eds_eaaae01_m01`, 상세 `p01` | `dsStdntListForAply`, ID `ousExperLrnAplyId`. [저장]→[접수] (`btnUpdate`). 전일인데 교시가 빈 줄은 `99`. 신청 내용은 **목록**의 `experLrnCn` 에 이미 있음(상세 안 열어도 됨). ⚠ `fileRefrnId` 는 붙임이 있어도 비어 있어 붙임 유무로 못 씀(보고서·결석신고 목록도) | from-neis#005·#018 |
+| 교외체험학습 신청서관리 | `AMEDS40501` | `eds_eaaae01_m01`, 상세 `p01` | `dsStdntListForAply`, ID `ousExperLrnAplyId`. [저장]→[접수] (`btnUpdate`). 전일인데 교시가 빈 줄은 `99`. 신청 내용은 **목록**의 `experLrnCn` 에 이미 있음(상세 안 열어도 됨). 2026-12-30 실제 한 건에서 `접수취소 / 상신취소` 뒤 교시 `99` 보정 → 저장 → 접수 → 승인요청 → 상신이 되어 목록이 `02`/`1`(상신 진행)으로 바뀌었다. 이 확장으로 처리한 것은 아니다. 그 한 건에서 기존 신청 내용이 바뀌었고 새 신청은 생기지 않았다. `mdfrId === schpaDtcNo` 는 학부모 수정 단서지만 접수취소 직후 값은 확인하지 못해 추정이다. 상신 성공은 이름이 아니라 결재상태 코드 `1`·`4`로 다시 확인한다. ⚠ `fileRefrnId` 는 붙임이 있어도 비어 있어 붙임 유무로 못 씀(보고서·결석신고 목록도) | from-neis#005·#018·#019 |
 | 교외체험학습 보고서관리 | `AMEDS40511` | `eds_eaaae02_m01`, 상세 `p01` | `dsStdntListForRlt`, ID `ousExperLrnRltId`(신청서 ID 와 같을 수 있음 → `종류:ID` 로 구분). [저장] 없음 | from-neis#005 |
 | 교과평가(성취기준별) | `AMELS40108` | `els_scres00_m00` | 단계 코드 `1 `·`2 `·`3 `(뒤에 빈칸) | grading SKILL.md '나이스 화면 정보' |
 | 학기말종합의견 | `AMELS40109` | `els_scres10_m00` | 과목 전환 `cmbUdcAuth.selectItemByValue(값, true)`. 전입생 이전 학교 글 = 이름 칸(cellIndex 2) → `p03`(가져오기는 붙이기만, 저장은 본 화면). '조회/가져오기'(`p04`)는 관찰 기록 참조라 다른 것. [예시문조회](`btnExamp` → `p01`, 범위 `rdbExampRefScope` 01 개인별·02 학교별·03 둘 다)는 **교사·학교가 등록한 예시문**만 나옴 — 중앙 문장 모음이 아니다(2026-12-08 화천초 0개). 나이스가 주는 예시 문장은 성취기준별 평가의 단계 문장([교과평가일괄복사] `btnCopyAll`) | eval#002·#004, grading#008 |
@@ -148,7 +151,7 @@
 
 | 보이는 것 | 원인 | 처방 | 절 |
 |---|---|---|---|
-| `업무포털 첫 화면의 나이스 링크도, 로그인된 나이스 탭도 없습니다` / 나이스가 열렸는데 메뉴가 관사·연수관리대장뿐이고 `dsAllMenu` 가 0줄 | 업무포털에 나이스 메뉴가 안 실림(포털의 '나이스 통신이 원활하지 않아' 안내) / `assign-gbe.neis.go.kr` 은 **자체(관사, 상훈)** 전용이라 진짜 나이스가 아님 | 업무포털이 로그인돼 있으면 `https://gbe.neis.go.kr/cmc_fcm_lg01_000.do` 를 `Target.createTarget`(뒤에서)으로 바로 연다 → `dsAllMenu` 가 300개쯤인지 확인(2026-12-28, 322개). 업무포털 첫 화면을 새 탭으로 열면 로그인 화면으로 감 | §1 |
+| `업무포털 첫 화면의 나이스 링크도, 로그인된 나이스 탭도 없습니다` / 나이스가 열렸는데 메뉴가 관사·연수관리대장뿐이고 `dsAllMenu` 가 0줄 | 업무포털에 나이스 메뉴가 안 실림(포털의 '나이스 통신이 원활하지 않아' 안내) / `assign-gbe.neis.go.kr` 은 **자체(관사, 상훈)** 전용이라 진짜 나이스가 아님 | 업무포털이 로그인돼 있으면 `https://gbe.neis.go.kr/cmc_fcm_lg01_000.do` 를 `Target.createTarget`(뒤에서)으로 바로 연다 → `dsAllMenu` 가 300개쯤인지 확인(2026-12-28, 322개). 업무포털 첫 화면을 새 탭으로 열면 로그인 화면으로 감. `neis_grading.py`·`neis_club.py` 는 2026-12-29 부터 저절로 함(가짜 시험만) | §1 |
 | 출력 뷰어(크로닉스) 저장 단추에 CDP 마우스를 보내도 이벤트가 하나도 안 옴(덮개 없음, 단추 켜짐) | 원인 모름(2026-12-23, 같은 날 오전에는 됐음) | 뷰어 iframe 안에서 `pointerdown`·`mousedown`·`pointerup`·`mouseup`·`click` 을 그 단추에 차례로 보냄 → 목록이 열리고 `#crownix-toolbar-hwpx > button` 도 같은 방법으로 저장됨 | §7 |
 | K-에듀파인(Nexacro) 연장 단추(`.btn_TF_Continue`)에 `el.click()` 을 보내도 무반응(`눌렀는데 안 늘어남`) | Nexacro `BODY#mainframe` 에 `click` 리스너가 없고 `mousedown` → (`window`) `mouseup` 만 처리(`isTrusted` 검사 없음) | 버튼 가운데 좌표로 `mousedown`(button 0, buttons 1) → `mouseup`(button 0, buttons 0) 을 `bubbles: true` 로 보냄(from-neis#009 v1.7.9) | §8 |
 | `장시간 서비스를 이용하지 않아 세션이 종료되었습니다`(CM-SYE-0029)인데 다른 화면은 되고 전용 탭도 로그인 상태 / 같은 까닭의 `자료권한이 존재하지 않습니다`(CM000) | 로그인 문제가 아닐 수 있다. 다른 화면을 닫을 때 전역 권한 필터(`_SWCDATA`)가 지워짐 | 알림을 닫고 **그 화면 탭을 닫았다가 새로 연다**(2026-12-23 학생부조회및출력에서도 그대로 풀림). 새로 열어도 나오면 그때 재로그인 (neis-bot#017 함정 3, 성적처리#016) **이때는 조회·저장이 모두 거절된 것** — 표에 앞 글이 남아 저장된 것처럼 보이니, 조회 전에 데이터셋을 비우고 새로 연 화면에서 다시 읽어 확인(grading#017) | §2 |

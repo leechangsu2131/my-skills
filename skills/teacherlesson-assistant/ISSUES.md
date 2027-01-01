@@ -369,10 +369,6 @@
 
 ## 📌 백로그
 
-### ISSUE-새: main 의 CI 에서 `test_available_subjects_includes_no_lesson_subjects` 가 날짜 때문에 실패 (2026-12-30, claude-web-173 가 그림책 PR 에서 봄)
-- **상태**: 📌 백로그 — CI `check` 의 `tests (teacherlesson-assistant)` 가 `'soc-3' == 'soc-1'` 로 실패(main `b835cad2` 도). 시험 자료의 진도 칸이 12-28~31 인데 `available_subjects` 는 오늘부터의 첫 차시를 보아 날짜가 지나며 생김. 고치는 법: 그 시험에서 `today=date(2026, 12, 28)` 을 넘기기(사본에서 넣어 통과 확인 — 시험을 약하게 하는 것 아님). 이 실패가 있으면 `pr_queue.py --merge` 가 모든 PR 을 거절함
-- → 노하우: 없음
-
 ### ISSUE-228: main 의 CI 에서 `test_child_ends_when_parent_dies` 실패 (2026-12-27)
 - **상태**: 📌 백로그 — `tests/test_self_update.py` 가 GitHub CI 에서 `assert 7 is None` 으로 실패(main `2a045934`·PR #313 에서 확인). 원인은 확인 필요. 이 실패가 있으면 `pr_queue.py --merge` 가 거절할 수 있음
 - → 노하우: 없음
@@ -510,6 +506,14 @@
 - **관련 파일**: `실행_수업비서.bat`, `점검_PC.bat`, `check_setup.py`
 
 ## 🟢 해결됨
+
+### ISSUE-새: 날짜가 지나자 자동 시험이 실패 — 가짜 진도 시험이 실제 오늘 날짜를 씀 (2027-01-01)
+- **상태**: 🟢 해결
+- **증상**: main 자동 검사 `tests (teacherlesson-assistant)` 가 2026-12-30부터 실패해 새 커밋이 있는 PR 은 합치기 도구가 거절. `test_available_subjects_includes_no_lesson_subjects`(`soc-3`/`soc-1`), 12-31부터 `test_replace_db_with_db_auto_picks_first_and_never_auto_completes_earlier`(`mus-2`/`mus-1`)도.
+- **원인**: 시험의 가짜 진도는 2026-12-28~31인데 `supabase_schedule._today()` 가 실제 날짜를 돌려줌.
+- **해결/조치**: 시험 `env` 에서 `_today` 를 2026-12-28 로 고정(단언은 그대로). 자동 검사와 같은 대상 1421개 통과(5 건너뜀, 3 xfail).
+- **관련 파일**: `tests/test_timetable_change.py`
+- → 노하우: 없음
 
 ### ISSUE-059: 뒤 차시를 고르자 다음 국어 시간이 통째로 사라짐 (2026-12-17, 교사 보고)
 - **상태**: 🔵 코드 고침 · 실제 시간표 복구 대기

@@ -551,7 +551,7 @@ test('장면 6: 모두 선택은 고칠 것만 빼고 몇 건인지 말함. 직�
   ]);
   await screen.node('#selectAllAbsenceButton').fire('click');
   assert.deepEqual(['ok', 'visit', 'flu', 'empty'].map((key) => screen.checkbox(key).checked), [true, false, true, false]);
-  assert.match(screen.node('#selectionNotice').textContent, /2건은 빼고/);
+  assert.match(screen.node('#selectionNotice').textContent, /고칠 것이 있어 2건을 뺐어요/);
 
   screen.checkbox('visit').checked = true;
   await screen.checkbox('visit').fire('change');
@@ -632,6 +632,68 @@ test('목록 읽기: experLrnCn 을 content 로 넘기고, 칸이 없으면 null
   // 칸 이름 목록을 알 수 있으면 그것을 믿는다: 칸은 있는데 값이 없으면 빈 것
   assert.deepEqual((await scanTrips(rows, ['experLrnCn'])).map((item) => item.content), ['목적과 계획', '', '']);
   assert.deepEqual((await scanTrips([{ ...base, ousExperLrnAplyId: '4' }], ['stuFlnm'])).map((item) => item.content), [null]);
+});
+
+test('다시 온 체험학습 신청서는 수정 여부만 비교 결과로 넘기고 상태별로 보인다', async () => {
+  const rows = [
+    { ousExperLrnAplyId: 'resubmitted', eduActPrcsStsNm: '접수취소', atrzStsNm: '상신취소', atrzStsCd: '2', mdfrId: 'parent-1', schpaDtcNo: 'parent-1', experLrnBgngDt: '20261006', experLrnEndDt: '20261007', stuFlnm: '학생A', experLrnCn: '고친 내용' },
+    { ousExperLrnAplyId: 'unchanged', eduActPrcsStsNm: '접수취소', atrzStsNm: '미상신', atrzStsCd: '00', mdfrId: 'teacher-1', schpaDtcNo: 'parent-2', experLrnBgngDt: '20261008', experLrnEndDt: '20261008', stuFlnm: '학생B' },
+    { ousExperLrnAplyId: 'unknown', eduActPrcsStsNm: '접수취소', atrzStsNm: '상신취소', atrzStsCd: '2', experLrnBgngDt: '20261009', experLrnEndDt: '20261009', stuFlnm: '학생C' },
+    { ousExperLrnAplyId: 'recalled', eduActPrcsStsNm: '접수', atrzStsNm: '상신취소', atrzStsCd: '2', experLrnBgngDt: '20261010', experLrnEndDt: '20261010', stuFlnm: '학생D' },
+    { ousExperLrnAplyId: 'done', eduActPrcsStsNm: '접수', atrzStsNm: '완결', atrzStsCd: '4', experLrnBgngDt: '20261011', experLrnEndDt: '20261011', stuFlnm: '학생E' },
+    { ousExperLrnAplyId: 'inflight', eduActPrcsStsNm: '접수', atrzStsNm: '상신', atrzStsCd: '1', experLrnBgngDt: '20261012', experLrnEndDt: '20261012', stuFlnm: '학생F' },
+  ];
+  const found = await scanTrips(rows);
+  assert.deepEqual(found.map((item) => item.application_id), ['resubmitted', 'unchanged', 'unknown', 'recalled']);
+  assert.deepEqual(found.slice(0, 3).map((item) => item.parent_modified), [true, false, null]);
+  assert.equal(found[3].row_note, '회수한 것');
+  assert.ok(found.every((item) => !Object.hasOwn(item, 'mdfrId') && !Object.hasOwn(item, 'schpaDtcNo')));
+
+  const screen = await loadScreen();
+  screen.get('approvalProfiles = { 체험학습신청서: ["담임"] }');
+  await screen.show(found.map((item) => tripItem(item.application_id, item.content, item)));
+  assert.ok(screen.node('#actionCandidates').querySelectorAll('.action-group-title').some((node) => /체험학습 신청서 · 다시 온 것 · 접수 후 승인요청까지 \(3건\)/.test(node.textContent)));
+  assert.match(screen.row('체험학습신청서:resubmitted').querySelector('small').textContent, /학부모가 고쳐 올린 것으로 보여요/);
+  assert.match(screen.row('체험학습신청서:unchanged').querySelector('small').textContent, /아직 고치지 않은 것으로 보여요/);
+  assert.match(screen.row('체험학습신청서:unknown').querySelector('small').textContent, /고쳤는지 확인하지 못했어요/);
+  await screen.node('#selectAllAbsenceButton').fire('click');
+  assert.equal(screen.checkbox('체험학습신청서:resubmitted').checked, true);
+  assert.equal(screen.checkbox('체험학습신청서:unchanged').checked, false);
+  assert.equal(screen.checkbox('체험학습신청서:unknown').checked, false);
+});
+
+test('접수·상신취소는 승인요청 대상으로 표시하고 완료·진행은 숨긴다', async () => {
+  const found = await scanTrips([
+    { ousExperLrnAplyId: 'recalled', eduActPrcsStsNm: '접수', atrzStsNm: '상신취소', experLrnBgngDt: '20261010', experLrnEndDt: '20261010', stuFlnm: '학생A' },
+    { ousExperLrnAplyId: 'done', eduActPrcsStsNm: '접수', atrzStsNm: '완결', experLrnBgngDt: '20261011', experLrnEndDt: '20261011', stuFlnm: '학생B' },
+    { ousExperLrnAplyId: 'inflight', eduActPrcsStsNm: '접수', atrzStsNm: '상신', experLrnBgngDt: '20261012', experLrnEndDt: '20261012', stuFlnm: '학생C' },
+  ]);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].row_note, '회수한 것');
+});
+
+for (const [status, approval] of [['접수취소', '미상신'], ['접수취소', '상신취소'], ['접수', '상신취소']]) test(`${status}·${approval} 보고서는 표시하되 고를 수 없다고 알린다`, async () => {
+  const { get, context } = await load();
+  const row = { ousExperLrnRltId: 'report-cancelled', eduActPrcsStsNm: status, atrzStsNm: approval, experLrnBgngDt: '20261010', experLrnEndDt: '20261010', stuFlnm: '학생A' };
+  const dataset = { getRowCount: () => 1, getValue: (_row, column) => row[column] };
+  const apps = [
+    { app: { id: 'edu/sa/eds/eaa/ae/eds_eaaae03_m01' }, lookup: (name) => name === 'btnSearch' ? { click() {} } : name === 'dsStdntListForAbe' ? { getRowCount: () => 0 } : { getRowCount: () => 0 } },
+    { app: { id: 'edu/sa/eds/eaa/ae/eds_eaaae01_m01' }, lookup: (name) => name === 'btnSearch' ? { click() {} } : { getRowCount: () => 0 } },
+    { app: { id: 'edu/sa/eds/eaa/ae/eds_eaaae02_m01' }, lookup: (name) => name === 'btnSearch' ? { click() {} } : name === 'dsStdntListForRlt' ? dataset : { getRowCount: () => 0 } },
+  ];
+  context.window = { cpr: { core: { Platform: { INSTANCE: { getAllRunningAppInstances: () => apps } } } } };
+  context.performance = { now: () => 0, clearResourceTimings() {}, setResourceTimingBufferSize() {}, getEntriesByType: () => [1, 2, 3].map(() => ({ startTime: 1, responseEnd: 2, name: 'https://x/eds_eaa_ae02_002.do' })) };
+  context.location = { href: 'https://x/' };
+  context.URL = URL;
+  context.setTimeout = (done) => { done(); };
+  const result = plain(await get('scanAbsenceWorkQueueOnNeis')({ monthStart: '2026-10-01', monthEnd: '2026-10-31' }));
+  const report = result.candidates.find((item) => item.kind === '체험학습보고서');
+  assert.equal(report?.selectable, false);
+  assert.equal(report?.row_note, '나이스에서 직접 확인해 주세요');
+  const screen = await loadScreen();
+  await screen.show([tripItem('report-cancelled', '내용', report)]);
+  assert.equal(screen.checkbox('체험학습보고서:report-cancelled').disabled, true);
+  assert.match(screen.row('체험학습보고서:report-cancelled').querySelector('small').textContent, /나이스에서 직접 확인해 주세요/);
 });
 
 test('hidden 으로 감춘 보기 글·빈 경고 칸은 스타일이 다시 보이게 하지 않음', () => {

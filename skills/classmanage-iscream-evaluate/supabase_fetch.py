@@ -89,17 +89,34 @@ def _get_client() -> Client:
 # 데이터 조회
 # ──────────────────────────────────────────────
 
-def fetch_all_records() -> list[dict]:
+def fetch_all_records(page_size: int = 1000) -> list[dict]:
     """
     class-manage 테이블의 전체 레코드를 날짜 내림차순으로 조회합니다.
 
     Returns:
         레코드 딕셔너리의 리스트
     """
+    if page_size < 1:
+        raise ValueError("page_size는 1 이상이어야 합니다.")
     client = _get_client()
-    # Supabase Python 클라이언트로 전체 조회 (날짜 내림차순)
-    response = client.table("class-manage").select("*").order("날짜", desc=True).execute()
-    records = response.data or []
+    records = []
+    offset = 0
+    while True:
+        response = (
+            client.table("class-manage")
+            .select("*")
+            .order("날짜", desc=True)
+            .order("id")
+            .range(offset, offset + page_size - 1)
+            .execute()
+        )
+        page = response.data
+        if page is None:
+            raise RuntimeError(f"Supabase 조회가 {len(records)}건 뒤에 응답 자료 없이 끝났습니다.")
+        records.extend(page)
+        if len(page) < page_size:
+            break
+        offset += page_size
 
     # 출결 자동 태깅: 과목이 비어 있고 출결 관련 키워드가 포함된 레코드
     for rec in records:

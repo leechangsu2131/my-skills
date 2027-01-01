@@ -48,3 +48,7 @@ python migrate.py --notion-db [DATABASE_ID] --table [TABLE_NAME]
 ## 참고 사항
 - 노션 프로퍼티의 이름이 Supabase의 컬럼명과 완전히 일치해야 값이 정상적으로 들어갑니다. (예: 노션의 'title' -> Supabase의 'title')
 - SSL 인증서 체인 오류(윈도우 보안 문제)를 피하기 위해 `urllib3.disable_warnings()`를 적용하고 REST API를 사용해 데이터를 전송합니다.
+
+## 고칠 때
+
+- 임시 정리 스크립트가 import/실행 때 외부 DELETE를 하는지 확인한다. 즉시 삭제 코드가 있으면 저장소에서 제거한다. (→ ISSUE-002)

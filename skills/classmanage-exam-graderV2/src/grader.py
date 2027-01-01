@@ -13,7 +13,9 @@ def grade_submission_item(item: dict, answer: dict) -> dict:
         actual = normalize_short_answer(item.get("recognized_answer", ""))
 
     is_correct = expected == actual
-    points_possible = int(answer.get("points", 0))
+    points_possible = float(answer.get("points", 0) or 0)
+    if points_possible.is_integer():
+        points_possible = int(points_possible)
     return {
         "expected_answer": expected,
         "recognized_answer": actual,

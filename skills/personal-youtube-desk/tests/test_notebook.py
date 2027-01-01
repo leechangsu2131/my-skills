@@ -17,6 +17,132 @@ def test_stamp_lines_keeps_one_time_marker_about_every_90_seconds():
     assert nb.stamp_lines(text) == "[0:00:00] one\ntwo\n[0:01:31] three\n[0:03:10] four"
 
 
+def test_partial_screen_transcript_is_rejected_and_build_warns_about_short_auto(tmp_path,capsys,monkeypatch):
+    screen=tmp_path/"screen.txt"; auto=tmp_path/"auto.txt"
+    screen.write_text("[1:39] partial start\n[3:39] partial end\n",encoding="utf-8")
+    auto.write_text("[0:00] full start\n[28:00] full end\n",encoding="utf-8")
+    video={"id":"dKahIpCWuhg","title":"병목","length":"28분 16초"}
+    assert not nb._screen_transcript_complete(screen,1696)
+    rendered,source=nb.render_video(video,{"duration":1696},tmp_path)
+    assert source=="자동 자막(auto.txt)"
+    assert "full start" in rendered and "partial start" not in rendered
+    monkeypatch.setattr(nb,"OUT_ROOT",tmp_path/"out")
+    monkeypatch.setattr(nb,"playlist",lambda _name:({"name":"목록"},[video]))
+    monkeypatch.setattr(nb,"metadata",lambda _video:({"duration":1696,"title":"병목"},tmp_path))
+    assert nb.cmd_build("목록")==0
+    assert "짧은 대본 의심" in capsys.readouterr().out
+
+
+def test_transcript_quote_checks_distinguish_exact_similar_missing_wrong_video_and_time(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"영상 하나","length":"5분"}
+    other={"id":"video-two","title":"영상 둘","length":"5분"}
+    folders={"video-one":tmp_path/"one","video-two":tmp_path/"two"}
+    for folder in folders.values(): folder.mkdir()
+    (folders["video-one"]/"auto.txt").write_text("[0:00] alpha exact phrase appears here\n[1:00] another sentence\n[4:50] end\n",encoding="utf-8")
+    (folders["video-two"]/"auto.txt").write_text("[0:00] totally different words appear here\n[4:50] end\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda v:({"title":v["title"],"duration":300,"webpage_url":f"https://youtube.com/watch?v={v['id']}"},folders[v["id"]]))
+    answer='“alpha exact phrase appears here” (영상 하나, [0:00]) “alpha exact phrase appears slightly” (영상 하나, [0:00]) “totally different words appear here” (영상 하나, [5:30]) “invented quote” (영상 둘, [1:30])'
+    rows=nb.transcript_quote_checks(answer,[video,other])
+    assert [r["status"] for r in rows]==["있음","비슷함","있음","없음"]
+    assert rows[0]["timestamp"]=="0:00" and rows[0]["timestamp_match"]=="맞음"
+    assert rows[2]["video_match"]=="틀림"
+    assert rows[2]["timestamp_match"]=="틀림"
+
+
+def test_quote_check_finds_text_across_timestamp_and_subtitle_markers(monkeypatch,tmp_path):
+    video={"id":"crossing-video","title":"경계 영상","length":"2분"}
+    folder=tmp_path/"crossing"; folder.mkdir()
+    (folder/"auto.txt").write_text("[0:00] 첫 문장 연결\n## 0:30 중간 소제목\n[0:31] 표시 경계를 넘습니다.\n[1:30] 끝\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"경계 영상","duration":120},folder))
+    row=nb.transcript_quote_checks('“첫 문장 연결 표시 경계를 넘습니다.” (경계 영상, [0:20])',[video])[0]
+    assert row["status"]=="있음"
+    assert row["video_match"]=="맞음"
+    assert row["timestamp"]=="0:00"
+    assert row["timestamp_match"]=="맞음"
+
+
+def test_quote_check_keeps_paragraphs_and_accepts_nearby_or_before_timestamps(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"영상 하나","length":"5분"}
+    folder=tmp_path/"one"; folder.mkdir()
+    (folder/"auto.txt").write_text("## 1:00 소제목\n[1:01] 첫 번째 문장입니다. 두 번째 문장이 이어집니다.\n[2:20] 다음 내용입니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"영상 하나","duration":300},folder))
+    answer='첫 인용: “첫 번째 문장입니다.” (영상 하나, [1:25])\n\n뒤 인용 [0:20] “다음 내용입니다.”'
+    rows=nb.transcript_quote_checks(answer,[video])
+    assert [row["status"] for row in rows]==["있음","있음"]
+    assert [row["timestamp_match"] for row in rows]==["맞음","틀림"]
+    assert [row["timestamp"] for row in rows]==["1:01","2:20"]
+
+
+def test_quote_check_splits_ellipsis_and_keeps_unreadable_time_unknown(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"영상 하나","length":"5분"}
+    folder=tmp_path/"one"; folder.mkdir()
+    (folder/"auto.txt").write_text("[0:40] 하나의 마크다운 파일부터 시작해라.\n[1:41] 맥락을 추려내서 저장을 하는 겁니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"영상 하나","duration":300},folder))
+    rows=nb.transcript_quote_checks('“하나의 마크다운 파일부터 시작해라... 맥락을 추려내서 저장을 하는 겁니다.”',[video])
+    assert len(rows)==1
+    assert rows[0]["status"]=="있음"
+    assert rows[0]["timestamp_match"]=="모름"
+
+
+def test_quote_check_prefers_uploaded_bundle_heading_and_timestamp(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"실제 영상 제목","length":"5분"}
+    folder=tmp_path/"one"; folder.mkdir()
+    (folder/"auto.txt").write_text("[0:00] fallback should not win\n[4:50] end\n",encoding="utf-8")
+    bundle=tmp_path/"bundle";bundle.mkdir()
+    (bundle/"topic.md").write_text("# 주제\n\n## 실제 영상 제목\n- 주소: https://www.youtube.com/watch?v=video-one\n- 대본: 자동 자막(auto.txt)\n\n### 0:00 서론\n[0:00:00] 처음 문장입니다.\n\n### 2:23 5살에게 설명하는 AI 공용 일기장\n[0:02:23] 첫 번째는 아이 정보는 되게 중요하네. 저장해야 된다.\n\n---\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"실제 영상 제목","duration":300},folder))
+    rows=nb.transcript_quote_checks('영상: 5살에게 설명하는 AI 공용 일기장 “첫 번째는 아이 정보는 되게 중요하네. 저장해야 된다.” [0:02:23]',[video],bundle)
+    assert rows[0]["status"]=="있음"
+    assert rows[0]["timestamp"]=="0:02:23"
+    assert rows[0]["timestamp_match"]=="맞음"
+    assert rows[0]["subtitle"]=="5살에게 설명하는 AI 공용 일기장"
+    assert rows[0]["video_match"]=="소제목"
+
+
+def test_quote_check_handles_multiple_times_and_subtitle_title(monkeypatch,tmp_path):
+    video={"id":"synthetic-video","title":"짧은 대본 제목","length":"3분"}
+    folder=tmp_path/"synthetic"; folder.mkdir()
+    (folder/"auto.txt").write_text("## 1:00 작은 주제\n[1:01] 지어낸 짧은 대본 문장입니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"짧은 대본 제목","duration":180},folder))
+    answer='[분:초]: [0:58] / [1:22]\n(작은 주제) “지어낸 짧은 대본 문장입니다.”'
+    row=nb.transcript_quote_checks(answer,[video])[0]
+    assert row["status"]=="있음"
+    assert row["answer_timestamp"]==["0:58","1:22"]
+    assert row["timestamp_match"]=="맞음"
+    assert row["video_match"]=="소제목"
+
+
+def test_quote_check_reads_hour_minute_second_and_leaves_unknown_title(monkeypatch,tmp_path):
+    video={"id":"synthetic-video","title":"짧은 대본 제목","length":"2시간"}
+    folder=tmp_path/"synthetic"; folder.mkdir()
+    (folder/"auto.txt").write_text("[1:00:00] 지어낸 또 다른 문장입니다.\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"짧은 대본 제목","duration":7200},folder))
+    row=nb.transcript_quote_checks('[1:00:20] “지어낸 또 다른 문장입니다.”',[video])[0]
+    assert row["status"]=="있음"
+    assert row["answer_timestamp"]==["1:00:20"]
+    assert row["timestamp_match"]=="맞음"
+    assert row["video_match"]=="모름"
+
+
+def test_quote_check_uses_real_bundle_without_auto_file_and_prefers_citation_title(monkeypatch,tmp_path):
+    video={"id":"synthetic-video","title":"대본에 있는 영상","length":"3분"}
+    folder=tmp_path/"synthetic"; folder.mkdir()
+    bundle=tmp_path/"bundle"; bundle.mkdir()
+    (bundle/"guide.md").write_text("# 길잡이\n- 대본에 있는 영상 — https://www.youtube.com/watch?v=synthetic-video\n",encoding="utf-8")
+    (bundle/"topic.md").write_text("## 대본에 있는 영상\n- 주소: https://www.youtube.com/watch?v=synthetic-video\n- 대본: 자동 자막(auto.txt)\n### 1:00 작은 주제\n[1:01] 묶음 글에서만 읽히는 짧은 문장입니다.\n---\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda _v:({"title":"대본에 있는 영상","duration":180},folder))
+    answer='앞에 다른 영상 제목이 있어도 괜찮습니다. “묶음 글에서만 읽히는 짧은 문장입니다.” (대본에 있는 영상, [1:00])'
+    row=nb.transcript_quote_checks(answer,[],bundle)[0]
+    assert row["status"]=="있음"
+    assert row["timestamp_match"]=="맞음"
+    assert row["video_match"]=="맞음"
+
+
+def test_cited_title_uses_nearest_numbered_video_item_when_answer_is_unbroken():
+    answer="1. 영상: 첫 영상 제목 (채널: A) 요약 2. 영상: 두 번째 영상 제목 (채널: B) 인용 문장"
+    assert nb._cited_video_title(answer,"인용 문장",["첫 영상 제목","두 번째 영상 제목"])=="두 번째 영상 제목"
+
+
 def test_page_reader_scrolls_until_all_137_playlist_links_are_collected():
     state = {"page": 0}
     pages = []
@@ -106,7 +232,7 @@ def test_build_lowers_chapter_headings_below_video_heading(tmp_path, monkeypatch
     monkeypatch.setattr(nb, "metadata", lambda _video: ({"title": "영상", "duration": 100}, folder))
     rendered, _ = nb.render_video({"id": "aaaaaaaaaaa"}, {}, folder)
     assert "## aaaaaaaaaaa" in rendered
-    assert "### 0:00 시작" in rendered
+    assert "### 0:00:00 시작 · 영상: aaaaaaaaaaa" in rendered
     assert "\n## 0:00 시작" not in rendered
 
 
@@ -402,3 +528,73 @@ def test_upload_counts_temporary_growth_against_40_source_limit(tmp_path, monkey
     with pytest.raises(RuntimeError, match="일시적으로 소스 40개를 넘습니다"):
         nb.cmd_upload("AI coding")
     assert len(calls) == 1
+
+
+def _long_video_bundle(tmp_path, monkeypatch):
+    video={"id":"long-one","title":"긴 강의 모음","length":"10분"}
+    folder=tmp_path/"long"; folder.mkdir()
+    monkeypatch.setattr(nb,"metadata",lambda v:({"title":v["title"],"duration":600,"webpage_url":f"https://youtube.com/watch?v={v['id']}"},folder))
+    bundle=tmp_path/"bundle"; bundle.mkdir()
+    (bundle/"긴 영상.md").write_text(
+        "# 긴 영상\n\n## 긴 강의 모음\n- 채널: 가\n- 주소: https://www.youtube.com/watch?v=long-one\n- 대본: 자동 자막(auto.txt)\n\n"
+        "### 0:00 시작\n[0:00:00] 첫 부분에서 하는 말입니다\n"
+        "## 5:00 둘째 단원\n[0:05:02] 둘째 단원에서 하는 말입니다\n[0:06:40] 한참 뒤에 이어지는 설명입니다\n\n---\n",encoding="utf-8")
+    return video,bundle
+
+
+def test_big_heading_inside_a_long_transcript_does_not_end_the_video(tmp_path,monkeypatch):
+    video,bundle=_long_video_bundle(tmp_path,monkeypatch)
+    row,=nb.transcript_quote_checks('1. 긴 강의 모음\n"한참 뒤에 이어지는 설명입니다" (긴 강의 모음, [6:40])',[video],bundle)
+    assert (row["status"],row["video_match"],row["timestamp_match"])==("있음","맞음","맞음")
+
+
+def test_heading_time_counts_and_far_time_does_not(tmp_path,monkeypatch):
+    video,bundle=_long_video_bundle(tmp_path,monkeypatch)
+    check=lambda when: nb.transcript_quote_checks(f'"한참 뒤에 이어지는 설명입니다" (긴 강의 모음, [{when}])',[video],bundle)[0]["timestamp_match"]
+    assert check("5:00")=="맞음" and check("0:30")=="틀림"
+
+
+def test_quoted_titles_and_single_words_are_not_transcript_quotes(tmp_path,monkeypatch):
+    video,bundle=_long_video_bundle(tmp_path,monkeypatch)
+    assert nb.transcript_quote_checks('"긴 강의 모음" 에서 "MCP" 를 말합니다.',[video],bundle)==[]
+
+
+def test_ask_remembers_sent_questions_across_result_folders(tmp_path,monkeypatch):
+    monkeypatch.setattr(nb,"OUT_ROOT",tmp_path/"out")
+    monkeypatch.setattr(nb,"playlist",lambda _name:({"name":"목록"},[]))
+    seen=[]
+    def fake_run(command,**_kwargs):
+        seen.append([Path(command[i+1]).read_text(encoding="utf-8") for i,part in enumerate(command) if part=="--owned-question-file"])
+        question=Path(command[command.index("--question-file")+1]); out=Path(command[command.index("--out")+1]); out.mkdir(parents=True)
+        (out/f"{question.stem}.json").write_text(json.dumps({"answer":"없음"}),encoding="utf-8")
+        (out/f"{question.stem}.md").write_text("# 물음 1\n",encoding="utf-8")
+        return SimpleNamespace(returncode=0,stdout="",stderr="")
+    monkeypatch.setattr(nb.subprocess,"run",fake_run)
+    for name in ("하나","둘"):
+        source=tmp_path/f"{name}.txt"; source.write_text(f"{name} 물음",encoding="utf-8")
+        assert nb.cmd_ask("목록",[source],tmp_path/f"답-{name}")==0
+    assert seen==[[],["하나 물음"]]
+
+
+def test_shortened_or_rebracketed_title_is_the_same_video():
+    titles=["[활용 가이드] 자동매매 봇 구축하기","다른 영상의 아주 긴 제목"]
+    answer='1. 다른 영상의 아주 긴 제목\n"앞 영상의 말"\n\n2. (활용 가이드) 자동매매 봇 구축\n\n영상 제목: (활용 가이드) 자동매매 봇 구축[1]\n\n대본 문장:\n"이 영상의 말"'
+    assert nb._cited_video_title(answer,"이 영상의 말",titles,["구축"])==titles[0]
+    assert nb._cited_video_title(answer,"앞 영상의 말",titles,["구축"])==titles[1]
+
+
+def test_ask_uses_answer_kept_from_an_interrupted_run_and_never_deletes_others(tmp_path,monkeypatch):
+    monkeypatch.setattr(nb,"OUT_ROOT",tmp_path/"out")
+    monkeypatch.setattr(nb,"playlist",lambda _name:({"name":"목록"},[]))
+    source=tmp_path/"하나.txt"; source.write_text("하나 물음",encoding="utf-8")
+    other=tmp_path/"둘.txt"; other.write_text("둘 물음",encoding="utf-8")
+    root=tmp_path/"답"
+    for index,question in ((1,"하나 물음"),(2,"전혀 다른 물음")):
+        kept=root/f"_run-{index}"; kept.mkdir(parents=True)
+        (kept/f"_question-{index}.json").write_text(json.dumps({"question":question,"answer":f"받아 둔 답 {index}"}),encoding="utf-8")
+        (kept/f"_question-{index}.md").write_text("# 물음 1\n",encoding="utf-8")
+    monkeypatch.setattr(nb.subprocess,"run",lambda *_a,**_k: SimpleNamespace(returncode=1,stdout="",stderr="화면 오류"))
+    assert nb.cmd_ask("목록",[source,other],root)==1
+    assert json.loads((root/"하나.json").read_text(encoding="utf-8"))["answer"]=="받아 둔 답 1"
+    left=[json.loads(path.read_text(encoding="utf-8"))["answer"] for path in root.glob("앞-실행-2-*/_question-2.json")]
+    assert left==["받아 둔 답 2"]

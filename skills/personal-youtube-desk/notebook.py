@@ -6,10 +6,12 @@ import csv
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import difflib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -180,9 +182,15 @@ def stamp_lines(text: str) -> str:
     out = []
     next_mark = 0
     for line in text.splitlines():
-        match = re.match(r"\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.*)", line)
+        heading = re.match(r"\s*#{1,6}\s*(\d{1,3}:\d{2}(?::\d{2})?)\s*(.*)",line)
+        if heading:
+            try: seconds=yt.parse_time(heading.group(1))
+            except ValueError: out.append(line.strip()); continue
+            out.append(f"### {seconds // 3600}:{(seconds // 60) % 60:02d}:{seconds % 60:02d} {heading.group(2).strip()}".rstrip())
+            continue
+        match = re.match(r"\s*\[(\d{1,3}:\d{2}(?::\d{2})?)\]\s*(.*)", line)
         if not match:
-            match = re.match(r"\s*(\d{1,2}:\d{2}(?::\d{2})?)\s+(.*)", line)
+            match = re.match(r"\s*(\d{1,3}:\d{2}(?::\d{2})?)\s+(.*)", line)
         if not match:
             if line.strip():
                 out.append(line.strip())
@@ -200,21 +208,44 @@ def stamp_lines(text: str) -> str:
     return "\n".join(x for x in out if x)
 
 
-def render_video(video: dict, info: dict, folder: Path) -> tuple[str, str]:
+def _screen_transcript_complete(path: Path, duration: int) -> bool:
+    """screen.txt 는 전체 재생 구간을 덮을 때만 대본으로 쓴다."""
+    if not path.is_file(): return False
+    marks=[]
+    for line in path.read_text(encoding="utf-8",errors="replace").splitlines():
+        m=re.match(r"\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]",line)
+        if m:
+            try: marks.append(yt.parse_time(m.group(1)))
+            except ValueError: pass
+    if not marks: return False
+    if duration <= 0: return len(marks)>=2 and marks[-1]-marks[0] >= 300
+    return marks[0] <= max(90,duration*.1) and marks[-1] >= duration*.85
+
+
+def render_video(video: dict, info: dict, folder: Path, display_title: str | None = None) -> tuple[str, str]:
     screen, auto = folder / "screen.txt", folder / "auto.txt"
-    transcript = screen if screen.is_file() else auto
+    seconds = duration_seconds(info, video)
+    transcript = screen if _screen_transcript_complete(screen,seconds) else auto
     if not transcript.is_file():
         return "", ""
     body = transcript.read_text(encoding="utf-8", errors="replace")
     body = re.sub(r"^자막 출처:.*\n", "", body, count=1)
     body = stamp_lines(body)
+    label=(display_title or info.get("title") or video.get("title") or video["id"]).replace("[","(").replace("]",")")
+    annotated=[]
+    for line in body.splitlines():
+        if re.match(r"^\[\d+:\d{2}:\d{2}\]",line):
+            line=re.sub(r"^(\[\d+:\d{2}:\d{2})(\])",rf"\1 · 영상: {label}\2",line,count=1)
+        elif re.match(r"^### \d+:\d{2}:\d{2}\b",line):
+            line += f" · 영상: {label}"
+        annotated.append(line)
+    body="\n".join(annotated)
     source = "화면 자막(screen.txt)" if transcript == screen else "자동 자막(auto.txt)"
     title = info.get("title") or video.get("title") or video["id"]
     channel = info.get("channel") or video.get("channel") or "확인 안 됨"
     uploaded = info.get("upload_date") or "확인 안 됨"
     if re.fullmatch(r"\d{8}", str(uploaded)):
         uploaded = f"{uploaded[:4]}-{uploaded[4:6]}-{uploaded[6:]}"
-    seconds = duration_seconds(info, video)
     url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={video['id']}"
     body = re.sub(r"(?m)^## (?=\d{1,2}:\d{2}(?::\d{2})?\b)", "### ", body)
     text = f"## {title}\n- 채널: {channel}\n- 올린 날: {uploaded}\n- 주소: {url}\n- 길이: {yt.stamp(seconds) if seconds else video.get('length', '확인 안 됨')}\n- 대본: {source}\n\n{body}\n"
@@ -229,15 +260,34 @@ def cmd_build(name: str) -> int:
     records, long_records = {}, []
     topic_rows = []
     no_caption = json.loads((output / "자막없음.json").read_text(encoding="utf-8")) if (output / "자막없음.json").exists() else {}
+    title_labels={}
+    for video in videos:
+        info,_=metadata(video); full=info.get("title") or video.get("title") or video["id"]
+        label=full.split("|",1)[0].strip().replace("[","(").replace("]",")")
+        if len(label)>40: label=label[:40].rstrip()
+        title_labels[video["id"]]=label or video["id"]
+    collisions={}
+    for vid,label in title_labels.items(): collisions.setdefault(label.casefold(),[]).append(vid)
+    for vid,label in list(title_labels.items()):
+        if len(collisions[label.casefold()])>1: title_labels[vid]=f"{label[:34]} · {vid[:5]}"
     for video in videos:
         info, folder = metadata(video)
         title = info.get("title") or video.get("title")
         if video["id"] not in topics:
             topics[video["id"]] = topic_for(f"{title or ''}\n{info.get('description') or ''}")
         topic_rows.append((video["id"], title or "", topics[video["id"]]))
-        rendered, source = render_video(video, info, folder)
+        rendered, source = render_video(video, info, folder, title_labels[video["id"]])
         if not rendered:
             continue
+        transcript_path = folder / ("screen.txt" if source == "화면 자막(screen.txt)" else "auto.txt")
+        raw_transcript = transcript_path.read_text(encoding="utf-8", errors="replace")
+        chars = len(re.sub(r"\s+", "", raw_transcript))
+        seconds = duration_seconds(info, video)
+        # A short screen capture can be an incomplete window rather than a full transcript.
+        if seconds >= 600 and chars < max(500, seconds * 3):
+            print(f"짧은 대본 의심: {title or video['id']} · {chars}자/{seconds}초 · {transcript_path.name}")
+        if (folder / "screen.txt").is_file() and not _screen_transcript_complete(folder / "screen.txt",seconds):
+            print(f"부분 화면 자막 제외: {title or video['id']} · 전체 대본으로 보지 않음")
         entry = (video, info, rendered, source)
         if duration_seconds(info, video) >= LONG_SECONDS:
             long_records.append(entry)
@@ -249,16 +299,33 @@ def cmd_build(name: str) -> int:
         writer.writerows(topic_rows)
     changed = []
     outputs = []
-    for topic, entries in sorted(records.items()):
-        if not entries:
-            continue
-        file = output / f"{safe_name(topic)}.md"
-        body = f"# {topic}\n\n영상 수: {len(entries)}\n\n" + "\n---\n\n".join(entry[2] for entry in entries)
-        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-        if not file.exists() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
-            file.write_text(body, encoding="utf-8", newline="\n")
-            changed.append(file.name)
-        outputs.append((file, body))
+    manifest_path=output/"분할.json"
+    try: manifest=json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError,ValueError): manifest={}
+    for topic,entries in sorted(records.items()):
+        if not entries: continue
+        base=safe_name(topic); limit=250_000
+        sizes={}; counts={}
+        # Measure the entries that already have a fixed assignment before placing new videos.
+        for entry in entries:
+            part=manifest.get(entry[0]["id"])
+            if isinstance(part,int) and part>0:
+                sizes[part]=sizes.get(part,0)+len(entry[2].encode("utf-8")); counts[part]=counts.get(part,0)+1
+        for entry in entries:
+            vid=entry[0]["id"]; part=manifest.get(vid)
+            if not isinstance(part,int) or part<1:
+                chunk_size=len(entry[2].encode("utf-8"))
+                part=next((candidate for candidate in sorted(sizes) if sizes[candidate]+chunk_size<=limit),max(sizes,default=0)+1)
+                manifest[vid]=part; sizes[part]=sizes.get(part,0)+chunk_size; counts[part]=counts.get(part,0)+1
+        for part in sorted(set(manifest[e[0]["id"]] for e in entries)):
+            selected=[e for e in entries if manifest[e[0]["id"]]==part]
+            file=output/f"{base}{'' if part==1 else f' {part}'}.md"
+            body=f"# {topic}{'' if part==1 else f' {part}'}\n\n영상 수: {len(selected)}\n\n"+"\n---\n\n".join(e[2] for e in selected)
+            digest=hashlib.sha256(body.encode("utf-8")).hexdigest()
+            if not file.exists() or hashlib.sha256(file.read_bytes()).hexdigest()!=digest:
+                file.write_text(body,encoding="utf-8",newline="\n"); changed.append(file.name)
+            outputs.append((file,body))
+    manifest_path.write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n",encoding="utf-8",newline="\n")
     for video, info, rendered, source in long_records:
         file = output / f"긴 영상 - {safe_name(info.get('title') or video.get('title') or video['id'])} {video['id']}.md"
         body = f"# 긴 영상\n\n{rendered}"
@@ -267,6 +334,8 @@ def cmd_build(name: str) -> int:
             file.write_text(body, encoding="utf-8", newline="\n")
             changed.append(file.name)
         outputs.append((file, body))
+    if len(outputs)>40:
+        raise RuntimeError(f"묶음이 {len(outputs)}개입니다. 노트북 소스 40개 제한을 넘겨 멈춥니다.")
     active_names = [file.name for file, _ in outputs]
     (output / "묶음.json").write_text(json.dumps(active_names, ensure_ascii=False, indent=2), encoding="utf-8")
     uploaded = json.loads((output / "올림.json").read_text(encoding="utf-8")) if (output / "올림.json").exists() else {}
@@ -289,6 +358,351 @@ def cmd_build(name: str) -> int:
     for file, body in outputs:
         print(f"{file.name}\t{len(re.findall(r'\b[\w가-힣]+\b', body))} 낱말")
     return 0
+
+
+def normalize_quote(text: str) -> str:
+    text = re.sub(r"(?i)\bmore_horiz\b|\barrow_upward\b|\[자막 의심\]", "", text)
+    return re.sub(r"[^\w가-힣]+", "", text).casefold()
+
+
+def _quote_fragments(quote: str) -> list[str]:
+    return [part.strip() for part in re.split(r"\.{3,}|…", quote) if normalize_quote(part)]
+
+
+def _timestamp_seconds(value: str) -> int:
+    parts = [int(part) for part in value.split(":")]
+    return parts[-1] + parts[-2] * 60 + (parts[-3] * 3600 if len(parts) == 3 else 0)
+
+
+def _answer_timestamps(answer: str, quote: str) -> list[str]:
+    """인용 앞의 시간 목록과 뒤 괄호 안의 시각을 모두 읽는다."""
+    position = answer.find(quote)
+    if position < 0:
+        position = 0
+    before = answer[max(0, position - 180):position]
+    after = answer[position + len(quote):position + len(quote) + 220]
+    pattern = re.compile(r"\[(\d{1,2}:\d{2}(?::\d{2})?)\]|(?<!\d)(\d{1,2}:\d{2}(?::\d{2})?)(?!\d)")
+    # Keep all timestamps in the closest preceding citation-like line/list item.
+    preceding=[]
+    for line in reversed(before.splitlines()[-4:]):
+        found=list(pattern.finditer(line))
+        if found:
+            preceding=found
+            break
+    # Parenthesized video title / time is the common suffix citation shape.
+    suffix = re.search(r"[（(][^）)]{0,140}(?:,|·|—)\s*(?:\[)?(\d{1,2}:\d{2}(?::\d{2})?)(?:\])?[^）)]*[）)]", after)
+    if suffix:
+        return [suffix.group(1)]
+    if preceding:
+        return [match.group(1) or match.group(2) for match in preceding]
+    return [m.group(1) or m.group(2) for m in pattern.finditer(after[:100])]
+
+
+def _title_from_line(line: str, titles: list[str]) -> str | None:
+    """끝이 잘리거나 괄호 모양이 바뀐 제목도 같은 영상으로 본다."""
+    key = normalize_quote(line)
+    if len(key) < 6:
+        return None
+    hits = [title for title in titles if (known := normalize_quote(title)) and len(known) >= 6 and (key in known or known in key)]
+    return max(hits, key=lambda title: len(normalize_quote(title))) if hits else None
+
+
+def _cited_video_title(answer: str, quote: str, titles: list[str], subtitles: list[str] | None = None) -> str | None:
+    """인용 가까이에 적힌 영상 제목(또는 소제목)을 찾는다."""
+    position = answer.find(quote)
+    if position < 0:
+        return None
+    before = answer[max(0, position - 300):position]
+    after = answer[position + len(quote):position + len(quote) + 220]
+    labels=titles+(subtitles or [])
+    # A title and timestamp immediately after the quote are the clearest citation.
+    citation = re.match(r"\s*[”\"」』]?\s*[（(]([^）)]{1,180})[）)]", after, flags=re.S)
+    if citation:
+        label=citation.group(1)
+        mentioned=[title for title in labels if title.casefold() in label.casefold()]
+        if mentioned:
+            return max(mentioned,key=len)
+    heading_context=answer[:position]
+    labelled=list(re.finditer(r"(?m)^[\s*-]*영상 제목\s*[:：]\s*(.+)$",heading_context))
+    if labelled:
+        named=_title_from_line(re.sub(r"\[\d+\]\s*$","",labelled[-1].group(1).strip()),titles)
+        if named:
+            return named
+    markers=list(re.finditer(r"(?<!\d)\d{1,2}[.)]\s*(?:영상:\s*)?",heading_context))
+    for index in range(len(markers)-1,-1,-1):
+        marker=markers[index]
+        end=markers[index+1].start() if index+1<len(markers) else min(len(answer),marker.end()+240)
+        heading=answer[marker.end():min(end,marker.end()+240)]
+        named=_title_from_line(re.sub(r"\[\d+\]\s*$","",heading.split("\n",1)[0]),titles)
+        if named:
+            return named
+        mentioned=[title for title in labels if title.casefold() in heading.casefold()]
+        if mentioned:
+            return max(mentioned,key=len)
+        ranked=sorted(((difflib.SequenceMatcher(None,normalize_quote(heading),normalize_quote(title)).ratio(),title) for title in labels),reverse=True)
+        if ranked and ranked[0][0]>=.70:
+            return ranked[0][1]
+    mentioned=[title for title in titles if title.casefold() in answer.casefold()]
+    if len(mentioned)==1:
+        return mentioned[0]
+    local_mentions=[label for label in labels if label.casefold() in before.casefold()]
+    return max(local_mentions,key=len) if local_mentions and not mentioned else None
+
+
+def _time_matches(cited: list[str], actual: str | None, heading: str | None, segments: list[dict]) -> str:
+    """그 말이 든 구간(앞뒤 30초)이나 그 구간의 소제목 시각을 대면 맞음."""
+    if not cited or not actual:
+        return "모름"
+    start = _timestamp_seconds(actual)
+    end = min((_timestamp_seconds(seg["time"]) for seg in segments if seg.get("time") and _timestamp_seconds(seg["time"]) > start), default=start + 90)
+    given = [_timestamp_seconds(value) for value in cited]
+    if any(start - 30 <= value < end + 30 for value in given) or (heading and _timestamp_seconds(heading) in given):
+        return "맞음"
+    return "틀림"
+
+
+def transcript_quote_checks(answer: str, videos: list[dict], bundle_dir: Path | None = None) -> list[dict]:
+    """인용이 걸친 시각·소제목도 이어 붙인 대본에서 찾아 위치로 견준다."""
+    quotes = re.findall(r'[“"「『](.+?)[”"」』]', answer, flags=re.S)
+    sources = []
+    bundled = {}
+    if bundle_dir and bundle_dir.is_dir():
+        bundle_texts=[(path,path.read_text(encoding="utf-8",errors="replace")) for path in bundle_dir.glob("*.md")]
+        for video in videos:
+            marker=f"watch?v={video['id']}"
+            for path,body in bundle_texts:
+                pos=body.find(marker)
+                if pos<0: continue
+                start=body.rfind("\n## ",0,pos)
+                if start<0: start=0
+                # 긴 영상은 대본 안의 큰 소제목도 "## " 라, 다음 줄이 채널인 곳만 새 영상으로 본다.
+                following=re.compile(r"\n(?:---\n|## [^\n]*\n- 채널:)").search(body,pos)
+                section=body[start:following.start() if following else len(body)]
+                # 길잡이에도 모든 URL이 있으므로, 실제 대본 섹션만 고른다.
+                if "- 대본:" not in section:
+                    continue
+                bundled[video["id"]]=(section,path.name)
+                break
+    stamp_re = re.compile(r"^\s*\[(\d{1,3}:\d{2}(?::\d{2})?)(?:\s*·\s*영상:\s*[^\]]+)?\]\s*(.*)$")
+    heading_re = re.compile(r"^\s*#{1,6}\s*(\d{1,3}:\d{2}(?::\d{2})?)\s*(.*)$")
+    subtitle_re = re.compile(r"^\s*#{1,6}\s+(.+?)\s*$")
+    for video in videos:
+        info, folder = metadata(video)
+        seconds=duration_seconds(info,video)
+        file=folder/"screen.txt" if _screen_transcript_complete(folder/"screen.txt",seconds) else folder/"auto.txt"
+        bundle_raw=bundled.get(video["id"],(None,None))[0]
+        if not bundle_raw and not file.is_file():
+            continue
+        raw = bundle_raw or file.read_text(encoding="utf-8", errors="replace")
+        raw = re.sub(r"^자막 출처:.*\n", "", raw, count=1)
+        lines = raw.splitlines()
+        title = info.get("title") or video.get("title") or video["id"]
+        url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={video['id']}"
+        marks=[]; current_time=None; current_subtitle=None; subtitle_time=None; current_lines=[]
+        def flush():
+            if current_lines:
+                marks.append({"time": current_time, "subtitle": current_subtitle, "subtitle_time": subtitle_time, "text": "\n".join(current_lines)})
+        for line in lines:
+            stamp=stamp_re.match(line); heading=heading_re.match(line); m=stamp or heading
+            if m:
+                flush(); current_time=m.group(1); current_lines=[]
+                if heading:
+                    subtitle_text=re.sub(r"\s*·\s*영상:\s*.*$","",m.group(2)).strip()
+                    current_subtitle=subtitle_text or None
+                if heading: subtitle_time=current_time
+                content=(re.sub(r"\s*·\s*영상:\s*.*$","",m.group(2)) if heading else m.group(2)).strip()
+                if content and not heading: current_lines.append(content)
+            elif subtitle_re.match(line):
+                flush(); current_subtitle=subtitle_re.match(line).group(1); current_lines=[]
+            elif line.strip() and not line.lstrip().startswith("-"):
+                current_lines.append(line.strip())
+        flush()
+        sources.append((title,video["id"],url,marks))
+    # 일부 긴 영상은 묶음에는 있지만 재생목록 화면에서 읽힌 99편 목록에는 없을 수 있다.
+    known_ids={row[1] for row in sources}
+    for path,body in (bundle_texts if bundle_dir and bundle_dir.is_dir() else []):
+        for section in re.split(r"(?m)(?=^## [^\n]*\n- 채널:)",body):
+            if "- 대본:" not in section:
+                continue
+            url_match=re.search(r"(?m)^- 주소: (https?://\S+)",section)
+            if not url_match: continue
+            url=url_match.group(1); vid_match=re.search(r"[?&]v=([\w-]+)",url)
+            if not vid_match or vid_match.group(1) in known_ids: continue
+            vid=vid_match.group(1); title_match=re.match(r"^## ([^\r\n]+)",section)
+            title=title_match.group(1).strip() if title_match else vid
+            marks=[]; current_time=None; current_subtitle=None; subtitle_time=None; current_lines=[]
+            def flush_bundle():
+                if current_lines:
+                    marks.append({"time":current_time,"subtitle":current_subtitle,"subtitle_time":subtitle_time,"text":"\n".join(current_lines)})
+            for line in section.splitlines():
+                stamp=stamp_re.match(line); heading=heading_re.match(line); m=stamp or heading
+                if m:
+                    flush_bundle(); current_time=m.group(1); current_lines=[]
+                    if heading:
+                        subtitle_text=re.sub(r"\s*·\s*영상:\s*.*$","",m.group(2)).strip()
+                        current_subtitle=subtitle_text or None; subtitle_time=current_time
+                    content=(re.sub(r"\s*·\s*영상:\s*.*$","",m.group(2)) if heading else m.group(2)).strip()
+                    if content and not heading: current_lines.append(content)
+                elif subtitle_re.match(line):
+                    flush_bundle(); current_subtitle=subtitle_re.match(line).group(1); current_lines=[]
+                elif line.strip() and not line.lstrip().startswith("-"):
+                    current_lines.append(line.strip())
+            flush_bundle()
+            sources.append((title,vid,url,marks)); known_ids.add(vid)
+    # 각 영상의 정규화된 한 줄 본문과 문자 위치별 가장 가까운 시각을 만든다.
+    indexed=[]
+    for title,vid,url,segments in sources:
+        chars=[]; times=[]; subtitles=[]
+        for seg in segments:
+            raw=seg["text"]
+            for ch in raw:
+                normalized=normalize_quote(ch)
+                if not normalized: continue
+                for item in normalized:
+                    chars.append(item); times.append(seg.get("time")); subtitles.append(seg.get("subtitle"))
+        indexed.append((title,vid,url,"".join(chars),times,subtitles,segments))
+    results=[]
+    # 낱말 하나나 영상 제목에 친 따옴표는 대본에서 옮긴 말이 아니다.
+    title_keys={normalize_quote(row[0]) for row in sources}
+    # 짧아도 문장으로 끝나면(마침표 따위) 옮긴 말로 본다.
+    quotes=[q for q in quotes if (len(normalize_quote(q))>=10 or re.search(r'[.?!]\s*$',q)) and not any(normalize_quote(q) in key for key in title_keys)]
+    for quote in quotes:
+        fragments = _quote_fragments(quote); needles = [normalize_quote(part) for part in fragments]
+        match=None; best=(0,None,None)
+        cited_times=_answer_timestamps(answer,quote)
+        quote_position=answer.find(quote)
+        context=answer[max(0,quote_position-2400):quote_position+len(quote)+220]
+        cited_title=_cited_video_title(answer,quote,list(dict.fromkeys(row[0] for row in sources)),list(dict.fromkeys(seg.get("subtitle") for row in sources for seg in row[3] if seg.get("subtitle"))))
+        for title,vid,url,joined,times,subtitles,segments in indexed:
+            found=bool(needles) and all(needle in joined for needle in needles)
+            if found:
+                pos=joined.find(needles[0])
+                tm=times[pos] if pos < len(times) else None
+                subtitle=subtitles[pos] if pos < len(subtitles) else None
+                segment=next((seg for seg in segments if seg.get("time")==tm and seg.get("subtitle")==subtitle),{})
+                title_key=title.casefold(); cited_key=(cited_title or "").casefold()
+                video_match="모름" if not cited_title else "맞음" if cited_key in title_key or title_key in cited_key else "소제목" if subtitle and cited_key==subtitle.casefold() else "틀림"
+                time_match=_time_matches(cited_times,tm,segment.get("subtitle_time"),segments)
+                match={"quote":quote,"status":"있음","similarity":1.0,"video_match":video_match,"cited_video_title":cited_title,"timestamp_match":time_match,
+                    "answer_timestamps":cited_times,"answer_timestamp":cited_times,"video_title":title,"subtitle":subtitle,"video_id":vid,"timestamp":tm,"youtube_url":url}
+                break
+            for needle in needles:
+                if not needle: continue
+                width=max(6,len(needle)//4)
+                for anchor in dict.fromkeys((0,len(needle)//2,max(0,len(needle)-width))):
+                    piece=needle[anchor:anchor+width]
+                    start_at=joined.find(piece)
+                    while piece and start_at>=0:
+                        start=max(0,start_at-anchor)
+                        candidate=joined[start:start+len(needle)]
+                        ratio=difflib.SequenceMatcher(None,needle,candidate,autojunk=False).ratio()
+                        if ratio>best[0]: best=(ratio,(title,vid,url),start)
+                        start_at=joined.find(piece,start_at+1)
+        if match is None and best[0]>=.62:
+            title,vid,url=best[1]; pos=best[2]
+            row=next((item for item in indexed if item[0]==title and item[1]==vid),None)
+            segments=row[6] if row else []
+            tm=row[4][pos] if row and pos<len(row[4]) else None
+            sub=row[5][pos] if row and pos<len(row[5]) else None
+            title_key=title.casefold(); cited_key=(cited_title or "").casefold()
+            video_match="모름" if not cited_title else "맞음" if cited_key in title_key or title_key in cited_key else "소제목" if sub and cited_key==sub.casefold() else "틀림"
+            match={"quote":quote,"status":"비슷함","similarity":round(best[0],3),"video_match":video_match,"cited_video_title":cited_title,
+                    "timestamp_match":_time_matches(cited_times,tm,next((seg.get("subtitle_time") for seg in segments if seg.get("time")==tm and seg.get("subtitle")==sub),None),segments),
+                    "answer_timestamps":cited_times,"answer_timestamp":cited_times,"video_title":title,"subtitle":sub,"video_id":vid,"timestamp":tm,"youtube_url":url,
+                    "difference":segments[0].get("text") if segments else None}
+        elif match is None:
+            match={"quote":quote,"status":"없음","similarity":round(best[0],3),"video_match":"모름","cited_video_title":cited_title,"timestamp_match":"모름" if not cited_times else "틀림",
+                    "answer_timestamps":cited_times,"answer_timestamp":cited_times,"video_title":None,"timestamp":None,"youtube_url":None}
+        results.append(match)
+    return results
+
+
+def cmd_ask(name: str, question_files: list[Path], result_dir: Path | None = None) -> int:
+    item, videos = playlist(name)
+    expanded=[]
+    for source in question_files:
+        content=source.read_text(encoding="utf-8-sig")
+        try: payload=json.loads(content)
+        except json.JSONDecodeError: payload=None
+        if isinstance(payload,list):
+            for index,row in enumerate(payload,1):
+                if not isinstance(row,dict): continue
+                question=row.get("물음")
+                if isinstance(question,str) and question.strip():
+                    stem=str(row.get("이름") or f"{source.stem}-{index}").strip()
+                    expanded.append((stem,question))
+        else:
+            expanded.append((source.stem,content))
+    if not expanded: raise RuntimeError("물음 JSON 에서 실행할 물음을 찾지 못했습니다.")
+    root = (result_dir.resolve() if result_dir else out_dir(item["name"]) / "답" / datetime.now().strftime("%Y%m%d-%H%M%S"))
+    root.mkdir(parents=True, exist_ok=True)
+    occupied=[root/f"{stem}.{suffix}" for stem,_ in expanded for suffix in ("md","json") if (root/f"{stem}.{suffix}").exists()]
+    if occupied: raise RuntimeError("답 파일이 이미 있어 덮어쓰지 않습니다: "+", ".join(p.name for p in occupied))
+    ask_script = SKILL_DIR.parent / "util-notebooklm" / "nb_ask.py"
+    # 도구가 보낸 물음만 다음 물음 때 치운다. 결과 폴더가 달라도 알아보게 노트북 폴더에 적어 둔다.
+    ledger = out_dir(item["name"]) / "보낸물음"
+    ledger.mkdir(parents=True, exist_ok=True)
+    targets=[]
+    for index,(stem,question) in enumerate(expanded,1):
+        print(f"{stem}: 질문 {index}/{len(expanded)} 실행 중",flush=True)
+        dest=root/f"_question-{index}.txt"
+        dest.write_text(question,encoding="utf-8",newline="\n")
+        owned=sorted(ledger.glob("*.txt"))
+        (ledger/f"{hashlib.sha256(question.encode('utf-8')).hexdigest()[:16]}.txt").write_text(question,encoding="utf-8",newline="\n")
+        run=None
+        # 앞 실행이 끊겼어도 같은 물음의 답을 받아 두었으면 다시 묻지 않고 그것을 쓴다.
+        kept=root/f"_run-{index}"/f"_question-{index}.json"
+        have_answer=kept.is_file() and kept.with_suffix(".md").is_file() and json.loads(kept.read_text(encoding="utf-8")).get("question","").strip()==question.strip()
+        if kept.parent.exists() and not have_answer:
+            kept.parent.rename(root/f"앞-실행-{index}-{datetime.now().strftime('%H%M%S%f')}")
+        for attempt in range(0 if have_answer else 2):
+            command=[sys.executable,str(ask_script),"--title",f"유튜브 {item['name']}","--account-env","UTIL_NOTEBOOKLM__ACCOUNT"]
+            for prior in owned: command.extend(["--owned-question-file",str(prior)])
+            command.extend(["--question-file",str(dest),"--out",str(root/f"_run-{index}")])
+            run=subprocess.run(command,capture_output=True,text=True,encoding="utf-8",errors="replace")
+            if run.returncode==0: break
+            reason=(run.stderr or run.stdout or f"종료 코드 {run.returncode}").strip()
+            if attempt == 0: print(f"{stem}: 답을 못 받은 까닭: {reason}\n한 번 더 시도합니다.",flush=True)
+        if run is not None and run.returncode:
+            print(f"{stem}: 답을 받지 못했습니다. 마지막 오류: {reason}",file=sys.stderr); continue
+        raw=json.loads((root/f"_run-{index}"/f"_question-{index}.json").read_text(encoding="utf-8"))
+        checks=transcript_quote_checks(raw["answer"],videos,out_dir(item["name"]))
+        raw["transcript_checks"]=checks
+        (root/f"{stem}.json").write_text(json.dumps(raw,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+        md=(root/f"_run-{index}"/f"_question-{index}.md").read_text(encoding="utf-8")
+        md=re.sub(r"^# 물음 \d+", f"# {stem}", md, count=1, flags=re.M)
+        if checks:
+            found=sum(row.get("status") in {"있음","비슷함"} for row in checks)
+            wrong_video=sum(row.get("video_match")=="틀림" for row in checks)
+            wrong_time=sum(row.get("timestamp_match")=="틀림" for row in checks)
+            correct_titles=sum(row.get("video_match")=="맞음" for row in checks)
+            md += (f"\n## 대본과 견주기\n\n옮긴 말 {len(checks)}개 · 대본에 있음 {found} · 다른 영상 {wrong_video} · "
+                   f"시각 틀림 {wrong_time} · 바른 제목으로 댄 영상 {correct_titles}\n")
+            bad=[row for row in checks if row.get("video_match")=="틀림" or row.get("timestamp_match")=="틀림"]
+            if bad:
+                md += "\n### 잘못된 줄\n"
+                for row in bad:
+                    cited=row.get("cited_video_title") or "답의 제목을 못 읽음"
+                    real=row.get("video_title") or "대본에서 못 찾음"
+                    link=row.get("youtube_url") or ""
+                    if link and row.get("timestamp"):
+                        sec=_timestamp_seconds(row["timestamp"]); link=f"{link}&t={sec}"
+                    md += f"- {cited} → {real} ({link})\n"
+            md += "\n### 전체 줄\n"
+            for row in checks:
+                time_text=row.get("timestamp") or "시각 없음"
+                link=(row.get("youtube_url") or "")
+                if link and row.get("timestamp"):
+                    parts=[int(x) for x in row["timestamp"].split(":")]
+                    sec=parts[-1]+parts[-2]*60+(parts[-3]*3600 if len(parts)==3 else 0)
+                    link=f"{link}&t={sec}s"
+                md+=f"- {row['status']} · 영상 {row['video_match']} · 시각 {row.get('timestamp_match','확인 안 됨')} · {row.get('video_title') or '영상 없음'} · 답 시각 {row.get('answer_timestamp') or '없음'} · 대본 시각 {time_text} · {link} — {row['quote']}\n"
+        (root/f"{stem}.md").write_text(md,encoding="utf-8",newline="\n")
+        targets.extend([stem+".md",stem+".json"])
+        # 답을 옮겨 적은 것만 치운다. 못 옮긴 것은 남겨 둔다.
+        shutil.rmtree(root/f"_run-{index}"); dest.unlink()
+    print(f"결과: {root} · 받은 {len(targets)//2}/{len(expanded)}개 물음")
+    return 0 if len(targets)==2*len(expanded) else 1
 
 
 def _upload_record(value, filename: str) -> dict | None:
@@ -483,8 +897,10 @@ def main(argv: list[str] | None = None) -> int:
     for command in ("fetch", "build", "status", "upload"):
         child = sub.add_parser(command)
         child.add_argument("playlist")
+    ask_parser=sub.add_parser("ask"); ask_parser.add_argument("playlist"); ask_parser.add_argument("--question-file",action="append",required=True,type=Path); ask_parser.add_argument("--out",type=Path,help="결과 폴더(생략하면 재생목록 노트북 아래 날짜 폴더)")
     args = parser.parse_args(argv)
     try:
+        if args.command == "ask": return cmd_ask(args.playlist,args.question_file,args.out)
         return {"fetch": cmd_fetch, "build": cmd_build, "status": cmd_status, "upload": cmd_upload}[args.command](args.playlist)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"멈춤: {exc}", file=sys.stderr)

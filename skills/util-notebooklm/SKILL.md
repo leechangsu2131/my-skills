@@ -37,6 +37,7 @@ metadata:
 | `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] [--create] <파일…>` | 계정이 일치하는 CDP 연결의 새 백그라운드 탭에서 같은 이름의 노트북에 파일을 더한다(`--create` 가 있을 때만 없을 때 새로 만듦, 같은 이름이 둘 이상이면 멈춤). 파일 이름이 이미 있으면 중복 업로드를 막는다. | 입력 파일만 |
 | `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --delete-source <정확한 소스 이름>` | 그 이름이 목록에 정확히 하나 있을 때만 지우고, 목록에서 사라졌는지 확인한다. 이름이 없으면 이미 지운 것으로 성공 처리하고, 둘 이상이면 멈춘다. | 없음 |
 | `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --check [--expect-sources N]` | 계정·노트북·소스 개수(`--expect-sources` 를 주면 일치 여부)·공유 제한됨을 읽기만 확인 | 없음 |
+| `python nb_ask.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT --question-file <물음.txt> [--question-file …] --out <폴더>` | 계정·제목을 확인한 뒤 물음마다 빈 대화에서 묻고 답·인용 출처를 JSON·md 로 저장. 화면에 새 대화 단추가 없어 `--owned-question-file` 로 알려 준 이 도구의 물음만 치우며, 다른 대화가 있으면 멈춤 | 지정 폴더 |
 
 - 저장 위치는 모두 데이터 폴더 `내 문서\my-skills-data\util-notebooklm\` 아래다. `--out` 으로 바꿀 수 있다. 다만 `find`·`pages` 의 `--out` 은 **파일 경로**, `prep`·`split` 의 `--out` 은 **폴더**다.
 - `nb add` 의 주소는 `https://notebooklm.google.com/` 으로 시작해야 한다.
@@ -62,6 +63,8 @@ metadata:
 - 지도서·교재는 저작물이다. 노트북을 공개로 공유하지 않는다.
 - Gemini 의 인용은 맞는 경우가 많지만(2026-11-22 시험 3/3 정확), 판단에 쓰기 전에 잘라 낸 원문 쪽으로 확인한다.
 - `nb_upload.py` 는 공개 API 가 아니라 기존 로그인 CDP 연결의 새 백그라운드 탭과 DOM 을 쓴다. 계정 주소는 중앙 `.env` 의 `UTIL_NOTEBOOKLM__ACCOUNT` 에 두며, 값이 없을 때만 실행 인자 `--account` 로 받는다. 계정이 일치하지 않거나 공유가 `제한됨`이 아니면 멈춘다. 실제 노트북에서는 `--check` 로 읽기 확인만 할 수 있다.
+- `nb_ask.py` 도 같은 계정 확인·새 백그라운드 탭·정확한 노트북 찾기를 쓴다. 물음 전체를 다시 읽어 확인한 뒤 보내고, 진행 표시와 보내기 단추를 함께 보며 답이 멈춘 것을 확인한다. 한도·오류 문구는 저장하지 않고, 인용 원문을 못 읽으면 `읽을 수 없음`으로 남긴다.
+- 실제 화면에서는 입력칸 `textarea.query-box-input`, 질문·답의 `.message-text-content`, 번호 인용 `button.citation-marker`를 확인한다. 답을 뽑을 때 문단·목록 줄을 살리고 인용 단추 숫자는 `[1]`로 바꾸며 아이콘 글자는 뺀다. 이미 저장된 물음의 글은 새 대화를 안전하게 비울 수 있는지 확인할 때만 쓴다 (→ ISSUE-006).
 - 올리기 전에는 대상 노트북 공유가 `제한됨`인지 확인한다. 같은 이름의 소스는 중복 업로드하지 않는다. `--delete-source` 는 정확한 이름이 하나일 때만 지우고, 카드 ID나 본문 미리보기로 대상을 고르지 않는다.
 
 ## 문서

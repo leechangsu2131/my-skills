@@ -15,6 +15,7 @@ import json
 import os
 import re
 import tempfile
+import shutil
 import subprocess
 import sys
 import time
@@ -65,7 +66,7 @@ def preserve_broken(path: Path) -> None:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     broken = path.with_name(f"{path.name}.broken-{stamp}")
     try:
-        os.replace(path, broken)
+        shutil.copy2(path, broken)   # 옮기면 바로 뒤 저장이 실패했을 때 '처음'으로 보인다
     except OSError as exc:
         raise OSError(f"깨진 상태 파일을 보존하지 못함: {path}") from exc
 

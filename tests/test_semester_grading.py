@@ -3,6 +3,8 @@ import argparse
 import pathlib
 import sys
 
+import pytest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "skills" / "classmanage-semester-grading" / "scripts"))
 
 import check  # noqa: E402
@@ -453,3 +455,78 @@ def test_record_with_a_name_outside_roster_counts_as_shared():
     term, _, unmatched = collect.collect_records(Sb(), roster, "2026-08-01", "2026-12-31", "2026-03-01")
     assert unmatched == 0 and set(term) == {"가나다"}
     assert {r["text"] for r in term["가나다"] if r["shared"]} == {"전출", "목록"}
+
+
+def _fake_neis_chrome(monkeypatch, tmp_path, pages, link=None, loads=True):
+    """open_own_tab 시험용 가짜 9222 Chrome. 만든 탭 주소와 닫은 탭을 돌려준다."""
+    import common as c
+    made, closed, tabs = [], [], list(pages)
+
+    class FakeTab:
+        def __init__(self, target, probe=None):
+            self.id = target["id"]
+
+        def js(self, body, timeout_ms=0):
+            return link if "menuBtn" in body else loads
+
+        def close(self):
+            pass
+
+    def browser_cmd(method, params):
+        if method == "Target.createTarget":
+            made.append(params["url"])
+            tabs.append({"type": "page", "id": "new-tab", "url": params["url"]})
+            return {"targetId": "new-tab"}
+        closed.append(params["targetId"])
+        return {}
+
+    monkeypatch.setattr(c, "data_dir", lambda skill: tmp_path)
+    monkeypatch.setattr(neis_grading, "targets", lambda: list(tabs))
+    monkeypatch.setattr(neis_grading, "Tab", FakeTab)
+    monkeypatch.setattr(neis_grading, "browser_cmd", browser_cmd)
+    monkeypatch.setattr(neis_grading.time, "sleep", lambda s: None)
+    return made, closed
+
+
+PORTAL = {"type": "page", "id": "portal", "url": "https://gbe.eduptl.kr/bpm_lgn_lg00_001.do"}
+ASSIGN = {"type": "page", "id": "assign", "url": "https://assign-gbe.neis.go.kr/jsp/main.jsp"}
+
+
+def test_open_own_tab_uses_portal_link_first(monkeypatch, tmp_path):
+    made, closed = _fake_neis_chrome(monkeypatch, tmp_path, [PORTAL], link="https://gbe.neis.go.kr/cmc_fcm_sso")
+    assert neis_grading.open_own_tab().id == "new-tab"
+    assert made == ["https://gbe.neis.go.kr/cmc_fcm_sso"] and closed == []
+
+
+def test_open_own_tab_opens_neis_address_when_portal_has_no_link(monkeypatch, tmp_path):
+    made, closed = _fake_neis_chrome(monkeypatch, tmp_path, [PORTAL])
+    assert neis_grading.open_own_tab().id == "new-tab"
+    assert made == [neis_grading.NEIS_DIRECT] and closed == []
+    assert (tmp_path / neis_grading.TAB_FILE).read_text() == "new-tab"
+
+
+def test_open_own_tab_does_not_borrow_assign_neis_address(monkeypatch, tmp_path):
+    made, _ = _fake_neis_chrome(monkeypatch, tmp_path, [PORTAL, ASSIGN])
+    neis_grading.open_own_tab()
+    assert made == [neis_grading.NEIS_DIRECT]
+
+
+def test_open_own_tab_without_portal_or_neis_tab_opens_nothing(monkeypatch, tmp_path):
+    made, _ = _fake_neis_chrome(monkeypatch, tmp_path, [ASSIGN])
+    with pytest.raises(SystemExit, match="업무포털 첫 화면의 나이스 링크도"):
+        neis_grading.open_own_tab()
+    assert made == []
+
+
+def test_open_own_tab_closes_direct_tab_that_never_loads(monkeypatch, tmp_path):
+    _, closed = _fake_neis_chrome(monkeypatch, tmp_path, [PORTAL], loads=False)
+    with pytest.raises(SystemExit, match="나이스가 열리지 않았습니다"):
+        neis_grading.open_own_tab()
+    assert closed == ["new-tab"]
+    assert not (tmp_path / neis_grading.TAB_FILE).exists()
+
+
+def test_own_tab_id_ignores_saved_assign_tab(monkeypatch, tmp_path):
+    _fake_neis_chrome(monkeypatch, tmp_path, [ASSIGN])
+    (tmp_path / neis_grading.TAB_FILE).write_text("assign")
+    assert neis_grading.own_tab_id() is None

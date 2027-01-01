@@ -389,12 +389,6 @@ def cmd_upload(name: str) -> int:
             record = {"hash": digest, "source_name": target_name, "delete_names": old_names}
 
         target_count = sum(1 for source in existing_names if source.strip() == target_name)
-        legacy_count = sum(1 for source in existing_names if source.strip() == path.name)
-        if (target_count == 1 and legacy_count == 1 and prior
-                and prior["hash"] == digest and prior["source_name"] == target_name
-                and not record["delete_names"] and path.name != target_name):
-            # 기록에는 해시 이름만 남았어도, 중단된 교체의 원본 이름 소스가 남을 수 있다.
-            record["delete_names"] = [path.name]
         if target_count == 1 and prior and prior["hash"] == digest and prior["source_name"] == target_name and not record["delete_names"]:
             continue
         if target_count > 1:

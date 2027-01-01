@@ -5228,7 +5228,8 @@ class TextScanner(QObject):
                 pass
         key = (hwnd, tool)
         now = time.monotonic()
-        if now - self._allow_log_last.get(key, 0.0) < 600:
+        last = self._allow_log_last.get(key)
+        if last is not None and now - last < 600:
             return
         self._allow_log_last[key] = now
         title = win32gui.GetWindowText(hwnd) or f"창 {hwnd}"
@@ -24420,7 +24421,7 @@ class Manager(QMainWindow):
             started = time.monotonic()
             if not append_to_input(hwnd, hit[0], text):
                 return False, "입력칸에 들어간 것을 확인 못 함"
-            user_touched_during_put = user_idle_seconds() < time.monotonic() - started
+            user_touched_during_put = user_idle_seconds() <= time.monotonic() - started
             after = read_input_draft(hwnd)
             if before is None or after is None:
                 put_only = "입력칸을 읽지 못해 넣기만 했습니다 — 보고 보내세요"

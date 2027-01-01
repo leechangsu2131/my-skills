@@ -348,6 +348,7 @@ def test_missing_menu_account_skips_only_automatic_candidate(tmp_path, monkeypat
         def close(self, _hwnd): pass
 
     native = Managed()
+    monkeypatch.setattr(c, "comet_profiles", lambda: [{"folder": "Default", "base": "changsu"}])
     monkeypatch.setattr(c, "refresh_accounts", lambda *_a, **_k: [aliases[1]])
     runs = []
     def fake_run(*_a, **kwargs):
@@ -448,6 +449,7 @@ def test_ask_account_restores_original_and_persists_no_email(tmp_path, monkeypat
         def close(self, _hwnd): pass
 
     native = Managed()
+    monkeypatch.setattr(c, "comet_profiles", lambda: [{"folder": "Default", "base": "changsu"}])
     monkeypatch.setattr(c, "refresh_accounts", lambda _n, _p: aliases)
     monkeypatch.setattr(c, "run", lambda *_a, **_k: "코멧: 답 저장\n대화: https://www.perplexity.ai/session/test")
     c.ask_account("짧은 질문", str(tmp_path / "answer.md"), chosen="changsu-2", native=native, state_path=path)
@@ -484,6 +486,7 @@ def test_ask_account_retries_only_explicit_limit_and_only_once(tmp_path, monkeyp
             raise c.LimitReached("사용 한도 안내: 오늘 한도")
         return "코멧: 답 저장\n대화: https://www.perplexity.ai/session/test"
     native = Managed()
+    monkeypatch.setattr(c, "comet_profiles", lambda: [{"folder": "Default", "base": "changsu"}])
     monkeypatch.setattr(c, "refresh_accounts", lambda _n, _p: aliases)
     monkeypatch.setattr(c, "run", fake_run)
     c.ask_account("짧은 질문", str(tmp_path / "answer.md"), native=native, state_path=path)
@@ -510,6 +513,7 @@ def test_timeout_does_not_retry_account(tmp_path, monkeypatch):
         def close(self, _hwnd): pass
     calls = []
     native = Managed()
+    monkeypatch.setattr(c, "comet_profiles", lambda: [{"folder": "Default", "base": "changsu"}])
     monkeypatch.setattr(c, "refresh_accounts", lambda _n, _p: aliases)
     monkeypatch.setattr(c, "run", lambda *_a, **_k: (calls.append(1), (_ for _ in ()).throw(c.CometWebError("시간 초과")))[1])
     with pytest.raises(c.CometWebError, match="시간 초과"):

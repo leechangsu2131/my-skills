@@ -197,6 +197,14 @@ def test_clock_times_are_not_video_times():
     assert parsed(text) == [(762, "ROE 표")]
 
 
+def test_labels_video_length_and_tail_words():
+    text = """## 캡처 구간 (총 28:16)
+- 시각: 12:42~13:10
+- 내용: 업체별 설비투자 표
+25:30 부근의 PER 밴드 차트"""
+    assert parsed(text) == [(762, "업체별 설비투자 표"), (1530, "PER 밴드 차트")]
+
+
 def test_same_time_keeps_longer_description():
     assert parsed("- 12:42 표\n- 12:42 업종별 ROE 표") == [(762, "업종별 ROE 표")]
 

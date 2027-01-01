@@ -35,11 +35,14 @@ TIME_RE = re.compile(
 CLOCK_BEFORE = re.compile(
     r"(?:오전|오후|새벽|아침|저녁|밤|낮|\b[AaPp]\.?[Mm]\.?"
     r"|\d{4}\s*[-./]\s*\d{1,2}\s*[-./]\s*\d{1,2}\.?(?:\s*\([월화수목금토일]\))?"
-    r"|\d{1,2}월\s*\d{1,2}일(?:\s*\([월화수목금토일]\))?)[\s,T]*$"
+    r"|\d{1,2}월\s*\d{1,2}일(?:\s*\([월화수목금토일]\))?"
+    r"|(?<![가-힣])(?:총|전체|(?:영상\s*)?길이|분량|러닝\s*타임)\s*[:：]?)[\s,T]*$"   # 영상 길이
 )
 CLOCK_AFTER = re.compile(r"^\s*(?:[AaPp]\.?[Mm]\.?(?![A-Za-z])|KST\b)")
 STARS = "★☆⭐"
-PARTICLE_RE = re.compile(r"^(?:에서는|에서|에는|에도|에|부터|까지|쯤에|쯤|경에|경|의|:)(?=\s|$)")
+PARTICLE_RE = re.compile(r"^(?:에서는|에서|에는|에도|에|부터|까지|쯤에|쯤|경에|경|부근의|부근에서|부근|지점의|지점|근처|무렵|의|:)(?=\s|$)")
+LABEL_RE = re.compile(r"^(?:캡처\s*)?(?:시각|시간|타임\s*스탬프|타임|구간|위치|내용|화면|장면|설명|대상)\s*[:：]\s*")
+ONLY_LABEL_RE = re.compile(r"(?:캡처\s*)?(?:시각|시간|타임\s*스탬프|타임|구간|위치)")
 HEADER_CELLS = {"번호", "순번", "no", "no.", "#", "중요도", "추천", "별점"}
 
 
@@ -79,7 +82,8 @@ def _clean(text: str) -> str:
     previous = None
     while previous != text:
         previous = text
-        text = text.strip(edge)
+        text = LABEL_RE.sub("", text.strip(edge))
+        text = "" if ONLY_LABEL_RE.fullmatch(text) else text
         text = PARTICLE_RE.sub("", text).strip()
         text = re.sub(r"^(?:그리고|또는|또|및)\s+", "", text)
         text = re.sub(r"[\s,]+(?:그리고|또는|또|및)$", "", text)

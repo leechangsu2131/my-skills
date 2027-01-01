@@ -1,5 +1,8 @@
 # util-chrome-profiles 이슈 로그
 
+### ISSUE-294: `_window_touched_at.get(hwnd, 0.0)` 기본값 확인 필요 (T310, 2027-01-02)
+- **상태**: 🔴 열림 (PR #372 에서 고치지 않고 보고만 남김 — `now` 가 `time.time()` 이라 부팅 직후 영향은 없으나 `None` 구분과 통일 여부 확인) — `chrome_profiles.py:17597` (`one_by_one_idle_windows`)
+
 ### ISSUE-293: Gemini 파일 추가 단추를 한 번만 찾아 보내기 전에 멈춤 (T305, 2027-01-01)
 - **상태**: 🟡 고침 — 가짜 탭 시험 통과, 실제 화면 확인은 T306 에서
 - **종류**: 화면이 덜 뜸

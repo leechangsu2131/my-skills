@@ -166,3 +166,11 @@ def test_pin_yields_to_explicit_other_name_and_opening_falls_back(tmp_path, monk
     monkeypatch.setattr(mgr, "sid", lambda key: key)
     monkeypatch.setattr(mgr, "group_of", lambda key: "투자")
     assert mgr.default_project_of(sid) == (("투자 작업", "u2"), "")
+
+
+def test_choose_project_finds_right_name_behind_chat_title():
+    """ISSUE-295: 같은 프로젝트에 대화 제목이 먼저 적혀 있어도 진짜 이름으로 찾는다."""
+    saved = {"my-skills 일 잡기 및 PR": "a", "깃허브": "a", "로그인 또는 계정 만들기": "a"}
+    assert cp.find_saved_project(saved, "깃허브") == (("깃허브", "a"), "")
+    picked, why = cp.find_saved_project({"제목": "a", "깃허브": "a", "깃 허브": "b"}, "깃허브")
+    assert picked is None and "여럿" in why   # 다른 프로젝트 둘이 같은 이름이면 그대로 여쭙는다

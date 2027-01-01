@@ -859,9 +859,21 @@ def calm_talk(tmp_path, monkeypatch):
     return folder
 
 
-def test_asked_places_use_the_whole_video_to_know_the_presenter(calm_talk, capsys):
+@pytest.mark.parametrize("scan_small", [False, True], ids=["full", "360p"])
+def test_asked_places_use_the_whole_video_to_know_the_presenter(calm_talk, capsys, scan_small):
     # 구간·시각 하나만 봐서는 발표자가 몇 번 나오는지 알 수 없다
     out = calm_talk / "장면"
+    if scan_small:  # 360p 에서 잰 배경을 1080p 장면에 대도 같아야 한다
+        cap = cv2.VideoCapture(str(calm_talk / "video" / f"{VID}.1080.mp4"))
+        small = cv2.VideoWriter(str(calm_talk / "video" / f"{VID}.360.mp4"),
+                                cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            small.write(cv2.resize(frame, (W, H), interpolation=cv2.INTER_AREA))
+        cap.release()
+        small.release()
     assert yt.main(["scenes", VID, "0:10", "0:35~0:55", "1:05~1:25", "2:20"]) == 0
     assert "슬라이드 없음: 3, 4번" in capsys.readouterr().out
     state = json.loads((out / "장면.json").read_text(encoding="utf-8"))

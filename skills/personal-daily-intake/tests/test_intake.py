@@ -763,3 +763,53 @@ def test_filling_later_record_keeps_earlier_none_line(tmp_path):
     head, tail = text.split(f"<!-- intake:{first.digest} -->")
     assert "## 보낸 곳\n- 없음 (daily 에만)\n" in head
     assert "## 보낸 곳\n- [할일] 가짜 일 하나 →" in tail and "- 없음" not in tail
+
+
+def test_vault_job_opens_no_console_window(tmp_path, monkeypatch):
+    """예약 실행(pythonw)에서 작업자 호출마다 까만 창이 뜨지 않게 (ISSUE-014)."""
+    import subprocess
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    flags = []
+
+    class R:
+        def __init__(self, out):
+            self.stdout, self.stderr = out, ""
+
+    def run(cmd, **kw):
+        flags.append(kw.get("creationflags"))
+        return R({"pick": "추천: 186 → x", "drafts": "칸", "send": "✉ 186"}[cmd[2]])
+
+    assert intake.send_vault_job(tmp_path / "a.txt", lambda w: "글", "제목", "까닭", "새 까닭", run=run) == "186"
+    assert flags == [0x08000000] * 3
+
+
+def test_gemini_first_run_reads_only_newest_chat(monkeypatch):
+    """첫 실행: 지금 있는 대화는 예전 것으로 두고 맨 위 하나만 — 지난 대화들의 마지막 말까지 끌어오지 않는다 (ISSUE-020)."""
+    import gemini_chats as g
+    read, picked = [], []
+
+    class Page:
+        stolen = 0
+
+        def __init__(self, *a):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def chats(self):
+            return [(c * 12, c) for c in "abc"]
+
+        def read(self, cid):
+            read.append(cid[0])
+            return [cid[0] + " 말"]
+
+    monkeypatch.setattr(g, "QuietGemini", Page)
+    monkeypatch.setattr(intake, "pick_talks", lambda chats, base, ask: picked.extend(c["title"] for c in chats) or [])
+    assert intake.gemini(log=lambda m: None) == 0
+    assert read == ["a"] and picked == ["a"]
+    state = json.loads((intake.data_dir(intake.SKILL) / "gemini_state.json").read_text(encoding="utf-8"))
+    assert state["b" * 12] is None and state["c" * 12] is None and state["a" * 12]

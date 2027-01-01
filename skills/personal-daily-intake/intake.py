@@ -977,9 +977,10 @@ def gemini(log=print, wait: bool = False) -> int:
         g.wait_idle(log)
     with g.QuietGemini(os.environ.get("CHROME_PROFILE", "").strip() or "Default") as page:
         listed = page.chats()
-        if not known:  # 처음: 지금 있는 것은 예전 대화로 두고 다음부터
+        first = not known
+        if first:  # 처음: 지금 있는 것은 예전 대화로 두고 다음부터 — 맨 위 하나만 읽는다(ISSUE-020)
             known = {cid: None for cid, _ in listed[1:]}
-        chats = g.fresh_chats(listed, page.read, known, log)
+        chats = g.fresh_chats(listed[:1] if first else listed, page.read, known, log)
     log(f"  제미나이 새 대화 {len(chats)}개(목록 {len(listed)}개, 앞으로 나와 되돌린 것 {page.stolen}번)")
     if not listed:
         raise RuntimeError("제미나이 최근 대화 목록을 못 읽음(로그인 풀림·화면 바뀜?)")

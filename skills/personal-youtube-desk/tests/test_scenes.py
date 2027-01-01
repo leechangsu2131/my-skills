@@ -37,6 +37,20 @@ def person(i: int):
     return frame
 
 
+def shelf_person(i: int):
+    """책장 앞의 사람 — 선과 윤곽이 많아도 그래프가 아니다."""
+    frame, books = person(i), np.random.default_rng(1)
+    for y in (110, 200):
+        for x in range(10, 620, 24):
+            width, height = int(books.integers(8, 22)), int(books.integers(40, 70))
+            color = tuple(int(v) for v in books.integers(30, 200, 3))
+            if not 200 < x < 420:
+                cv2.rectangle(frame, (x, y - height), (x + width, y), color, -1)
+        for x in (0, 440):
+            cv2.line(frame, (x, y + 1), (x + 200, y + 1), (20, 30, 40), 4)
+    return frame
+
+
 def graph(_i: int):
     frame = np.full((H, W, 3), 245, np.uint8)
     cv2.putText(frame, "ROE trend 2018-2026 (%)", (60, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (20, 20, 20), 2)
@@ -118,6 +132,12 @@ def test_person_only_is_no_graph(tmp_path):
     picks = pick(tmp_path, [(0, person)], 20)
     assert not picks[0]["graph"]
     assert abs(picks[0]["at"] - 20) < 0.5
+
+
+def test_bookshelf_person_is_no_graph_and_graph_beats_it(tmp_path):
+    assert not pick(tmp_path, [(0, shelf_person)], 20)[0]["graph"]
+    picks = pick(tmp_path, [(0, shelf_person), (26, graph), (45, shelf_person)], 20)
+    assert picks[0]["graph"] and looks_like(picks[0]["frame"], graph)
 
 
 def test_table_and_graph_are_separate_candidates_and_fade_is_skipped(tmp_path):

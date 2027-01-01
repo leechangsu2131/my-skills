@@ -256,6 +256,11 @@ def frame_score(frame) -> float:
     lines = min(length / (width * 5), 1.0)
     score = 0.5 * text + 0.5 * lines
 
+    # 그래프·표는 한 가지 바탕색이 넓다. 책장처럼 복잡한 촬영 배경은 선·윤곽이 많아도 그렇지 않다
+    histogram = np.bincount(gray.ravel(), minlength=256)
+    flat = float(np.convolve(histogram, np.ones(13), mode="same").max()) / gray.size
+    score *= min(max((flat - 0.2) / 0.3, 0.35), 1.0)
+
     # 둥근 살색 덩어리(얼굴)가 크면 말하는 사람 화면일 가능성이 크다
     ycrcb = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)
     skin = cv2.inRange(ycrcb, (40, 135, 85), (250, 180, 130))

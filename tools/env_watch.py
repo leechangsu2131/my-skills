@@ -49,11 +49,6 @@ def load(path: Path) -> dict:
             if time.monotonic() < end:
                 time.sleep(0.005 + (time.monotonic() % 0.02))
                 continue
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            try:
-                os.replace(path, path.with_name(f"{path.name}.broken-{stamp}"))
-            except OSError as exc:
-                raise OSError(f"깨진 상태 파일을 보존하지 못함: {path}") from exc
             return {"__broken__": True}
         except OSError:
             if time.monotonic() >= end:
@@ -62,13 +57,23 @@ def load(path: Path) -> dict:
             continue
         if isinstance(value, dict):
             return value
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        broken = path.with_name(f"{path.name}.broken-{stamp}")
-        try:
-            os.replace(path, broken)
-        except OSError:
-            raise OSError(f"깨진 상태 파일을 보존하지 못함: {path}")
         return {"__broken__": True}
+
+
+def preserve_broken(path: Path) -> None:
+    """깨진 상태 파일을 새 상태로 바꾸기 직전에 보관한다."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    broken = path.with_name(f"{path.name}.broken-{stamp}")
+    try:
+        os.replace(path, broken)
+    except OSError as exc:
+        raise OSError(f"깨진 상태 파일을 보존하지 못함: {path}") from exc
+
+
+def save_loaded(path: Path, st: dict, previous: dict) -> None:
+    if previous.get("__broken__"):
+        preserve_broken(path)
+    save(path, st)
 
 
 def save(path: Path, st: dict) -> None:
@@ -125,6 +130,7 @@ def watch(env: Path | None = None, st_path: Path | None = None, now: float | Non
         st = load(st_path)
     except OSError:
         return {}
+    was_broken = bool(st.get("__broken__"))
     copy = keep_copy(env)
     folder = env.parent / "_backup" / "auto"
     cur = parse(env)
@@ -149,7 +155,7 @@ def watch(env: Path | None = None, st_path: Path | None = None, now: float | Non
     older = [parse(p) for p in copies(env) if p.name < previous_name] if good_file.is_file() else []
     lost, back = compare(cur, good, older)
     if not lost and not back:
-        save(st_path, {"names": sorted(k for k, v in cur.items() if v), "good": copy})
+        save_loaded(st_path, {"names": sorted(k for k, v in cur.items() if v), "good": copy}, {"__broken__": was_broken})
         return {}
     problem = {"lost": lost, "back": back}
     if st.get("problem") != problem:
@@ -157,17 +163,18 @@ def watch(env: Path | None = None, st_path: Path | None = None, now: float | Non
     elif not st.get("told") and now - st.get("since", now) >= WAIT:
         (alert or popup)(problem)
         st["told"] = True
-    save(st_path, st)
+    save_loaded(st_path, st, {"__broken__": was_broken})
     return problem
 
 
 def accept(env: Path | None = None, st_path: Path | None = None) -> None:
     env = env or skill_env.central_env_path()
     path = st_path or state_file()
-    st = load(path)
-    if st.get("__broken__"):
-        raise OSError("깨진 상태 파일을 보존했어요. watch()로 문제를 확인한 뒤 다시 받아 주세요.")
-    save(path, {"names": sorted(k for k, v in parse(env).items() if v), "good": keep_copy(env)})
+    try:
+        st = load(path)
+    except OSError:
+        st = {}
+    save_loaded(path, {"names": sorted(k for k, v in parse(env).items() if v), "good": keep_copy(env)}, st)
 
 
 def message(p: dict) -> str:
@@ -199,7 +206,18 @@ def show_popup(p: dict) -> None:
     tk.Label(w, text=message(p), font=font, bg="#222", fg="white", justify="left", wraplength=460).pack(anchor="w")
     row = tk.Frame(w, bg="#222")
     row.pack(anchor="e", pady=(10, 0))
-    tk.Button(row, text="일부러 바꿨어요", font=font, command=lambda: (accept(), root.destroy())).pack(side="left", padx=6)
+    status = tk.Label(w, text="", font=font, bg="#222", fg="white", justify="left")
+    status.pack(anchor="w")
+
+    def accept_click() -> None:
+        try:
+            accept()
+        except OSError:
+            status.config(text="저장하지 못했어요")
+            return
+        root.destroy()
+
+    tk.Button(row, text="일부러 바꿨어요", font=font, command=accept_click).pack(side="left", padx=6)
     tk.Button(row, text="닫기", font=font, command=root.destroy).pack(side="left")
     w.update_idletasks()
     w.geometry(f"+{w.winfo_screenwidth() - w.winfo_width() - 24}+{w.winfo_screenheight() - w.winfo_height() - 80}")
@@ -208,7 +226,10 @@ def show_popup(p: dict) -> None:
 
 def pending() -> str:
     """현황표용 한 줄(알림이 남아 있으면)."""
-    p = load(state_file()).get("problem")
+    try:
+        p = load(state_file()).get("problem")
+    except OSError:
+        return ""
     return f"⚠ 중앙 .env 가 옛 모양으로 돌아간 듯 — 없어짐 {len(p['lost'])}·옛 값 {len(p['back'])} → docs/knowhow/env-file.md" if p else ""
 
 

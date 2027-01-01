@@ -91,3 +91,4 @@
 - 2027-01-01 09:40 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake)
 - 2027-01-01 14:12 S8 (personal-daily-intake) 진행 — 기록이 새로 쓰여 새 폴더에 다시 받음. 코드 읽고 고칠 것 찾음(route 실패분이 다시 안 들어감, 제미나이 못 읽은 대화를 다시 안 읽음, 2027년 표의 Notion 표시) / 다음: 가짜 시험으로 재현하고 고침
 - 2027-01-01 14:19 S8 (personal-daily-intake) 진행 — ① route 에서 못 넣은 것을 route_todo 에 남겨 다시 넣기·볼트에 직접 쓸 때 보낸 곳 누락 고침(ISSUE-015, 시험 35 통과) / 다음: ② 제미나이 못 읽은 대화 다시 읽기 ③ 내보내기 날짜(UTC) ④ 2027년 Notion 표시
+- 2027-01-01 14:20 S8 (personal-daily-intake) 진행 — ② 제미나이 못 읽은 대화 다시 읽기(ISSUE-016, 시험 36 통과) / 다음: ③ 내보내기 날짜(UTC) ④ 2027년 Notion 표시 ⑤ 보낸 곳 작은 것·이슈 정리 → PR

@@ -678,3 +678,25 @@ def test_route_fallback_daily_lists_everything_sent(tmp_path):
                  "[수업] 짧은 안내가 3학년 집중을 살렸다 → [[10_NOTE/수업/"):
         assert want in sent, want
     assert "맡김" not in sent
+
+
+def test_gemini_rereads_chats_that_failed_even_below_read_ones(monkeypatch):
+    """못 읽은 대화는 '다음에 다시'였지만, 그 위가 이미 읽은 대화면 거기서 멈춰 영영 안 읽었다 (ISSUE-016)."""
+    import gemini_chats as g
+    said = {"n": ["새 말"], "k": ["읽은 말"]}
+    known = {"k": [g.mark("읽은 말")], "u": [g.mark("앞말")]}
+    chats = [("n", "새것"), ("b", "처음 보는 것"), ("u", "이어 쓴 것"), ("k", "읽은 것")]
+
+    def run():
+        return [(c["id"], c["turns"]) for c in g.fresh_chats(chats, lambda c: said.get(c, []), known, log=lambda m: None)]
+
+    assert run() == [("n", ["새 말"])]
+    said.update(b=["처음 말"], u=["앞말", "덧붙인 말"])
+    known = json.loads(json.dumps(known))  # 상태 파일을 거친 모양
+    assert run() == [("b", ["처음 말"]), ("u", ["덧붙인 말"])]
+    assert run() == [] and "_retry" not in known
+
+    monkeypatch.setattr(g, "MAX_CHATS", 1)  # 새 대화에 밀려 한도 아래로 가도, 목록에 안 보여도 잊지 않는다
+    known = {"_retry": ["z", "gone"]}
+    out = g.fresh_chats([("a", "새"), ("z", "밀린 것")], lambda c: [c + " 말"], known, log=lambda m: None)
+    assert [c["id"] for c in out] == ["a", "z"] and known["_retry"] == ["gone"]

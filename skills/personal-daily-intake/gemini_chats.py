@@ -42,19 +42,29 @@ def mark(turn: str) -> str:
 
 def fresh_chats(chats, read, known: dict, log=print) -> list[dict]:
     """최근 대화 목록 [(번호, 제목)] 을 위에서부터 read(번호) → 한 말들. 새로 한 말이 없는 대화를 만나면 멈춘다.
-    known: 번호 → 읽은 말 표시들(None = 예전 대화라 안 읽음). 읽은 것은 known 에 더한다."""
-    out = []
-    for cid, title in chats[:MAX_CHATS]:
+    known: 번호 → 읽은 말 표시들(None = 예전 대화라 안 읽음). 읽은 것은 known 에 더한다.
+    못 읽은 대화는 known['_retry'] 에 적어 두고, 다음에는 멈춘 곳보다 아래에 있어도 찾아 읽는다(ISSUE-016)."""
+    retry = known.pop("_retry", [])
+    listed = {cid for cid, _ in chats}
+    failed = [cid for cid in retry if cid not in listed]   # 목록에 안 보이면 계속 들고 있는다
+    out, stopped = [], False
+    for n, (cid, title) in enumerate(chats):
+        if cid not in retry and (stopped or n >= MAX_CHATS):
+            continue
         turns = read(cid)
         if not turns:
-            log(f"  못 읽음: {title}")   # 표시하지 않아 다음에 다시 읽는다
+            log(f"  못 읽음: {title}")   # 표시하지 않고 적어 두어 다음에 다시 읽는다
+            failed.append(cid)
             continue
         old = known.get(cid, [])
         new = turns[-1:] if old is None else [t for t in turns if mark(t) not in old]   # 예전 대화를 이어 쓴 것은 마지막 말만
         known[cid] = [mark(t) for t in turns]
         if not new:
-            break
+            stopped = True
+            continue
         out.append({"id": cid, "title": title, "turns": new})
+    if failed:
+        known["_retry"] = failed
     return out
 
 

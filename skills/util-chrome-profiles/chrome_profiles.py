@@ -77,6 +77,7 @@ import trial  # noqa: E402  (못 해 본 시험 맡기기, ISSUE-241)
 import handover  # noqa: E402  (답 카드에서 다른 계정에 넘기기, ISSUE-251)
 import shell_result  # noqa: E402
 import window_slots  # noqa: E402
+import weekly_usage  # noqa: E402  (주간 사용량 적기, ISSUE-292)
 import power  # noqa: E402
 import auto_resume  # noqa: E402
 import keep_alive  # noqa: E402
@@ -13139,6 +13140,8 @@ class Manager(QMainWindow):
                 self.check_unread_wake(hwnd)
             lap = _lap(parts, '답 갱신', lap)
             key = st["key"]
+            if key and (weekly := weekly_usage.note(self.pause_path, self.sid(key), result)):   # 이미 읽은 글만(ISSUE-292)
+                confirm_signal(292, f"주간 사용량 적음: {self.short_name(self.sid(key))} {weekly['pct']}%", cooldown=0)
             if st["folder"] and ((result.get("chat") or {}).get("messages")):
                 self.drop_stale_close_record(key, result.get("chat"), st.get("chat_url") or "")
             if key and (result.get("chat") or {}).get("streaming"):

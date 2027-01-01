@@ -1,6 +1,7 @@
 """한 건 맡기기(handoff) 시험 — 가짜 기록만 쓴다. 매니저·GitLab·브라우저에 묻지 않는다."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
+import json
 import os
 import pytest
 
@@ -760,3 +761,36 @@ def test_finish_ignores_flaws_already_on_main():
                                    "school.html 820px 스크립트 오류: x is not defined"], base)
     assert len(fresh) == 3 and old == []
     assert ho.already_there(["a.html 390px 가로 넘침 9px"], [])[0] == ["a.html 390px 가로 넘침 9px"]
+
+
+def test_weekly_usage_breaks_ties_only(tmp_path, monkeypatch, capsys):
+    """점수가 같을 때만 곧 초기화되는 계정이 앞. 상태 순서·경험 점수는 그대로, 모르면 안 올린다(ISSUE-080)."""
+    now = datetime.now()
+    at = now.strftime("%Y-%m-%dT%H:%M")
+
+    def week(pct, hours):
+        return {"pct": pct, "read_at": at, "reset": (now + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M")}
+
+    names = ["unknown", "far", "little", "much", "exp", "waiting"]
+    state = {"groups": [{"name": "홈페이지", "cards": [card(n, f"acct:{n}@x") for n in names]}]}
+    cfg = {"chat_history": {"acct:exp@x": {"1": {"title": "곱셈 만들기", "seen": "2026-12-01T10:00"}}}}
+    pauses = {"acct:waiting@x": {"resume": (now + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")}}
+    weekly = {"acct:far@x": week(1, 100), "acct:little@x": week(80, 40), "acct:much@x": week(20, 47),
+              "acct:waiting@x": week(1, 3)}
+
+    def order(weekly_data):
+        return [r["name"] for r in ho.rank_accounts(state, cfg, pauses, {}, ["곱셈"], now, weekly=weekly_data)]
+
+    assert order(None) == ["exp", "unknown", "far", "little", "much", "waiting"]   # 기록이 없으면 지금 순서
+    assert order(weekly) == ["exp", "much", "little", "unknown", "far", "waiting"]
+
+    (tmp_path / "weekly_usage.json").write_text(json.dumps(weekly), encoding="utf-8")
+    monkeypatch.setattr(ho, "manager_shared_dir", lambda *a: tmp_path)
+    monkeypatch.setattr(fm, "data_dir", lambda *a: tmp_path)
+    monkeypatch.setattr(fm, "call", lambda *a, **kw: state)
+    ho.cmd_pick([])
+    lines = {ln.split()[1]: ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("- ")}
+    assert "주간 80% 남음(" in lines["much"] and "초기화" in lines["much"]
+    assert lines["unknown"].endswith("주간 모름")
+    assert "주간 99% 남음(" in lines["waiting"]
+

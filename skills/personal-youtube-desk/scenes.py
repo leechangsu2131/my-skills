@@ -23,7 +23,10 @@ GRAPH_MIN = 0.16        # 이 점수 아래면 '그래프 없음'
 STABLE_DIFF = 4.0       # 앞뒤 장과 평균 밝기 차가 이보다 크면 '바뀌는 중'
 SAME_CHANGED = 0.08     # 달라진 화소 비율이 이 아래이고
 SAME_EDGES = 0.30       # 어긋난 윤곽 비율이 이 아래면 같은 장면
-CROP = (0.06, 0.86)     # 점수를 볼 세로 범위(위 제목 띠·아래 박힌 자막 제외)
+SURE_MIN = 0.30         # 그래프지만 이 아래면 '확인 필요'
+HOLD_SEC = 3            # 물은 시각 뒤 이만큼 더 떠 있는 장면을 '말과 함께·뒤에 나온 장면'으로 본다
+CROP = (0.06, 0.70)     # 점수를 볼 세로 범위 — 위 제목 띠와 아래 자막·속보 띠는 뺀다
+SCORE_WIDTH = 960       # 점수를 잴 가로 크기(더 줄이면 작은 눈금 글자가 사라진다)
 
 # ── ① 글에서 시각과 설명 뽑기 ─────────────────────────────────
 
@@ -33,7 +36,8 @@ TIME_RE = re.compile(
     rf"(?:\s*(?:~|∼|〜|～|-|–|—|부터)\s*(?P<end>{_T})(?![\d:])(?:\s*까지)?)?"
 )
 CLOCK_BEFORE = re.compile(
-    r"(?:오전|오후|새벽|아침|저녁|밤|낮|\b[AaPp]\.?[Mm]\.?"
+    r"(?:오전|오후|새벽|아침|저녁|밤|낮|오늘|어제|내일"
+    r"|(?:작성|전송|발송|저장|등록|수정|현재)\s*(?:시각|시간|일시)\s*[:：]?|\b[AaPp]\.?[Mm]\.?"
     r"|\d{4}\s*[-./]\s*\d{1,2}\s*[-./]\s*\d{1,2}\.?(?:\s*\([월화수목금토일]\))?"
     r"|\d{1,2}월\s*\d{1,2}일(?:\s*\([월화수목금토일]\))?"
     r"|(?<![가-힣])(?:총|전체|(?:영상\s*)?길이|분량|러닝\s*타임)\s*[:：]?)[\s,T]*$"   # 영상 길이
@@ -229,55 +233,75 @@ def read_clipboard() -> str:
 
 # ── ② 장면 고르기 ─────────────────────────────────────────────
 
+def _score_area(frame):
+    import cv2
+
+    height = max(1, round(frame.shape[0] * SCORE_WIDTH / frame.shape[1]))
+    small = cv2.resize(frame, (SCORE_WIDTH, height), interpolation=cv2.INTER_AREA)
+    return small[int(height * CROP[0]): int(height * CROP[1])]
+
+
 def frame_score(frame) -> float:
-    """글·선·표가 많을수록 높다(0~1). 말하는 사람만 나오면 낮다."""
+    """글·선·표가 많을수록 높다(0~1). 말하는 사람·자막·속보 띠만 있으면 낮다."""
     import cv2
     import numpy as np
 
-    width = 640
-    height = max(1, round(frame.shape[0] * width / frame.shape[1]))
-    small = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
-    small = small[int(height * CROP[0]): int(height * CROP[1])]
+    small = _score_area(frame)
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    edges = cv2.Canny(gray, 60, 160)
+    edges = cv2.Canny(gray, 25, 60)  # 어두운 바탕의 흐린 눈금선도 잡히게 낮춘다
 
-    # 글자처럼 작은 윤곽 덩어리
+    # 글자처럼 작은 윤곽 덩어리. rows 는 글자가 셋 이상 있는 가로 구역 수(8칸 중)
     gradient = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
-    _, strong = cv2.threshold(gradient, 50, 255, cv2.THRESH_BINARY)
-    count, _, stats, _ = cv2.connectedComponentsWithStats(strong, connectivity=8)
-    letters = 0
-    for x, y, w, h, area in stats[1:count]:
-        if 6 <= h <= 36 and 3 <= w <= 90 and area >= 14:
-            letters += 1
-    text = min(letters / 60, 1.0)
+    _, strong = cv2.threshold(gradient, 30, 255, cv2.THRESH_BINARY)
+    count, _, stats, centers = cv2.connectedComponentsWithStats(strong, connectivity=8)
+    strips = [0] * 8
+    for (_x, _y, w, h, area), (_cx, cy) in zip(stats[1:count], centers[1:count]):
+        if 8 <= h <= 54 and 3 <= w <= 135 and area >= 20:
+            strips[min(int(cy * 8 / gray.shape[0]), 7)] += 1
+    letters, rows = sum(strips), sum(n >= 3 for n in strips)
+    text = min(letters / 40, 1.0)
 
     # 긴 가로·세로 선(축·눈금·표 칸)
     length = 0
-    for size in ((width // 8, 1), (1, small.shape[0] // 6)):
+    for size in ((SCORE_WIDTH // 8, 1), (1, small.shape[0] // 6)):
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, size)
         thick = cv2.dilate(edges, np.ones((2, 2), np.uint8))
         length += int(np.count_nonzero(cv2.morphologyEx(thick, cv2.MORPH_OPEN, kernel))) // 3
-    lines = min(length / (width * 5), 1.0)
-    score = 0.5 * text + 0.5 * lines
+    lines = min(length / (SCORE_WIDTH * 5), 1.0)
+
+    # 선은 글자가 함께 있을 때만 친다 — 액자 테두리·띠 선만 있는 화면을 거른다
+    score = 0.5 * text + 0.5 * min(lines, max(letters - 4, 0) * 3 / 40)
+    # 선 없이 글만 한두 줄이면 슬라이드가 아니라 제목·자막이다
+    if lines < 0.2 and rows < 3:
+        score *= 0.3
 
     # 그래프·표는 한 가지 바탕색이 넓다. 책장처럼 복잡한 촬영 배경은 선·윤곽이 많아도 그렇지 않다
     histogram = np.bincount(gray.ravel(), minlength=256)
     flat = float(np.convolve(histogram, np.ones(13), mode="same").max()) / gray.size
     score *= min(max((flat - 0.2) / 0.3, 0.35), 1.0)
 
-    # 둥근 살색 덩어리(얼굴)가 크면 말하는 사람 화면일 가능성이 크다
-    ycrcb = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)
-    skin = cv2.inRange(ycrcb, (40, 135, 85), (250, 180, 130))
-    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    contours, _ = cv2.findContours(skin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if contours:
-        biggest = max(contours, key=cv2.contourArea)
-        area = cv2.contourArea(biggest)
-        _, _, w, h = cv2.boundingRect(biggest)
-        share = area / float(skin.size)
-        if 0.03 < share < 0.6 and area / float(w * h) < 0.86:
-            score *= max(0.45, 1.0 - share * 3)
+    share = face_share(small)
+    if share:
+        score *= max(0.45, 1.0 - share * 3)
     return float(score)
+
+
+def face_share(area_image) -> float:
+    """둥근 살색 덩어리(얼굴)가 화면에서 차지하는 비율. 없으면 0."""
+    import cv2
+    import numpy as np
+
+    ycrcb = cv2.cvtColor(area_image, cv2.COLOR_BGR2YCrCb)
+    skin = cv2.inRange(ycrcb, (40, 135, 85), (250, 180, 130))
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    contours, _ = cv2.findContours(skin, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return 0.0
+    biggest = max(contours, key=cv2.contourArea)
+    area = cv2.contourArea(biggest)
+    _, _, w, h = cv2.boundingRect(biggest)
+    share = area / float(skin.size)
+    return share if 0.03 < share < 0.6 and area / float(w * h) < 0.86 else 0.0
 
 
 def _thumb(frame):
@@ -364,15 +388,37 @@ def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dic
         good = [s for s in group if s["score"] >= top * 0.95]
         best = good[len(good) // 2]  # 비슷하면 그 장면의 가운데 장
         distance = min(abs(s["at"] - seconds) for s in group)
-        picks.append({**best, "rank": top * (1 - 0.1 * min(distance / AFTER_SEC, 1.0)), "score": top})
-    picks.sort(key=lambda p: -p["rank"])
+        graph = top >= GRAPH_MIN
+        face = graph and face_share(_score_area(best["frame"])) > 0
+        picks.append({**best, "score": top, "graph": graph, "face": face, "check": graph and (face or top < SURE_MIN),
+                      "first": group[0]["at"], "later": group[-1]["at"] >= seconds + HOLD_SEC,
+                      "rank": top * (1 - 0.1 * min(distance / AFTER_SEC, 1.0))})
+    picks = _order(picks)
 
-    if picks[0]["score"] < GRAPH_MIN:  # 볼 것이 없으면 물은 시각의 장
+    if not picks[0]["graph"]:  # 볼 것이 없으면 물은 시각의 장
         exact = min(shots, key=lambda s: abs(s["at"] - seconds))
         others = [p for p in picks if not _same_scene(p["thumb"], exact["thumb"])]
-        picks = [exact] + others
-    return [{"at": p["at"], "frame": p["frame"], "score": p["score"], "graph": p["score"] >= GRAPH_MIN}
-            for p in picks[:MAX_CANDIDATES]]
+        picks = [{**exact, "graph": False, "check": False}] + others
+    return [{k: p[k] for k in ("at", "frame", "score", "graph", "check")} for p in picks[:MAX_CANDIDATES]]
+
+
+def _order(picks: list[dict]) -> list[dict]:
+    """말할 때나 말한 뒤에 떠 있는 그래프·표·글이 먼저, 앞에 지나간 장면은 그다음.
+
+    얼굴이 크게 있는 화면은 얼굴 없는 그래프보다 뒤. 뒤 장면끼리는 먼저 나온 것부터
+    (단, 가장 높은 점수의 절반도 안 되는 것은 밀린다).
+    """
+    graphs = [p for p in picks if p["graph"]]
+    ordered = []
+    for face in (False, True):
+        for later in (True, False):
+            tier = [p for p in graphs if p["face"] == face and p["later"] == later]
+            if not later:
+                ordered += sorted(tier, key=lambda p: -p["rank"])
+                continue
+            floor = max((p["score"] for p in tier), default=0) * 0.5
+            ordered += sorted(tier, key=lambda p: (p["score"] < floor, p["first"]))
+    return ordered + sorted((p for p in picks if not p["graph"]), key=lambda p: -p["rank"])
 
 
 # ── ③ 영상 ───────────────────────────────────────────────────
@@ -441,6 +487,12 @@ def _atomic_write(path: Path, text: str) -> None:
 
 def _chosen(item: dict) -> dict:
     return next(c for c in item["cands"] if c["letter"] == item["chosen"])
+
+
+def mark(candidate: dict) -> str:
+    if not candidate["graph"]:
+        return "그래프 없음"
+    return "확인 필요" if candidate.get("check") else ""
 
 
 def _data_uri(path: Path) -> str:
@@ -529,7 +581,7 @@ def write_outputs(out: Path, vid: str, title: str, state: dict) -> None:
             continue
         shot = _chosen(item)
         cells = [str(item["no"]), "★" if item["star"] else "", clock(item["seconds"]), clock(shot["at"]),
-                 item["desc"], "" if shot["graph"] else "그래프 없음", item["file"]]
+                 item["desc"], mark(shot), item["file"]]
         rows.append("| " + " | ".join(c.replace("|", "／") for c in cells) + " |")
     dropped = [str(i["no"]) for i in items if i["removed"]]
     if dropped:
@@ -540,20 +592,29 @@ def write_outputs(out: Path, vid: str, title: str, state: dict) -> None:
     for item in items:
         if item["removed"]:
             continue
-        uris = {c["letter"]: _data_uri(out / "후보" / c["file"]) for c in item["cands"]}
+        uris = {}
+        for c in item["cands"]:
+            path = out / "후보" / c["file"]
+            if not path.exists() and c["letter"] == item["chosen"]:
+                path = out / item["file"]  # 후보 사진이 지워졌으면 고른 사진으로
+            if path.exists():
+                uris[c["letter"]] = _data_uri(path)
         buttons = []
         for c in item["cands"]:
             letter = c["letter"]
-            mark = "" if c["graph"] else " · 그래프 없음"
+            if letter not in uris:
+                continue
+            note = f" · {mark(c)}" if mark(c) else ""
             buttons.append(
                 f'<button type="button" data-letter="{letter}" aria-pressed="{str(letter == item["chosen"]).lower()}">'
-                f'<img src="{uris[letter]}" alt="후보 {letter}">{clock(c["at"])}{mark}</button>')
-        none = "" if _chosen(item)["graph"] else ' <span class="none">그래프 없음</span>'
+                f'<img src="{uris[letter]}" alt="후보 {letter}">{clock(c["at"])}{note}</button>')
+        note = mark(_chosen(item))
+        note = f' <span class="none">{note}</span>' if note else ""
         label = f'{item["no"]}. {"★ " if item["star"] else ""}{clock(item["seconds"])} {html.escape(item["desc"])}'
         body.append(
             f'<section data-no="{item["no"]}" data-letter="{item["chosen"]}">'
-            f'<div class="head"><strong>{label}{none}</strong><button type="button" class="drop">빼기</button></div>'
-            f'<img class="main" src="{uris[item["chosen"]]}" alt="{item["no"]}번">'
+            f'<div class="head"><strong>{label}{note}</strong><button type="button" class="drop">빼기</button></div>'
+            f'<img class="main" src="{uris.get(item["chosen"], "")}" alt="{item["no"]}번">'
             f'<div class="cands">{"".join(buttons)}</div></section>')
     values = {"__TITLE__": html.escape(title), "__BODY__": "\n".join(body), "__VID__": json.dumps(vid)}
     page = re.sub("__TITLE__|__BODY__|__VID__", lambda m: values[m.group(0)], PAGE)
@@ -601,10 +662,24 @@ def cmd_keep(yt, vid: str, value: str) -> int:
     except ValueError as error:
         print(f"{error} — 아무것도 바꾸지 않았어요.")
         return 1
+    sources, missing = {}, []
+    for number, letter in keep.items():  # 옮기기 전에 쓸 사진이 다 있는지 먼저 본다
+        item = by_no[number]
+        candidate = next(c for c in item["cands"] if c["letter"] == letter)
+        places = [out / "후보" / candidate["file"]]
+        if letter == item["chosen"]:
+            places += [out / item["file"], out / "뺀것" / item["file"]]
+        sources[number] = next((p for p in places if p.exists()), None)
+        if sources[number] is None:
+            missing.append(f"{number}{'' if letter == 'a' else letter}")
+    if missing:
+        print(f"후보 사진이 없어 바꿀 수 없어요: {', '.join(missing)} (장면/후보 폴더를 지웠는지 확인) — 아무것도 바꾸지 않았어요.")
+        return 1
     for number, item in sorted(by_no.items()):
         if number in keep:
             item["chosen"], item["removed"] = keep[number], False
-            shutil.copyfile(out / "후보" / _chosen(item)["file"], out / item["file"])
+            if sources[number] != out / item["file"]:
+                shutil.copyfile(sources[number], out / item["file"])
         else:
             _set_aside(out, item["file"])
             item["removed"] = True
@@ -699,7 +774,8 @@ def cmd_scenes(yt, value: str, times: list[str], source: str | None = None, clip
                 for letter, pick in zip("abc", picks):
                     name = file_name(number, want["seconds"], "", letter)
                     yt.write_jpg(out / "후보" / name, pick["frame"], 92)
-                    cands.append({"letter": letter, "file": name, "at": round(pick["at"], 1), "graph": pick["graph"]})
+                    cands.append({"letter": letter, "file": name, "at": round(pick["at"], 1),
+                                  "graph": pick["graph"], "check": pick["check"]})
                 item = {"no": number, "seconds": want["seconds"], "desc": want["desc"], "star": want["star"],
                         "file": file_name(number, want["seconds"], want["desc"]), "chosen": "a",
                         "removed": False, "cands": cands}
@@ -715,7 +791,9 @@ def cmd_scenes(yt, value: str, times: list[str], source: str | None = None, clip
     write_outputs(out, vid, info.get("title") or vid, state)
     live = [item for item in state["items"] if not item["removed"]]
     none = [str(item["no"]) for item in live if not _chosen(item)["graph"]]
-    print(f"사진 {len(live)}장" + (f" (그래프 없음: {', '.join(none)}번)" if none else ""))
+    check = [str(item["no"]) for item in live if mark(_chosen(item)) == "확인 필요"]
+    notes = [f"{label}: {', '.join(numbers)}번" for label, numbers in (("그래프 없음", none), ("확인 필요", check)) if numbers]
+    print(f"사진 {len(live)}장" + (f" ({' · '.join(notes)})" if notes else ""))
     if failed:
         print(f"화면을 못 읽은 시각: {', '.join(failed)}")
     print(f"결과 경로: {out}\n고르기: {out / '고르기.html'}")

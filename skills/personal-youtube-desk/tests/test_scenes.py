@@ -81,10 +81,10 @@ def table(_i: int):
     return frame
 
 
-def make_video(path: Path, parts: list[tuple[float, object]], seconds: int = 60) -> Path:
+def make_video(path: Path, parts: list[tuple[float, object]], seconds: int = 60, size=(W, H)) -> Path:
     """parts: [(시작 초, 장면 함수 | ('fade', 앞, 뒤))] — 다음 시작까지 이어진다."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), FPS, size)
     assert writer.isOpened()
     starts = [s for s, _ in parts] + [seconds]
     for n, (start, scene) in enumerate(parts):
@@ -148,6 +148,147 @@ def test_table_and_graph_are_separate_candidates_and_fade_is_skipped(tmp_path):
     assert all(not 16.5 < p["at"] < 23.5 for p in picks)
 
 
+# ── 진짜 영상·검토에서 나온 화면 (1280×720) ────────────────────
+
+def _face(frame):
+    cv2.rectangle(frame, (440, 520), (840, 720), (80, 50, 40), -1)
+    cv2.ellipse(frame, (640, 340), (130, 180), 0, 0, 360, (130, 165, 215), -1)
+    for x in (590, 690):
+        cv2.circle(frame, (x, 300), 14, (40, 30, 30), -1)
+    cv2.ellipse(frame, (640, 430), (45, 14), 0, 0, 360, (70, 60, 150), -1)
+
+
+def _write(frame, text, at, scale, color, thick):
+    cv2.putText(frame, text, at, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick)
+
+
+def news_person(_i: int, band=True, frames=True):
+    """단색 배경의 사람 + 속보 띠 + 액자 테두리 + 가로줄."""
+    frame = np.full((720, 1280, 3), (120, 90, 60), np.uint8)
+    _face(frame)
+    if frames:
+        for x in (60, 1000):
+            cv2.rectangle(frame, (x, 120), (x + 220, 420), (230, 230, 230), 3)
+        cv2.line(frame, (0, 500), (1280, 500), (230, 230, 230), 3)
+    if band:
+        cv2.rectangle(frame, (0, 540), (1280, 600), (255, 255, 255), -1)
+        _write(frame, "BREAKING: CENTRAL BANK HOLDS RATE AT 3.5 PERCENT", (40, 585), 1.2, (10, 10, 10), 3)
+    return frame
+
+
+def curtain_person(_i: int, fold=18):
+    """회색 커튼 앞 사람 + 화면 아래 큰 두 줄 자막(세로 73~92%, 폭 85%)."""
+    gray = (110 + fold * np.sin(np.linspace(0, 40 * np.pi, 1280) / 1.5)).astype(np.uint8)
+    frame = np.repeat(np.repeat(gray[None, :, None], 720, 0), 3, 2).copy()
+    _face(frame)
+    for y, text in ((585, "SO THE IMPORTANT THING IS THAT"), (655, "WE SHOULD LOOK AT CASH FLOW")):
+        (width, height), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 1, 2)
+        scale = min(0.85 * 1280 / width, 60 / height)
+        _write(frame, text, (96, y), scale, (0, 0, 0), 12)
+        _write(frame, text, (96, y), scale, (255, 255, 255), 4)
+    return frame
+
+
+def title_person(_i: int):
+    frame = np.full((720, 1280, 3), (120, 90, 60), np.uint8)
+    _face(frame)
+    _write(frame, "WHY CASH FLOW MATTERS", (150, 90), 2, (255, 255, 255), 5)
+    _write(frame, "MORE THAN PROFIT", (150, 160), 2, (255, 255, 255), 5)
+    return frame
+
+
+def dark_chart(_i: int):
+    frame = np.full((720, 1280, 3), (30, 22, 18), np.uint8)
+    _write(frame, "KOSPI PER 2015-2026", (100, 80), 1.3, (220, 220, 220), 2)
+    for k, y in enumerate(range(150, 600, 90)):
+        cv2.line(frame, (120, y), (1200, y), (70, 62, 58), 1)
+        _write(frame, str(20 - k * 3), (60, y + 8), 0.8, (170, 170, 170), 2)
+    points = [(150 + k * 95, y) for k, y in enumerate((500, 430, 470, 350, 390, 300, 330, 220, 260, 190, 230, 170))]
+    cv2.polylines(frame, [np.array(points)], False, (0, 220, 255), 4)
+    for k, (x, _y) in enumerate(points):
+        _write(frame, str(2015 + k), (x - 30, 640), 0.6, (170, 170, 170), 1)
+    return frame
+
+
+def text_slide(_i: int):
+    frame = np.full((720, 1280, 3), 245, np.uint8)
+    for y, text in ((110, "Three reasons to watch cash flow"), (250, "1. Earnings can be adjusted"),
+                    (370, "2. Debt cost is rising"), (490, "3. Capex comes before profit")):
+        _write(frame, text, (100, y), 1.6, (20, 20, 20), 3)
+    return frame
+
+
+def dense_table(_i: int):
+    return cv2.resize(table(0), (1280, 720))
+
+
+def wide(scene):
+    return lambda i: cv2.resize(scene(i), (1280, 720))
+
+
+NOT_GRAPHS = [news_person, lambda i: news_person(i, frames=False), lambda i: news_person(i, band=False),
+              curtain_person, lambda i: curtain_person(i, fold=5), title_person]
+
+
+@pytest.mark.parametrize("scene", NOT_GRAPHS, ids=["news", "band", "frames", "curtain", "flat_curtain", "title"])
+def test_person_with_band_or_captions_is_no_graph(scene):
+    assert scenes.frame_score(scene(0)) < scenes.GRAPH_MIN
+
+
+@pytest.mark.parametrize("person_scene", [news_person, curtain_person])
+def test_dark_chart_beats_person_with_overlay(tmp_path, person_scene):
+    video = make_video(tmp_path / "v.mp4", [(0, person_scene), (20, dark_chart), (35, person_scene)],
+                       size=(1280, 720))
+    cap = cv2.VideoCapture(str(video))
+    try:
+        picks = scenes.choose_scenes(scenes.sample_window(cap, 20), 20)
+    finally:
+        cap.release()
+    assert picks[0]["graph"] and looks_like(picks[0]["frame"], dark_chart)
+
+
+@pytest.mark.parametrize("between", [wide(person), None], ids=["person_between", "straight_cut"])
+def test_slide_shown_after_the_words_beats_the_previous_one(tmp_path, between):
+    # 11:13 을 물었는데 11:10 의 앞 슬라이드(촘촘한 표)가 이기던 일
+    middle = [(13, between), (27, text_slide)] if between else [(15, text_slide)]
+    video = make_video(tmp_path / "v.mp4", [(0, dense_table), *middle], size=(1280, 720))
+    cap = cv2.VideoCapture(str(video))
+    try:
+        picks = scenes.choose_scenes(scenes.sample_window(cap, 13), 13)
+    finally:
+        cap.release()
+    assert looks_like(picks[0]["frame"], text_slide)
+    assert any(looks_like(p["frame"], dense_table) for p in picks[1:])
+
+
+def test_previous_slide_wins_when_only_a_person_follows(tmp_path):
+    picks = pick(tmp_path, [(0, table), (15, person)], 13)
+    assert picks[0]["graph"] and looks_like(picks[0]["frame"], table)
+
+
+# ── 후보 사진을 지운 뒤 ───────────────────────────────────────
+
+def test_missing_candidates_do_not_crash(desk, capsys):
+    out = desk / "장면"
+    assert yt.main(["scenes", VID, "0:12", "0:42"]) == 0
+    before = (out / "장면.json").read_text(encoding="utf-8")
+    for path in (out / "후보").iterdir():
+        path.unlink()
+    (out / "후보").rmdir()
+
+    assert yt.main(["scenes", VID, "--keep", "1,2b"]) == 1  # b 는 되살릴 수 없다
+    assert "후보 사진이 없어" in capsys.readouterr().out
+    assert (out / "장면.json").read_text(encoding="utf-8") == before
+
+    assert yt.main(["scenes", VID, "--keep", "2"]) == 0  # 고른 사진은 남아 있다
+    assert (out / "02_0-42.jpg").exists() and (out / "뺀것" / "01_0-12.jpg").exists()
+    assert yt.main(["scenes", VID, "--keep", "1,2"]) == 0  # 뺀 것은 뺀것/ 에서 되돌린다
+    assert (out / "01_0-12.jpg").exists()
+
+    assert yt.main(["scenes", VID, "0:52"]) == 0
+    assert 'data-no="1"' in (out / "고르기.html").read_text(encoding="utf-8")
+
+
 # ── 글에서 시각 뽑기 ──────────────────────────────────────────
 
 def parsed(text):
@@ -193,6 +334,8 @@ def test_clock_times_are_not_video_times():
 2027-01-01 18:49
 2027. 1. 1. 오전 9:05
 1월 1일 (금) 18:49 작성, 6:45 PM, 화면비 16:9
+작성 시각 18:49
+오늘 18:49 에 물어봄, 작성 시간: 20:05
 - 12:42 ROE 표"""
     assert parsed(text) == [(762, "ROE 표")]
 

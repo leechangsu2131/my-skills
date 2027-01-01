@@ -702,7 +702,9 @@ def cmd_track(args: list[str]) -> None:
         if "merged" in states:
             _say("끝: 합쳐짐 → python foreman.py finish " + f"{group} {max(i for i, s in seen_mr.items() if s == 'merged')} --no-merge (배포 확인·기록)")
             return
-        if "opened" in states and (status.startswith("검토") or not status):
+        # 깃허브 작업자는 TASKS 를 「검토」로 안 바꾼다 — PR 이 열렸고 답이 끝났으면 끝(ISSUE-081)
+        answered = bool(card) and not fm.is_busy(card) and fm.kind_of(card) in ("done", "ask")
+        if "opened" in states and (status.startswith("검토") or not status or answered):
             iid = max(i for i, s in seen_mr.items() if s == "opened")
             _say(f"끝: MR !{iid} 올라옴 → python foreman.py finish {group} {iid}" + (f" --worker {who}" if who else ""))
             return

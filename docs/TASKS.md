@@ -262,6 +262,14 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T269 | **책장 넘기는 곳 미리 찾기**: 집 PC 에서 책 녹음의 조용한 틈과 '넘기면' 같은 말로 넘기는 곳 후보를 뽑음. 설계는 그 스킬 ISSUE-014 | 새 `skills/personal-storybook-reader/page_gaps.py`, 새 `tests/test_storybook_page_gaps.py` | '넘기면'이 들어간 책을 정답으로 삼아 맞힘·놓침·헛짚음 숫자, 녹음은 읽기만 하고 밖으로 안 보냄 | P · 완료(2026-12-27 — 조용한 틈으로는 못 맞힘, ISSUE-014) |
 | T270 | **넘길 때 알려 주기**: 넘김 표시(시각 목록)를 간직하고, 읽다가 그 자리에서 짧은 소리. 들으며 큰 단추로 표시하는 화면, 새로 녹음할 때 [넘김] 단추. 설계는 그 스킬 ISSUE-014 | 새 `android/core/…/PageMarks.kt`·`PageMarksTest.kt`, 새 `android/app/…/MarkActivity.kt`·`activity_mark.xml`, `Narrator.kt`, `MainActivity.kt`, `RecordActivity.kt`, `activity_record.xml`, `AndroidManifest.xml`(화면 한 줄), 새 `values/strings_mark.xml` | 자동 검사 초록. 시험: 한 번만 울림, 멈췄다 이어도·3초 앞부터 다시 들어도 맞음, 녹음이 바뀌면 옛 표시를 안 씀, 직접 표시가 추정보다 먼저. `ParentActivity`·`strings.xml` 은 T268 이 고치는 중이라 건드리지 않음(잇기는 총괄) | R · 완료(2026-12-27 합침 — PR #312, 노트9 0.5.0) |
 
+## P. 2027-01-01 채움 — 영상 중요 장면 자동 캡처
+
+> 뜻과 쓰는 장면은 [intents/youtube-scenes.md](intents/youtube-scenes.md). 클로드 웹 작업자가 만들기부터 검토까지 하고, 진짜 영상으로 돌려 보는 것만 교사 PC 에서 한다.
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T303 | **영상 장면 캡처**: AI 답을 통째로 받아 시각·설명을 뽑고, 시각마다 앞뒤를 훑어 그래프·표가 잘 나온 장면을 골라 이름 붙여 저장하고, 모아 보기 화면을 만든다(`yt.py scenes`) | 새 `skills/personal-youtube-desk/scenes.py`·`tests/test_scenes.py`, `yt.py`(명령 등록만), 그 스킬 `SKILL.md`·`ISSUES.md` | 쪽지 3번 표의 줄마다 시험이 있음. 시험은 코드로 만든 가짜 영상(얼굴 대신 단색·그래프 장면)으로 하고, 그래프가 말보다 6초 늦게 나와도 그래프를 고름. `shots` 의 기존 시험 그대로 통과 | R · 열림 |
+
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 
 | 번호 | 할 일 | 등급 |

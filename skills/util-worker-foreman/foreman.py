@@ -2508,7 +2508,8 @@ def _recently_sent(title: str, text: str, hours: float | None = None) -> bool:
             continue
         body = log[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(log)]
         msg, arrow, _result = body.rpartition("\n→ ")
-        if arrow and "글은 안 넣음" in _result:   # 매니저가 글을 넣기 전에 멈춤 = 안 감(ISSUE-108)
+        # 매니저가 글을 넣기 전에 멈춤(ISSUE-108), 쓰시는 중이라 시작도 안 함(ISSUE-083) = 안 감
+        if arrow and ("글은 안 넣음" in _result or "계속 사용 중이라 하지 않았습니다" in _result):
             continue
         if arrow and msg.strip() == text.strip():
             try:

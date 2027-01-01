@@ -2289,3 +2289,15 @@ def test_held_handover_is_recorded_once_after_it_is_really_sent(tmp_path, monkey
 def test_send_scene_note_prints_once_for_trial_and_real_send(tmp_path, monkeypatch, capsys, dry, result):
     _handover(tmp_path, monkeypatch, text="로그인 화면에 확인 칸을 추가해 주세요.", dry=dry, result=result)
     assert capsys.readouterr().out.count("⚠ 화면 일인데") == 1
+
+
+@pytest.mark.parametrize("result, sent", [
+    ("186 (x): 1분 동안 계속 사용 중이라 하지 않았습니다 — 다시 눌러 주세요", False),
+    ("186 (x): 보냈는지 모름 — 그 창을 확인해 주세요", True),
+])
+def test_recently_sent_ignores_send_that_never_started(tmp_path, monkeypatch, result, sent):
+    """ISSUE-083: 쓰시는 중이라 시작도 안 한 것은 '이미 보냄'이 아니다."""
+    monkeypatch.setattr(fm, "data_dir", lambda *_: tmp_path)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    (tmp_path / "sent.log").write_text(f"[{now}] 186 https://claude.ai/chat/a\n보낼 글\n→ {result}\n\n", encoding="utf-8")
+    assert fm._recently_sent("186", "보낼 글") is sent

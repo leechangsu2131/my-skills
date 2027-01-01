@@ -40,6 +40,7 @@ metadata:
 | "우리 시스템 점검", "우리 것에 적용" | [references/audit.md](references/audit.md) — 영상이 말한 것을 줄 세우고, 있음·일부·없음을 **근거 파일과 함께** 맞춘 뒤 제안은 셋까지. 결과는 그림 있는 한 장으로 |
 | 재생목록 이름 + "최근·새로 저장한" | 배경으로 `C:\Python313\python.exe skills/personal-youtube-desk/audit.py run "<선생님 말 그대로>"` 한 줄을 실행한다. 새 영상 한 편을 찾기부터 제안까지 끝내며, 총괄은 끝 요약과 `5-제안.md`만 본다 |
 | "맞는 말인가", 투자·종목 이야기 | [personal-claim-check](../personal-claim-check/SKILL.md) |
+| "노트까지", 투자 영상을 볼트에 남기기 | [references/slides-to-note.md](references/slides-to-note.md) — 슬라이드 찍기 → 옵시디언 그룹이 노트 → 이 PC 가 그림 넣기 |
 | "강의 노트로", 슬라이드가 많은 강의 | [personal-video-note](../personal-video-note/SKILL.md) |
 | "좋아요 쌓인 것 정리" (여러 편) | [personal-knowledge-inbox](../personal-knowledge-inbox/SKILL.md) '유튜브 좋아요' |
 | "채널 영상 목록" | [personal-video-url](../personal-video-url/SKILL.md) |

@@ -1,6 +1,7 @@
 package com.mystorybook.reader.core
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -15,20 +16,15 @@ class TapGuard(private val quietMs: Long = 800) {
     }
 }
 
-/** ⚙ 를 누른 결과. */
-enum class GearPress { NOTHING, TOGGLE_FIX, OPEN_PARENT }
+/**
+ * ⚙ 는 왼쪽으로 밀어야 설정 창이 열린다. 누른 시간으로 가르면 몇 초가 지났는지 안 보여 어색했다(교사 2026-12-29, ISSUE-019).
+ * 아이가 스치거나 두드리는 것으로는 열리지 않게, 거의 옆으로 [OPEN_DP] 이상 밀어야 한다.
+ */
+object GearSwipe {
+    const val OPEN_DP = 80f
 
-/** 아이가 스치듯 누른 ⚙ 는 무시한다. [FIX_MS] 이상 누르면 '고치며 읽기'를 켜고 끄고, [PARENT_MS] 에 닿으면 어른 화면. */
-object GearHold {
-    const val FIX_MS = 1000L
-    const val PARENT_MS = 3000L
-
-    /** [cancelled] 는 밖으로 끌었거나 누르기가 끊긴 것. */
-    fun decide(heldMs: Long, cancelled: Boolean): GearPress = when {
-        cancelled || heldMs < FIX_MS -> GearPress.NOTHING
-        heldMs < PARENT_MS -> GearPress.TOGGLE_FIX
-        else -> GearPress.OPEN_PARENT
-    }
+    /** [dxDp] 는 누른 자리에서 오른쪽(+)·왼쪽(-)으로, [dyDp] 는 위아래로 움직인 거리(dp). */
+    fun opens(dxDp: Float, dyDp: Float): Boolean = dxDp <= -OPEN_DP && abs(dyDp) <= -dxDp / 2
 }
 
 /** 글을 못 읽는 아이에게 지금 상태를 알리는 짧은 소리. 파일 없이 만든다(16비트, 한 채널). */

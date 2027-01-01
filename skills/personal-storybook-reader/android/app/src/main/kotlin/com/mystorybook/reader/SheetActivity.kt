@@ -67,6 +67,7 @@ class SheetActivity : AppCompatActivity() {
     private var currentKnown: String? = null
     private var todo = emptyList<Book>()
     private var shown = emptyList<Book>()
+    private lateinit var search: SearchBox
     /** [나중에] 를 누른 것. 이번에는 다시 보이지 않는다. */
     private val later = HashSet<String>()
 
@@ -81,14 +82,19 @@ class SheetActivity : AppCompatActivity() {
         ui.take.setOnClickListener { take() }
         ui.deleteLast.setOnClickListener { deleteLast() }
         ui.search.doAfterTextChanged { filter() }
+        // 찾는 동안에는 표지 사진을 작게 줄인다(무슨 책인지는 계속 보이게).
+        search = SearchBox(ui.search, ui.searchClose, ui.naming) { ui.cover.shrinkWhile(it, 3f) }
         ui.books.setOnItemClickListener { _, _, position, _ -> if (!busy) register(shown[position].title) }
         ui.addToKnown.setOnClickListener { currentKnown?.let(::register) }
         ui.later.setOnClickListener { current?.let { later += it.id }; nameNext() }
         ui.drop.setOnClickListener { askDrop() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (busy) Toast.makeText(this@SheetActivity, R.string.sheet_wait, Toast.LENGTH_SHORT).show()
-                else finish()
+                when {
+                    busy -> Toast.makeText(this@SheetActivity, R.string.sheet_wait, Toast.LENGTH_SHORT).show()
+                    search.searching -> search.stop()
+                    else -> finish()
+                }
             }
         })
 
@@ -226,7 +232,7 @@ class SheetActivity : AppCompatActivity() {
         ui.cover.setImageDrawable(null)
         ui.addToKnown.visibility = View.GONE
         ui.nameHint.text = ""
-        ui.search.text.clear()
+        search.stop()
         todo = emptyList(); filter()
         goName()
         work {
@@ -282,7 +288,7 @@ class SheetActivity : AppCompatActivity() {
     private fun register(title: String) {
         val item = current ?: return
         if (busy) return
-        keyboard().hideSoftInputFromWindow(ui.search.windowToken, 0)
+        search.stop()
         work {
             val saved = pendingCovers().register(item.id, title, library.covers)
             Log.i(TAG, "이름 붙임: $title · ${if (saved) "됨" else "흐림"}")

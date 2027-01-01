@@ -46,6 +46,21 @@ class CoverStore(private val dir: File) {
     }
 
     /**
+     * [oldId] 표지의 사진만 바꾼다(다시 자르기). 같은 책의 다른 표지와 미리 넣은 표지는 그대로이고 차례도 지킨다.
+     * 없는 표지이거나 새 사진이 표지로 못 쓸 만큼 밋밋하면 false 이고 아무것도 바꾸지 않는다.
+     */
+    @Synchronized fun replace(oldId: String, jpeg: ByteArray): Boolean {
+        val old = coverById(oldId) ?: return false
+        val features = usable(jpeg) ?: return false
+        val cover = Cover(idOf(jpeg), old.title)
+        write(cover, jpeg, features)
+        save(covers().filter { it.id == oldId || it.id != cover.id }.map { if (it.id == oldId) cover else it })
+        if (cover.id != oldId) { photo(old).delete(); featureFile(old).delete() }
+        unmarkAuto(setOf(oldId, cover.id))   // 어른이 보고 고친 것
+        return true
+    }
+
+    /**
      * 저절로 이은 '확인 전' 표지. 미리 넣은 표지·어른이 등록한 표지는 지우지도 바꾸지도 않는다.
      * 같은 사진이 이미 어른 것이거나 구별할 그림이 모자라면 null.
      */

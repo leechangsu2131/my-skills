@@ -2639,6 +2639,9 @@ def cmd_send(args: list[str]) -> None:
         if d["sent"]:
             print(f"⏭ {d['title']}: 건너뜀 — 이미 보낸 칸({d['sent_at'] or '시각 모름'})")
             continue
+        if not d["approved"]:   # 앞 칸을 보내는 동안 푼 승인은 따른다(ISSUE-079)
+            print(f"✋ {d['title']}: 안 보냄 — 그사이 승인 [x] 가 풀림. 보내려면 다시 승인하고 send")
+            continue
         old = "" if only else stale_approval(d)
         if old:   # 끝난 일의 옛 승인 글이 이름 없는 send 에 딸려 나가지 않게(ISSUE-065)
             print(f"✋ {d['title']}: 안 보냄 — {old}. 아직 필요한 일이면 send \"{d['title']}\", 끝난 일이면 drafts --drop \"{d['title']}\"")

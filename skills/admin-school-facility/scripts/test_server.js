@@ -43,7 +43,8 @@ ck('지난 날짜 거절', requestLoan('',Object.assign({},base,{start:'2026-10-
 ck('반납일 < 대여일 거절', requestLoan('',Object.assign({},base,{start:'2026-10-25',due:'2026-10-24'})).ok===false);
 ck('31일 초과 거절', requestLoan('',Object.assign({},base,{start:'2026-10-25',due:'2026-12-01'})).msg.includes('30일'));
 ck('수량 0 거절', requestLoan('',Object.assign({},base,{qty:0})).ok===false);
-let il=getItemLoans('','B-0001'); ck('물품 대여 현황', il.lendable&&il.total===3&&il.loans.length===3, il);
+let il=getItemLoans('','B-0001');
+ck('물품 대여 현황', il.lendable&&il.total===3&&il.loans.length===3, il);
 ck('수리필요 물품 lendable=false', getItemLoans('','B-0002').lendable===false);
 console.log('잠금'); setPin('','이교사','1111'); for(let i=0;i<5;i++) requestLoan('',Object.assign({},base,{who:'이교사',pin:'0000'}));
 ck('틀린 시도 5번 후 잠김(올바른 PIN도 거절)', requestLoan('',Object.assign({},base,{who:'이교사',pin:'1111',start:'2026-11-01',due:'2026-11-01'})).msg.includes('잠겼'));
@@ -93,4 +94,9 @@ ck('통계: TOP 물품에 빔프로젝터', st.topItems[0].name==='빔프로젝�
 ck('통계: 평균 대여 일수 숫자', typeof st.avgDays==='number'&&st.avgDays>0); ck('통계: 연체 현황 숫자', typeof st.overdueNow==='number');
 ck('통계: 공간 신청 요약 구조', st.spaces && typeof st.spaces.total==='number' && Array.isArray(st.spaces.top), st.spaces);
 ck('통계는 관리자만', thr(()=>adminStats('1111'))!==null);
+// 기한이 지난 승인 대여는 실제 반납 전까지 계속 빌려 간 수량이다.
+clock=D(2026,10,19,10,0);
+sheets['대여신청']=new Sheet([['대여ID','신청일','관리번호','물품명','수량','신청자','대여일','반납예정일','목적','상태'],['R0099',D(2026,10,1),'B-0001','빔프로젝터',3,'박교사',D(2026,10,1),D(2026,10,10),'수업','승인']]);
+ck('기한 지난 미반납 수량은 재대여 불가', requestLoan('',Object.assign({},base,{qty:1,start:'2026-10-20',due:'2026-10-20'})).ok===false);
+il=getItemLoans('','B-0001'); ck('물품 화면에 기한 지난 대여 표시', il.loans.some(l=>l.id==='R0099'&&l.overdue===true), il);
 console.log('\n통과',pass,'/ 실패',fail); process.exit(fail?1:0);

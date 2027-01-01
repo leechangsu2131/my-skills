@@ -55,7 +55,7 @@ Google Drive에 있는 Obsidian 볼트를 볼트 안 운용지침(`PKM_Rules/PKM
 ## 준비
 - Python 3.10+, `pip install pyyaml` (나머지는 표준 라이브러리)
 - 중앙 `.env`: `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT=<볼트 경로>` (`.env.example` 참고)
-- (선택) Obsidian CLI — `apply_gemini_recommendations.py`가 이동·속성 기록에 쓴다
+- (선택) Obsidian CLI — 있으면 노트 이동에 쓴다. CLI가 없거나 이동되지 않으면 새 파일을 덮어쓰지 않고 직접 써서 다시 읽어 확인한 뒤 원본을 지우고 링크를 고친다. 쓰기에 실패하면 원본을 둔 채 다시 시도할 수 있는 상태로 기록한다. 대상 파일이 이미 있거나 이름 같은 흡수 대상이 여러 개면 멈춘다. 흡수 후보에서 `.trash`·백업·설정 폴더는 뺀다.
 
 ## 사용법
 ```powershell
@@ -71,6 +71,8 @@ python apply_gemini_recommendations.py "<볼트 경로>" <추천.csv> --dry-run 
 # YAML 지시서로 배치 적용 (병합·새 노트 생성 포함)
 python pkm_batch_apply.py <spec.yaml> --dry-run
 ```
+
+추천표 흡수는 원본 노트를 후보에서 빼고, 대상 이름이 여러 폴더에서 겹치면 멈춘다. YAML 배치 이동도 같은 이름의 대상 파일이 있으면 덮어쓰지 않고 `ERROR_DEST_EXISTS`로 멈춘다. 백업 복원은 `이름_YYYYMMDD_HHMMSS.md.bak` 형식만 고른다.
 
 ## 문서
 - [docs/파이프라인_사용법.md](docs/파이프라인_사용법.md) — 묶음 → NotebookLM → 파싱 → 반영 전체 흐름

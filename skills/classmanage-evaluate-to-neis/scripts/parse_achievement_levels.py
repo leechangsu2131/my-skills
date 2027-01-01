@@ -36,9 +36,10 @@ def is_separator(cells: list[str]) -> bool:
 def parse_level(raw: str) -> tuple[str, bool]:
     raw = clean_cell(raw)
     inferred = "(추정)" in raw or "추정" in raw
-    normalized = raw.replace("(추정)", "").replace("추정", "").strip()
+    normalized = clean_cell(raw.replace("(추정)", "").replace("추정", ""))
+    compact = re.sub(r"\s+", "", normalized)
     for level in LEVELS:
-        if normalized == level or level in normalized:
+        if compact == re.sub(r"\s+", "", level):
             return level, inferred
     return normalized, inferred
 
@@ -161,6 +162,12 @@ def main() -> None:
     args = parser.parse_args()
 
     records = parse_markdown(args.input)
+    unknown = [r for r in records if r["level"] not in LEVELS]
+    if unknown:
+        print(f"오류: 등록되지 않은 단계 {len(unknown)}건이 있어 입력 자료를 만들지 않았습니다.")
+        for r in unknown[:20]:
+            print(f"  - {r['subject']} / {r['assessment']}: {r['raw_level']}")
+        raise SystemExit(2)
     if args.json:
         write_json(records, args.json)
     if args.csv:

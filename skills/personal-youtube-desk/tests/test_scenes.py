@@ -778,3 +778,101 @@ def test_all_collects_each_slide_once(talk, capsys):
 def test_all_takes_no_times(talk, capsys):
     assert yt.main(["scenes", VID, "0:10", "--all"]) == 1
     assert "시각 없이" in capsys.readouterr().out
+
+
+# ── 얌전히 앉아 말하는 발표자 (T309 두 번째) ──────────────────
+# 총괄이 진짜 영상에서 잰 움직임(_live): 발표자 0.14~0.53, 가운데 0.38. 0.45 를 넘는 장은 29%뿐.
+
+def calm_person(i: int):
+    """책꽂이·창틀은 그대로이고 앉은 사람의 얼굴·손·윗몸만 조금씩 움직인다. 움직임 크기는 때마다 다르다."""
+    frame = np.full((720, 1280, 3), (200, 206, 212), np.uint8)
+    for y in (90, 200, 310, 420):
+        cv2.line(frame, (40, y), (330, y), (40, 50, 60), 4)
+        _glyphs(frame, 55, y - 40, 8, (30, 30, 30))
+    for x in (960, 1090, 1220):
+        cv2.line(frame, (x, 60), (x, 430), (60, 60, 60), 4)
+    step = (i // 5) % 2  # 1초마다 조금 옮겨 앉는다
+    size = (3, 0, 4, 2, 4, 3, 5, 1, 5)[(i // 25) % 9]  # 5초마다 손짓 크기가 바뀐다
+    dx, dy = step * 12, step * 8
+    body = (dx, dy) if size else (0, 0)  # 가장 얌전할 때는 얼굴만
+    _checks(frame, 470, 360, 810, 720, *body)
+    cv2.ellipse(frame, (640 + dx, 250 + dy), (75, 100), 0, 0, 360, (130, 165, 215), -1)
+    for x in (610, 670):
+        cv2.circle(frame, (x + dx, 230 + dy), 9, (40, 30, 30), -1)
+    for k, (x, y) in enumerate(((345, 400), (860, 400), (345, 250), (860, 250))):  # 손
+        move = step * 40 if k < size - 1 else 0
+        _glyphs(frame, x + move, y, 3, (40, 40, 40))
+        _glyphs(frame, x + move, y + 34, 3, (40, 40, 40))
+    return frame
+
+
+def live_of(tmp_path, scene, seconds=70):
+    video = make_video(tmp_path / "live.mp4", [(0, scene)], seconds=seconds, size=(1280, 720))
+    cap = cv2.VideoCapture(str(video))
+    try:
+        feats = [scenes._features(frame) for _, frame in scenes.read_frames(cap, 0)]
+    finally:
+        cap.release()
+    return [scenes._live(feats, i)[0] for i in range(len(feats))]
+
+
+def test_calm_person_moves_like_the_real_one(tmp_path):
+    live = np.array(live_of(tmp_path, calm_person))
+    assert 0.25 <= np.median(live) <= 0.45 and live.max() <= 0.6
+    assert float(np.mean(live > scenes.LIVE_MAX)) < 0.35
+    assert scenes.frame_score(calm_person(0)) >= scenes.GRAPH_MIN  # 점수로는 안 갈린다
+
+
+def test_calm_person_who_keeps_coming_back_is_not_a_slide(tmp_path):
+    parts = [(0, calm_person), (30, slide(0)), (36, calm_person), (66, slide(1)), (72, calm_person),
+             (102, slide(2)), (108, calm_person)]
+    slides, _ = slides_in(tmp_path, parts, 140)
+    assert [which(x["frame"]) for x in slides] == [[0], [1], [2]]
+
+
+def test_slide_held_for_a_fifth_of_the_video_stays(tmp_path):
+    parts = [(0, calm_person), (20, slide(1)), (60, calm_person), (90, slide(2)), (96, calm_person),
+             (130, slide(2)), (136, calm_person)]
+    slides, _ = slides_in(tmp_path, parts, 170)
+    assert [which(x["frame"]) for x in slides] == [[1], [2]]
+
+
+def test_video_with_hardly_any_presenter_keeps_every_slide(tmp_path):
+    # 같은 틀의 슬라이드로 몇 번씩 돌아온다 — 되풀이만으로는 빼지 않는다
+    parts = [(0, slide(0)), (15, slide(1)), (30, slide(2)), (45, slide(0)), (60, slide(1)),
+             (75, calm_person), (80, slide(2)), (95, slide(0))]
+    slides, _ = slides_in(tmp_path, parts, 110)
+    assert sorted(which(x["frame"]) for x in slides) == [[0], [1], [2]]
+
+
+@pytest.fixture
+def calm_talk(tmp_path, monkeypatch):
+    """얌전한 발표자가 여러 번 돌아오는 160초. 30초에 첫 장, 100초에 둘째 장."""
+    folder = tmp_path / f"차분한 강의 {VID}"
+    parts = [(0, calm_person), (30, slide(0)), (40, calm_person), (100, slide(1)), (110, calm_person)]
+    make_video(folder / "video" / f"{VID}.1080.mp4", parts, seconds=160, size=(1280, 720))
+    (folder / "info.json").write_text(json.dumps({"title": "차분한 강의", "duration": 160}), encoding="utf-8")
+    monkeypatch.setattr(yt, "saved_root", lambda: tmp_path)
+    monkeypatch.setattr(yt, "maybe_reexec", lambda: None)
+    monkeypatch.setattr(yt, "yt_dlp", lambda *a, **k: pytest.fail("영상을 받으면 안 됨"))
+    monkeypatch.setattr(yt, "cmd_get", lambda *a: pytest.fail("유튜브를 부르면 안 됨"))
+    return folder
+
+
+def test_asked_places_use_the_whole_video_to_know_the_presenter(calm_talk, capsys):
+    # 구간·시각 하나만 봐서는 발표자가 몇 번 나오는지 알 수 없다
+    out = calm_talk / "장면"
+    assert yt.main(["scenes", VID, "0:10", "0:35~0:55", "1:05~1:25", "2:20"]) == 0
+    assert "슬라이드 없음: 3, 4번" in capsys.readouterr().out
+    state = json.loads((out / "장면.json").read_text(encoding="utf-8"))
+    mine = [x for x in state["items"] if x["no"] < 3]
+    assert [(x["no"], x["sub"], which(photo(out / x["file"]))) for x in mine] == [(1, 1, [0]), (2, 1, [0])]
+
+
+def test_all_drops_the_calm_presenter(calm_talk, monkeypatch, capsys):
+    # 작은 화질을 못 받으면 큰 것을 그대로 훑는다
+    monkeypatch.setattr(yt, "yt_dlp", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "403"))
+    out = calm_talk / "장면"
+    assert yt.main(["scenes", VID, "--all"]) == 0
+    names = sorted((p.name for p in out.glob("*.jpg")), key=lambda n: n.split("_")[0])
+    assert [which(photo(out / n)) for n in names] == [[0], [1]]

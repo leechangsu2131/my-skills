@@ -42,25 +42,31 @@ class NotebookUploadTests(unittest.TestCase):
             create=False,
             check=False,
             expect_sources=None,
+            replace=False,
             files=[],
         )
         defaults.update(overrides)
         return argparse.Namespace(**defaults)
 
+    def test_account_env_keeps_custom_name_and_flattened_suffix_compatibility(self):
+        with patch.dict(os.environ, {"LOGIN": "flat-account", "CUSTOM__LOGIN": ""}):
+            self.assertEqual("flat-account", nb_upload._account_value("CUSTOM__LOGIN"))
+            self.assertEqual("flat-account", nb_upload._account_value("LOGIN"))
+
     def test_find_target_matches_only_title_and_rejects_duplicates(self):
         client = FakeClient()
         cards = [
-            {"title": "KB 리서치 2026-12", "href": "https://notebook.google.com/notebook/one"},
-            {"title": "다른 노트북", "href": "https://notebook.google.com/notebook/two"},
+            {"title": "KB 리서치 2026-12", "href": "fake-target-one"},
+            {"title": "다른 노트북", "href": "fake-target-two"},
         ]
         with patch.object(nb_upload, "_list_home_cards", return_value=cards):
             found = nb_upload._find_target(client, "KB 리서치 2026-12")
-            self.assertEqual("https://notebook.google.com/notebook/one", found["href"])
+            self.assertEqual("fake-target-one", found["href"])
             self.assertIsNone(nb_upload._find_target(client, "KB 리서치"))
 
         dup_cards = [
-            {"title": "중복 노트북", "href": "https://notebook.google.com/notebook/a"},
-            {"title": "중복 노트북", "href": "https://notebook.google.com/notebook/b"},
+            {"title": "중복 노트북", "href": "fake-target-a"},
+            {"title": "중복 노트북", "href": "fake-target-b"},
         ]
         with patch.object(nb_upload, "_list_home_cards", return_value=dup_cards):
             with self.assertRaisesRegex(RuntimeError, "2개 있어 멈췄습니다"):
@@ -77,7 +83,7 @@ class NotebookUploadTests(unittest.TestCase):
             patch.object(nb_upload, "_json_url", return_value={}),
             patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
             patch.object(nb_upload, "_account", return_value="fake-account"),
-            patch.object(nb_upload, "_go_to_title", return_value=("https://notebook.google.com/notebook/fake", ["가짜 노트북"])),
+            patch.object(nb_upload, "_go_to_title", return_value=("fake-target", ["가짜 노트북"])),
             patch.object(nb_upload, "_open_sources_tab"),
             patch.object(nb_upload, "_snapshot", return_value={"title": "가짜 노트북", "sources": ["one", "two"], "spinners": 0}),
             patch.object(nb_upload, "_share_is_restricted", return_value=True),
@@ -91,6 +97,32 @@ class NotebookUploadTests(unittest.TestCase):
         self.assertTrue(client.closed)
         close_target.assert_called_once_with(9222, "target")
 
+    def test_run_reads_scoped_account_from_real_load_env(self):
+        """중앙 .env의 스킬별 이름을 실제 공통 로더가 ACCOUNT로 펼치는 경로를 확인한다."""
+        import skill_env
+
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as folder:
+            env_file = Path(folder) / ".env"
+            env_file.write_text("UTIL_NOTEBOOKLM__ACCOUNT=test-account\n", encoding="utf-8")
+            args = self._base_args(check=True, account_env="UTIL_NOTEBOOKLM__ACCOUNT")
+            with patch.dict(os.environ, {"MY_SKILLS_ENV": str(env_file)}, clear=False):
+                for key in ("ACCOUNT", "UTIL_NOTEBOOKLM__ACCOUNT"):
+                    os.environ.pop(key, None)
+                with (
+                    patch.object(nb_upload, "PORTS", [9222]),
+                    patch.object(nb_upload, "_json_url", return_value={}),
+                    patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
+                    patch.object(nb_upload, "_account", return_value="test-account"),
+                    patch.object(nb_upload, "_go_to_title", return_value=("fake-target", [])),
+                    patch.object(nb_upload, "_open_sources_tab"),
+                    patch.object(nb_upload, "_snapshot", return_value={"title": "가짜 노트북", "sources": [], "spinners": 0}),
+                    patch.object(nb_upload, "_share_is_restricted", return_value=True),
+                    patch.object(nb_upload, "_close_target"),
+                ):
+                    self.assertEqual(0, nb_upload.run(args))
+                self.assertEqual("test-account", os.environ["ACCOUNT"])
+
     def test_check_stops_when_source_count_differs_from_expect_sources(self):
         client = FakeClient()
         args = self._base_args(check=True, expect_sources=4)
@@ -101,7 +133,7 @@ class NotebookUploadTests(unittest.TestCase):
             patch.object(nb_upload, "_json_url", return_value={}),
             patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
             patch.object(nb_upload, "_account", return_value="fake-account"),
-            patch.object(nb_upload, "_go_to_title", return_value=("https://notebook.google.com/notebook/fake", ["가짜 노트북"])),
+            patch.object(nb_upload, "_go_to_title", return_value=("fake-target", ["가짜 노트북"])),
             patch.object(nb_upload, "_open_sources_tab"),
             patch.object(nb_upload, "_snapshot", return_value={"title": "가짜 노트북", "sources": ["one"], "spinners": 0}),
             patch.object(nb_upload, "_share_is_restricted", return_value=True),
@@ -150,7 +182,7 @@ class NotebookUploadTests(unittest.TestCase):
                 patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
                 patch.object(nb_upload, "_account", return_value="fake-account"),
                 patch.object(nb_upload, "_go_to_title", return_value=("", [])),
-                patch.object(nb_upload, "_create_notebook", return_value="https://notebook.google.com/notebook/new") as create_nb,
+                patch.object(nb_upload, "_create_notebook", return_value="fake-target-new") as create_nb,
                 patch.object(nb_upload, "_open_sources_tab"),
                 patch.object(nb_upload, "_snapshot", side_effect=snaps),
                 patch.object(nb_upload, "_set_title", return_value=True) as set_title,
@@ -178,7 +210,7 @@ class NotebookUploadTests(unittest.TestCase):
                 patch.object(nb_upload, "_json_url", return_value={}),
                 patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
                 patch.object(nb_upload, "_account", return_value="fake-account"),
-                patch.object(nb_upload, "_go_to_title", return_value=("https://notebook.google.com/notebook/fake", ["가짜 노트북"])),
+                patch.object(nb_upload, "_go_to_title", return_value=("fake-target", ["가짜 노트북"])),
                 patch.object(nb_upload, "_open_sources_tab"),
                 patch.object(nb_upload, "_snapshot", return_value={"title": "가짜 노트북", "sources": ["report.md"], "spinners": 0}),
                 patch.object(nb_upload, "_share_is_restricted", return_value=True),
@@ -189,6 +221,132 @@ class NotebookUploadTests(unittest.TestCase):
                     nb_upload.run(args)
             set_files.assert_not_called()
         self.assertTrue(client.closed)
+
+    def test_replace_requires_new_same_named_source_to_be_read_before_removal(self):
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "topic.md"
+            source.write_text("new body", encoding="utf-8")
+            args = self._base_args(files=[str(source)], replace=True)
+            with (
+                patch.dict(os.environ, {"UTIL_NOTEBOOKLM__ACCOUNT": "fake-account"}),
+                patch.dict(sys.modules, {"skill_env": SimpleNamespace(load_env=lambda: None)}),
+                patch.object(nb_upload, "PORTS", [9222]),
+                patch.object(nb_upload, "_json_url", return_value={}),
+                patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
+                patch.object(nb_upload, "_account", return_value="fake-account"),
+                patch.object(nb_upload, "_go_to_title", return_value=("fake-target", [])),
+                patch.object(nb_upload, "_open_sources_tab"),
+                patch.object(nb_upload, "_snapshot", return_value={"title": "가짜 노트북", "sources": ["topic.md"], "spinners": 0}),
+                patch.object(nb_upload, "_share_is_restricted", return_value=True),
+                patch.object(nb_upload, "_named_source_identities", return_value=["old-card-id"]),
+                patch.object(nb_upload, "_click_upload_and_set_files"),
+                patch.object(nb_upload, "_wait_sources", return_value={"title": "가짜 노트북", "sources": ["topic.md"], "spinners": 0}),
+                patch.object(nb_upload, "_remove_one_named_source") as remove,
+                patch.object(nb_upload, "_close_target"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "읽힘을 확인하지 못해 옛것을 남겼습니다"):
+                    nb_upload.run(args)
+            remove.assert_not_called()
+
+    def test_replace_removes_only_after_duplicate_source_read_is_verified(self):
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "topic.md"
+            source.write_text("new body", encoding="utf-8")
+            args = self._base_args(files=[str(source)], replace=True)
+            snapshots = iter([
+                {"title": "가짜 노트북", "sources": ["topic.md"], "spinners": 0},
+                {"title": "가짜 노트북", "sources": ["topic.md", "topic.md"], "spinners": 0},
+                {"title": "가짜 노트북", "sources": ["topic.md"], "spinners": 0},
+            ])
+            with (
+                patch.dict(os.environ, {"UTIL_NOTEBOOKLM__ACCOUNT": "fake-account"}),
+                patch.dict(sys.modules, {"skill_env": SimpleNamespace(load_env=lambda: None)}),
+                patch.object(nb_upload, "PORTS", [9222]),
+                patch.object(nb_upload, "_json_url", return_value={}),
+                patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
+                patch.object(nb_upload, "_account", return_value="fake-account"),
+                patch.object(nb_upload, "_go_to_title", return_value=("fake-target", [])),
+                patch.object(nb_upload, "_open_sources_tab"),
+                patch.object(nb_upload, "_snapshot", side_effect=lambda _client: next(snapshots)),
+                patch.object(nb_upload, "_share_is_restricted", return_value=True),
+                patch.object(nb_upload, "_named_source_identities", side_effect=[["old-card-id"], ["old-card-id", "new-card-id"], ["new-card-id"]]),
+                patch.object(nb_upload, "_source_body_matches", return_value=True),
+                patch.object(nb_upload, "_click_upload_and_set_files"),
+                patch.object(nb_upload, "_wait_sources", return_value={"title": "가짜 노트북", "sources": ["topic.md", "topic.md"], "spinners": 0}),
+                patch.object(nb_upload, "_remove_one_named_source", return_value={"title": "가짜 노트북", "sources": ["topic.md"], "spinners": 0}) as remove,
+                patch.object(nb_upload, "_ensure_title_after_upload"),
+                patch.object(nb_upload, "_close_target"),
+                patch.object(nb_upload.time, "sleep"),
+            ):
+                self.assertEqual(0, nb_upload.run(args))
+            remove.assert_called_once_with(client, "topic.md", 1, "old-card-id")
+
+    def test_remove_selector_targets_saved_old_identity_independent_of_card_order(self):
+        for old_is_first in (True, False):
+            with self.subTest(old_is_first=old_is_first):
+                old_id = "old-card-id"
+                _cards = [old_id, "new-card-id"] if old_is_first else ["new-card-id", old_id]
+                client = FakeClient()
+                expressions = []
+
+                def js(expression):
+                    expressions.append(expression)
+                    if "name =>" in expression:
+                        selected = next((card_id for card_id in _cards if card_id in expression), None)
+                        return {"x": 10, "y": 10} if selected == old_id else None
+                    if "source-item-remove" in expression:
+                        return {"x": 10, "y": 10}
+                    if "mat-dialog-container" in expression:
+                        return True
+                    return {"title": "가짜 노트북", "sources": ["topic.md"], "spinners": 0}
+
+                client.js = js
+                with patch.object(nb_upload.time, "sleep"):
+                    result = nb_upload._remove_one_named_source(client, "topic.md", 1, old_id)
+                self.assertEqual(["topic.md"], result["sources"])
+                selector = next(value for value in expressions if "single-source-container" in value)
+                self.assertIn('"old-card-id"', selector)
+                self.assertIn('=== "old-card-id"', selector)
+                self.assertIn("matches.length !== 1", selector)
+
+    def test_named_source_identity_requires_unique_dom_id_to_identify_old_card(self):
+        client = FakeClient()
+        client.js = lambda _expression: ["old-card-id"]
+        self.assertEqual(["old-card-id"], nb_upload._named_source_identities(client, "topic.md"))
+
+    def test_replace_keeps_old_source_when_new_body_cannot_be_verified(self):
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "topic.md"
+            source.write_text("complete new body", encoding="utf-8")
+            args = self._base_args(files=[str(source)], replace=True)
+            snapshots = iter([
+                {"title": "가짜 노트북", "sources": ["topic.md"], "spinners": 0},
+                {"title": "가짜 노트북", "sources": ["topic.md", "topic.md"], "spinners": 0},
+            ])
+            with (
+                patch.dict(os.environ, {"UTIL_NOTEBOOKLM__ACCOUNT": "fake-account"}),
+                patch.dict(sys.modules, {"skill_env": SimpleNamespace(load_env=lambda: None)}),
+                patch.object(nb_upload, "PORTS", [9222]),
+                patch.object(nb_upload, "_json_url", return_value={}),
+                patch.object(nb_upload, "_new_background_tab", return_value=("target", client)),
+                patch.object(nb_upload, "_account", return_value="fake-account"),
+                patch.object(nb_upload, "_go_to_title", return_value=("fake-target", [])),
+                patch.object(nb_upload, "_open_sources_tab"),
+                patch.object(nb_upload, "_snapshot", side_effect=lambda _client: next(snapshots)),
+                patch.object(nb_upload, "_share_is_restricted", return_value=True),
+                patch.object(nb_upload, "_named_source_identities", side_effect=[["old-card-id"], ["old-card-id", "new-card-id"]]),
+                patch.object(nb_upload, "_click_upload_and_set_files"),
+                patch.object(nb_upload, "_wait_sources", return_value={"title": "가짜 노트북", "sources": ["topic.md", "topic.md"], "spinners": 0}),
+                patch.object(nb_upload, "_source_body_matches", return_value=False),
+                patch.object(nb_upload, "_remove_one_named_source") as remove,
+                patch.object(nb_upload, "_close_target"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "본문 전체가 파일과 같은지 확인하지 못해 옛 소스를 남겼습니다"):
+                    nb_upload.run(args)
+            remove.assert_not_called()
 
     def test_click_upload_uses_file_chooser_intercept_and_cleans_up(self):
         client = FakeClient()

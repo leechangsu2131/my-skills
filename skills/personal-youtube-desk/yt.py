@@ -8,6 +8,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 SKILL_DIR = Path(__file__).resolve().parent
+if str(SKILL_DIR) not in sys.path:
+    sys.path.insert(0, str(SKILL_DIR))
+import page_reader
 sys.path.insert(0, str(SKILL_DIR.parent / "_shared"))
 from skill_env import data_dir, load_env
 
@@ -47,6 +50,7 @@ def get_id(value: str) -> str | None:
     except ValueError:
         pass
     return None
+
 
 def words(text: str) -> list[str]:
     out = []
@@ -419,7 +423,7 @@ def read_page(url: str, seconds: int = 8) -> tuple[list[tuple[str, str]], list[s
     import win32api, win32process
     watcher = threading.Thread(target=quiet_new_window, daemon=True)
     watcher.start()
-    subprocess.Popen([str(chrome), f"--profile-directory={profile}", "--new-window", url])
+    process = subprocess.Popen([str(chrome), f"--profile-directory={profile}", "--new-window", url])
     end, hwnd = time.time() + 25, None
     while time.time() < end and hwnd is None:
         time.sleep(0.5)
@@ -429,21 +433,17 @@ def read_page(url: str, seconds: int = 8) -> tuple[list[tuple[str, str]], list[s
         watcher.join(2)
         raise RuntimeError("유튜브 창을 못 찾음")
     window = auto.ControlFromHandle(hwnd)
+    links, texts = [], []
     try:
         time.sleep(seconds)
-        links, texts = [], []
-        controls = quiet_view.read(hwnd, lambda: list(uia_fast.read_controls(window)), lambda cs: bool(cs), seconds=4) or []
-        for c in controls:
-            name = c.Name.strip()
-            if c.ControlTypeName == "HyperlinkControl":
-                links.append((str(c.Element.GetCachedPropertyValue(uia_fast.VALUE) or ""), name))
-            elif c.ControlTypeName == "TextControl" and name and (not texts or texts[-1] != name):
-                texts.append(name)
+        links, texts = page_reader.read_all(window, hwnd, quiet_view, uia_fast, auto, get_id, page_reader.playlist_total)
         return links, texts
     finally:
         stop.set()
         watcher.join(2)
-        window.GetWindowPattern().Close()
+        # ControlFromHandle 는 PaneControl 이 될 수 있어 WindowPattern 이 없다.
+        # WM_CLOSE 는 정확히 이 호출에서 연 hwnd 에만 보낸다.
+        page_reader.close_opened_window(hwnd, before, win32gui)
 
 def lists_path() -> Path:
     p = data_dir("personal-youtube-desk") / "lists.json"
@@ -543,10 +543,10 @@ def cmd_new(query: str, top: int = 10) -> int:
         entry = matched[0]
         links, texts = read_page(f"https://www.youtube.com/playlist?list={entry['id']}")
         videos = rows_from(links, texts)
+        total_count = page_reader.playlist_total(texts)
         sort_label = playlist_sort_label(texts)
         cache["playlists"] = playlists
-        cache.setdefault("lists", {})[entry["name"]] = {"id": entry["id"], "read_at": datetime.now(timezone.utc).isoformat(), "videos": videos}
-        cache["read_at"] = datetime.now(timezone.utc).isoformat()
+        cache.setdefault("lists", {})[entry["name"]] = {"id": entry["id"], "read_at": datetime.now(timezone.utc).isoformat(), "total_count": total_count, "videos": videos}
         write_list_cache(cache)
     except Exception as exc:
         print(f"새 영상 목록 읽기 실패: {exc}")
@@ -577,6 +577,8 @@ def cmd_new(query: str, top: int = 10) -> int:
     vault_count = len({v.get("id") for v in ordered if v.get("id")} & vault_ids_cache) if vault_ids_cache is not None else 0
     new_videos = [v for v in checked if vault_ids_cache is None or v.get("id") not in vault_ids_cache]
     print(heading)
+    if total_count is not None:
+        print(f"목록 편수: 화면 {total_count}편 · 읽음 {len(videos)}편" + (" · 모자람" if len(videos) < total_count else ""))
     print(f"점검함 {len(ordered) - len(checked)} · 볼트에 정리됨 {vault_count}{vault_note}")
     print(f"재생목록: {entry['name']} | 새 영상 {len(new_videos)}편")
     print("차례\tid\t제목\t채널\t길이")

@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import re
+import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date
@@ -1260,6 +1261,15 @@ def changed(root: Path | None = None) -> list[Path]:
     return [Path(p) for p, meta in outputs.items() if state.get(p) != meta["sha256"]]
 
 
+def removed_uploads(root: Path | None = None) -> list[Path]:
+    """올렸는데 지금 책장에는 없는 파일 — 노트북에 옛 소스가 남아 겹치니 빼야 한다."""
+    out = (root or app_data().parent) / SHELF
+    if not (out / SUMMARY).exists() or not (out / STATE).exists():
+        return []
+    summary = json.loads((out / SUMMARY).read_text(encoding="utf-8"))
+    return sorted(Path(p) for p in json.loads((out / STATE).read_text(encoding="utf-8")) if p not in summary)
+
+
 def mark_uploaded(paths: list[str], root: Path | None = None) -> int:
     root = root or app_data().parent
     out = root / SHELF
@@ -1269,9 +1279,12 @@ def mark_uploaded(paths: list[str], root: Path | None = None) -> int:
     for raw in paths:
         path = Path(raw)
         key = str(path if path.is_absolute() else out / path)
-        if key not in summary:
+        if key in summary:
+            state[key] = summary[key]["sha256"]
+        elif key in state:
+            del state[key]  # 책장에서 없어져 노트북에서도 뺀 것
+        else:
             raise ValueError(f"책장 결과에 없는 파일: {raw}")
-        state[key] = summary[key]["sha256"]
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     return len(paths)
 
@@ -1294,6 +1307,8 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "changed":
         for path in changed():
             print(path)
+        for path in removed_uploads():  # 올릴 경로 목록(stdout)과 섞이지 않게 따로
+            print(f"뺄 것(노트북의 옛 소스를 빼고 mark-uploaded 에 함께): {path}", file=sys.stderr)
     else:
         print(f"올린 기록 {mark_uploaded(args.files)}건 갱신")
     return 0

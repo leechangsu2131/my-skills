@@ -209,6 +209,23 @@ class ShelfBuildAndStateTests(unittest.TestCase):
             (out / "책장요약.json").write_text(json.dumps({str(path): {"sha256": digest2}}), encoding="utf-8")
             self.assertEqual(shelves.changed(root), [path])
 
+    def test_uploaded_source_that_disappeared_is_reported(self):
+        """합친 산업 파일처럼 이름이 바뀌면 노트북에 남은 옛 소스를 빼라고 알려 준다 (ISSUE-015)."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            out = root / "책장"
+            old = out / "투자 2 산업별" / "가·나_2026년하반기.md"
+            new = out / "투자 2 산업별" / "가_2026년하반기.md"
+            new.parent.mkdir(parents=True)
+            new.write_text("# 새", encoding="utf-8")
+            (out / "책장요약.json").write_text(json.dumps({str(new): {"sha256": "n"}}), encoding="utf-8")
+            (out / "올린기록.json").write_text(json.dumps({str(old): "o"}), encoding="utf-8")
+            self.assertEqual(shelves.removed_uploads(root), [old])
+            self.assertEqual(shelves.mark_uploaded([str(old), str(new)], root), 2)
+            self.assertEqual((shelves.changed(root), shelves.removed_uploads(root)), ([], []))
+            with self.assertRaises(ValueError):
+                shelves.mark_uploaded(["없는파일.md"], root)
+
     def test_memo_keeps_real_date_not_new_years_day(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

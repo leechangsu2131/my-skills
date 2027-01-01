@@ -30,7 +30,7 @@ class WebStopTests(unittest.TestCase):
             file = Path(tmp) / "web-stops.json"
             until = web_stop.human_check("deepseek", now=datetime(2026, 12, 27, 14, 24, tzinfo=SEOUL), file=file)
             self.assertEqual(until, datetime(2026, 12, 28, 0, 0, tzinfo=SEOUL))
-            self.assertIn("사람 확인", web_stop.blocked("deepseek", file=file))
+            self.assertIn("사람 확인", web_stop.blocked("deepseek", now=datetime(2026, 12, 27, 14, 24, tzinfo=SEOUL), file=file))
 
     def test_repeat_question_only_blocks_same_site_same_day_unless_again_is_used_by_caller(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -12703,9 +12703,12 @@ class Manager(QMainWindow):
         self.scanner.start(hwnds)
 
     def save_pauses(self):
+        if usage_pause.LOAD_FAILED:
+            return False
         write_json_atomic(self.pause_path, self.pauses)
         self.pause_mtime = self.pause_path.stat().st_mtime
         self.__dict__["_pause_repair_pending"] = False
+        return True
 
     def reload_pauses(self, force: bool = False):
         """다른 곳(usage_pause.py --text 등)에서 고친 것을 놓치지 않게 파일이 바뀌었으면 다시 읽는다."""
@@ -12761,6 +12764,8 @@ class Manager(QMainWindow):
     def record_pause(self, key: str, line: str, announce: bool = True) -> datetime | None:
         sid = self.sid(key)
         resume = usage_pause.record(self.pause_path, sid, line)
+        if resume is None:
+            return None  # 못 읽거나 못 썼으면 다음 감지에서 다시 적는다
         self.reload_pauses(force=True)
         if self.__dict__.get("_pause_repair_pending"):
             self.save_pauses()  # 이번 쓰기와 함께 오래된 날짜 기록도 바로잡는다

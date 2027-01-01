@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import shared_json
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -253,7 +254,9 @@ def link_sid(key: str, account: str) -> str | None:
 
 
 def load_links(path: Path) -> dict[str, str]:
-    data = read_json(path)
+    data, status = shared_json.read(path, {}, valid=lambda v: isinstance(v, dict))
+    if status == "failed":
+        raise OSError(f"프로필 연결을 읽지 못함: {path}")
     if not isinstance(data, dict):
         return {}
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and v}
@@ -262,9 +265,7 @@ def load_links(path: Path) -> dict[str, str]:
 def save_links(path: Path, links: dict[str, str]) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(links, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    shared_json.write(path, json.dumps(links, ensure_ascii=False, indent=2))
 
 
 def apply_links(profiles: dict[str, dict], links: dict[str, str],

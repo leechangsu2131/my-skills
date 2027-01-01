@@ -9,6 +9,7 @@ import imaplib
 import io
 import json
 import os
+import shared_json
 import re
 import struct
 import subprocess
@@ -472,31 +473,35 @@ def select_generated_image(
 
 
 def _load_image_history(history_path: Path = HISTORY_PATH) -> dict[str, list[str]]:
-    if not history_path or not history_path.is_file():
+    if not history_path:
         return {"urls": [], "hashes": []}
+    data, status = shared_json.read(history_path, {"urls": [], "hashes": []}, valid=lambda v: isinstance(v, dict) and isinstance(v.get("urls", []), list) and isinstance(v.get("hashes", []), list))
+    if status == "failed":
+        raise OSError(f"그림 기록을 읽지 못함: {history_path}")
     try:
-        data = json.loads(history_path.read_text(encoding="utf-8"))
         urls = [str(u) for u in (data.get("urls") or []) if isinstance(u, str)]
         hashes = [str(h) for h in (data.get("hashes") or []) if isinstance(h, str)]
         return {"urls": urls[-200:], "hashes": hashes[-200:]}
-    except (OSError, ValueError, TypeError):
+    except (ValueError, TypeError):
         return {"urls": [], "hashes": []}
 
 
 def _record_image_history(src: str, digest: str, history_path: Path = HISTORY_PATH) -> None:
     if not history_path:
         return
-    history = _load_image_history(history_path)
-    if src and src not in history["urls"]:
-        history["urls"].append(src)
-        history["urls"] = history["urls"][-200:]
-    if digest and digest not in history["hashes"]:
-        history["hashes"].append(digest)
-        history["hashes"] = history["hashes"][-200:]
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = history_path.with_suffix(history_path.suffix + ".tmp")
-    tmp.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, history_path)
+    try:
+        with shared_json.lock(history_path):
+            history = _load_image_history(history_path)
+            if src and src not in history["urls"]:
+                history["urls"].append(src)
+                history["urls"] = history["urls"][-200:]
+            if digest and digest not in history["hashes"]:
+                history["hashes"].append(digest)
+                history["hashes"] = history["hashes"][-200:]
+            shared_json.write(history_path, json.dumps(history, ensure_ascii=False, indent=2))
+    except OSError as exc:
+        print(f"그림 기록을 저장하지 못했습니다: {exc}")
+        return
 
 
 def validate_downloaded_image(
@@ -674,26 +679,22 @@ def parse_reset_time(text: str, *, now: datetime | None = None) -> datetime:
 
 
 def _load_quota(quota_path: Path = QUOTA_PATH) -> dict[str, dict]:
-    if not quota_path or not quota_path.is_file():
+    if not quota_path:
         return {}
+    data, status = shared_json.read(quota_path, {}, valid=lambda v: isinstance(v, dict))
+    if status == "failed":
+        raise OSError(f"계정 한도 기록을 읽지 못함: {quota_path}")
     try:
-        data = json.loads(quota_path.read_text(encoding="utf-8"))
         accts = data.get("accounts") if isinstance(data, dict) else {}
         return dict(accts) if isinstance(accts, dict) else {}
-    except (OSError, ValueError, TypeError):
+    except (ValueError, TypeError):
         return {}
 
 
 def _save_quota(accounts_map: dict[str, dict], quota_path: Path = QUOTA_PATH) -> None:
     if not quota_path:
         return
-    quota_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = quota_path.with_suffix(quota_path.suffix + ".tmp")
-    tmp.write_text(
-        json.dumps({"accounts": accounts_map}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    os.replace(tmp, quota_path)
+    shared_json.write(quota_path, json.dumps({"accounts": accounts_map}, ensure_ascii=False, indent=2))
 
 
 def _quota_entry_for(account: str, accounts_map: dict[str, dict]) -> dict | None:
@@ -753,13 +754,17 @@ def record_account_quota(
     if cur.tzinfo is None:
         cur = cur.astimezone()
     reset_dt = parse_reset_time(raw_text, now=cur)
-    accounts_map = _load_quota(quota_path)
-    accounts_map[key] = {
-        "reset_at": reset_dt.isoformat(),
-        "raw": re.sub(r"\s+", " ", raw_text or "").strip()[:240],
-        "updated_at": cur.isoformat(),
-    }
-    _save_quota(accounts_map, quota_path)
+    try:
+        with shared_json.lock(quota_path):
+            accounts_map = _load_quota(quota_path)
+            accounts_map[key] = {
+                "reset_at": reset_dt.isoformat(),
+                "raw": re.sub(r"\s+", " ", raw_text or "").strip()[:240],
+                "updated_at": cur.isoformat(),
+            }
+            _save_quota(accounts_map, quota_path)
+    except OSError as exc:
+        print(f"계정 한도 기록을 저장하지 못했습니다: {exc}")
     return reset_dt
 
 

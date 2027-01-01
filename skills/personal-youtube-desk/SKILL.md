@@ -37,6 +37,7 @@ metadata:
 | "강의 노트로", 슬라이드가 많은 강의 | [personal-video-note](../personal-video-note/SKILL.md) |
 | "좋아요 쌓인 것 정리" (여러 편) | [personal-knowledge-inbox](../personal-knowledge-inbox/SKILL.md) '유튜브 좋아요' |
 | "채널 영상 목록" | [personal-video-url](../personal-video-url/SKILL.md) |
+| "재생목록 새로 담아 줘" | `new "<재생목록>"` → `notebook.py fetch/build/status "<재생목록>"`; 올릴 때만 `notebook.py upload "<재생목록>"`. |
 | "따라 만들어 보자" (DIY·코딩) | 대본에서 차례·부품·❌ 를 뽑고 손이 필요한 장면은 `shots`. DIY 부품은 [personal-diy-parts](../personal-diy-parts/SKILL.md) |
 | "수업에 쓰자" | 대본에서 쓸 구간(시각)을 고르고 수업 스킬로 |
 | "무슨 내용이야" | 대본을 읽고 바로 답한다. 파일을 만들지 않는다 |
@@ -68,6 +69,10 @@ metadata:
 - 선생님이 오늘 제외한 작업자 번호는 `foreman idle` 이 걸러 준다고 가정하지 말고, 전송 전에 그 번호를 후보에서 빼며 남은 작업자가 없으면 보내지 않는다. (→ ISSUE-003)
 - `audit.py run` 은 `--top 1` 이 기본이다. 같은 부탁의 미완료 결과만 이어 하고, 새 결과 폴더를 고르면 첫 줄에 경로를 알린다. (→ ISSUE-003)
 - 전사 기준은 [docs/knowhow/transcription.md](../../docs/knowhow/transcription.md).
+- `read_page` 는 목록 전체 편수를 읽고 UIA 스크롤로 영상 링크를 누적한다. 화면 편수보다 적으면 `new` 가 읽음 수와 모자람을 알린다. 창 닫기는 이 호출에서 연 핸들만 `WM_CLOSE` 로 닫고, 닫기 실패로 읽은 결과를 버리지 않는다 (→ ISSUE-004).
+- `notebook.py fetch/build/status/upload "<재생목록>"` 은 대본 없는 영상만 차례로 받고, 429 에서 멈춘 뒤 다음 호출에 이어 간다. `upload` 는 현재 묶음을 내용 해시 앞 6자를 붙인 소스 이름으로 올린다. `올림.json` 에 해시·소스 이름·지울 옛 이름을 먼저 적고, 기록된 이름만 정확히 하나일 때 지운다. 주제에서 빠진 묶음의 기록도 현재 묶음 업로드를 마친 뒤 같은 이름 확인으로 지운다. 중간에 멈춰도 새 이름이 있으면 다시 올리지 않고 남은 삭제를 잇는다. 옛 형식 `파일명: 해시` 는 파일명을 옛 소스 이름으로 읽는다. 묶음은 `data_dir("personal-youtube-desk")/notebooks/` 에만 쓰고 `주제.csv` 에서 분류를 고친다. 목록을 다시 읽을 때 전역 `read_at` 은 건드리지 않는다 (→ ISSUE-004).
+- 자막 없음 기록은 확인된 자막 트랙 부재나 멤버 전용만 남긴다. 시간 초과·정보/자막 받기 실패는 다음 `fetch` 에서 재시도한다. 목록 화면 수와 실제 읽은 수가 다르면 원인을 확인하기 전까지 `목록에서 읽지 못함`으로 알린다 (→ ISSUE-004).
+- 재생목록 이름에 깨진 문자나 불완전한 밑줄 꼬리가 있으면 묶음 폴더를 만들지 않는다 (→ ISSUE-004).
 
 ## 문서
 - [ISSUES.md](ISSUES.md) — 문제·해결 기록, 진행 중인 일

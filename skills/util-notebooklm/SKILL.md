@@ -34,7 +34,8 @@ metadata:
 | `prep <pdf…> [--images auto\|all\|none] [--title 제목]` | NotebookLM 에 올릴 소스: 쪽마다 `〔p.N〕` 을 붙인 글(`<PDF이름>.md`) + 흑백 그림 PDF(`<PDF이름>_그림.pdf`). `auto`(기본)는 글자가 거의 없는 쪽만, `all` 은 모든 쪽, `none` 은 그림 없음. 제목은 안 주면 PDF 이름. 50만 단어 한도에 가까우면 경고 | `sources/` |
 | `split <받은.md> [--pattern 정규식]` | 북마클릿 등으로 받은 md 를 제목 줄(`#`, `**`)에서 자르기. `--pattern` 을 주면 그 정규식이 든 제목에서만 자른다. 첫 제목 앞의 글은 버림. 조각 이름은 `01_제목.md` 꼴 | `notes/<받은 파일 이름>/` |
 | `nb list` / `nb add <주제> <주소> [--note 설명]` / `nb open <주제> [--q "찾을 내용"]` | 노트북 목록 관리. `open` 은 찾기 전용 질문을 복사하고 노트북을 연다(윈도우 전용) | `notebooks.json` |
-| `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] [--create] <파일…>` | 계정이 일치하는 CDP 연결의 새 백그라운드 탭에서 같은 이름의 노트북에 파일 추가(`--create` 가 있을 때만 없을 때 새로 만듦, 같은 이름이 둘 이상이면 멈춤). 이름이 겹치는 소스는 건너뛰지 않고 멈춘다. 업로드 읽힘·제목 재확인·공유 제한됨을 확인하고 자신이 연 탭을 닫는다. | 입력 파일만 |
+| `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] [--create] <파일…>` | 계정이 일치하는 CDP 연결의 새 백그라운드 탭에서 같은 이름의 노트북에 파일을 더한다(`--create` 가 있을 때만 없을 때 새로 만듦, 같은 이름이 둘 이상이면 멈춤). 파일 이름이 이미 있으면 중복 업로드를 막는다. | 입력 파일만 |
+| `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --delete-source <정확한 소스 이름>` | 그 이름이 목록에 정확히 하나 있을 때만 지우고, 목록에서 사라졌는지 확인한다. 이름이 없으면 이미 지운 것으로 성공 처리하고, 둘 이상이면 멈춘다. | 없음 |
 | `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --check [--expect-sources N]` | 계정·노트북·소스 개수(`--expect-sources` 를 주면 일치 여부)·공유 제한됨을 읽기만 확인 | 없음 |
 
 - 저장 위치는 모두 데이터 폴더 `내 문서\my-skills-data\util-notebooklm\` 아래다. `--out` 으로 바꿀 수 있다. 다만 `find`·`pages` 의 `--out` 은 **파일 경로**, `prep`·`split` 의 `--out` 은 **폴더**다.
@@ -61,7 +62,7 @@ metadata:
 - 지도서·교재는 저작물이다. 노트북을 공개로 공유하지 않는다.
 - Gemini 의 인용은 맞는 경우가 많지만(2026-11-22 시험 3/3 정확), 판단에 쓰기 전에 잘라 낸 원문 쪽으로 확인한다.
 - `nb_upload.py` 는 공개 API 가 아니라 기존 로그인 CDP 연결의 새 백그라운드 탭과 DOM 을 쓴다. 계정 주소는 중앙 `.env` 의 `UTIL_NOTEBOOKLM__ACCOUNT` 에 두며, 값이 없을 때만 실행 인자 `--account` 로 받는다. 계정이 일치하지 않거나 공유가 `제한됨`이 아니면 멈춘다. 실제 노트북에서는 `--check` 로 읽기 확인만 할 수 있다.
-- 올리기 전에는 대상 노트북의 공유가 `제한됨`인지 확인한다. 같은 이름의 소스가 있으면 중복 업로드를 막고 멈춘다. 본문 읽힘이 확인되고 업로드 후에도 공유가 제한됨이어야 성공이다.
+- 올리기 전에는 대상 노트북 공유가 `제한됨`인지 확인한다. 같은 이름의 소스는 중복 업로드하지 않는다. `--delete-source` 는 정확한 이름이 하나일 때만 지우고, 카드 ID나 본문 미리보기로 대상을 고르지 않는다.
 
 ## 문서
 

@@ -1,0 +1,495 @@
+"""재생목록의 자막을 받고 주제별 NotebookLM 소스 파일을 만든다."""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+SKILL_DIR = Path(__file__).resolve().parent
+if str(SKILL_DIR) not in sys.path:
+    sys.path.insert(0, str(SKILL_DIR))
+import yt
+
+
+OUT_ROOT = yt.data_dir("personal-youtube-desk") / "notebooks"
+LONG_SECONDS = 2 * 60 * 60
+PAUSE_SECONDS = 2.0
+TOPICS = {
+    "AI 에이전트·자동화": ("에이전트", "agent", "자동화", "automation", "워크플로", "workflow", "n8n", "make.com"),
+    "코딩·개발": ("코딩", "개발", "프로그래밍", "python", "파이썬", "코드", "코딩", "vibe coding", "커서", "cursor", "클로드 코드", "claude code"),
+    "생성형 AI·모델": ("gpt", "gemini", "claude", "llm", "모델", "추론", "생성형", "멀티모달", "openai", "anthropic"),
+    "지식관리·검색": ("노트북lm", "notebooklm", "rag", "지식관리", "옵시디언", "검색", "벡터", "문서", "vault"),
+    "프롬프트·활용법": ("프롬프트", "prompt", "활용법", "사용법", "입문", "가이드", "강의", "튜토리얼"),
+    "업무도구·생산성": ("생산성", "업무", "엑셀", "구글", "슬랙", "도구", "툴", "앱", "확장"),
+    "AI 산업·뉴스": ("뉴스", "전망", "산업", "시장", "투자", "정책", "저작권", "윤리", "미래"),
+    "하드웨어·로컬 AI": ("gpu", "그래픽", "로컬 llm", "ollama", "하드웨어", "서버", "vram", "맥미니", "npu"),
+}
+
+
+def safe_name(value: str) -> str:
+    if "\ufffd" in value or re.search(r"_{2,}$", value):
+        raise ValueError("재생목록 이름이 깨졌거나 불완전해 폴더를 만들지 않습니다.")
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", value).strip(" .") or "재생목록"
+
+
+def playlist(name: str) -> tuple[dict, list[dict]]:
+    cache = yt.read_list_cache()
+    entries = cache.get("lists", {})
+    key = next((k for k in entries if yt.name_matches(name, k)), None)
+    if not key:
+        raise ValueError(f"재생목록 목록이 없습니다. 먼저 yt.py new \"{name}\" 을 실행하세요.")
+    return {"name": key, **entries[key]}, entries[key].get("videos", [])
+
+
+def out_dir(name: str) -> Path:
+    path = OUT_ROOT / safe_name(name)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def metadata(video: dict) -> tuple[dict, Path]:
+    folder = yt.find_existing_folder(video["id"])
+    if folder is None:
+        folder = yt.video_folder(video["id"], video.get("title") or video["id"])
+    info_path = folder / "info.json"
+    info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
+    return info, folder
+
+
+def cmd_fetch(name: str) -> int:
+    item, videos = playlist(name)
+    output = out_dir(item["name"])
+    no_caption_path = output / "자막없음.json"
+    no_caption = json.loads(no_caption_path.read_text(encoding="utf-8")) if no_caption_path.exists() else {}
+    got = failed = 0
+    for index, video in enumerate(videos, 1):
+        info, folder = metadata(video)
+        if (folder / "screen.txt").is_file() or (folder / "auto.txt").is_file():
+            continue
+        if video["id"] in no_caption:
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f"yt-{video['id']}-") as temp:
+            tempdir = Path(temp)
+            if not info:
+                try:
+                    info, result = yt.ytdlp_info(video["id"], tempdir)
+                except subprocess.TimeoutExpired:
+                    failed += 1
+                    print(f"다음에 다시 시도: {video.get('title', video['id'])} — 영상 정보 받기 시간 초과")
+                    time.sleep(PAUSE_SECONDS)
+                    continue
+                if re.search(r"429|too many requests|rate.?limit", result.stderr + result.stdout, re.I):
+                    print(f"429로 멈춤: {index}/{len(videos)}편까지 확인. 다음 fetch에서 이어 받습니다.")
+                    return 2
+                if result.returncode and not info:
+                    message = (result.stderr or result.stdout or "정보를 받지 못함")
+                    failed += 1
+                    if re.search(r"members?[- ]only|join this channel|멤버 전용|회원 전용", message, re.I):
+                        no_caption[video["id"]] = "멤버 전용 영상"
+                        no_caption_path.write_text(json.dumps(no_caption, ensure_ascii=False, indent=2), encoding="utf-8")
+                        print(f"자막 없음: {video.get('title', video['id'])} — 멤버 전용 영상")
+                    else:
+                        print(f"다음에 다시 시도: {video.get('title', video['id'])} — 영상 정보 받기 실패")
+                    time.sleep(PAUSE_SECONDS)
+                    continue
+                if not info:
+                    failed += 1
+                    print(f"다음에 다시 시도: {video.get('title', video['id'])} — 영상 정보를 받지 못함")
+                    time.sleep(PAUSE_SECONDS)
+                    continue
+            if info:
+                keep = {key: info.get(key) for key in yt.INFO_KEYS}
+                (folder / "info.json").write_text(json.dumps(keep, ensure_ascii=False, indent=2), encoding="utf-8")
+            picked = yt.pick_caption_track(info or {})
+            if not picked:
+                no_caption[video["id"]] = "사람이 올린 한국어·자동 한국어·사람 영어·자동 영어 자막이 없음"
+                failed += 1
+                print(f"자막 없음: {video.get('title', video['id'])} — {no_caption[video['id']]}")
+                no_caption_path.write_text(json.dumps(no_caption, ensure_ascii=False, indent=2), encoding="utf-8")
+                time.sleep(PAUSE_SECONDS)
+                continue
+            lang, is_auto, label = picked
+            try:
+                result = yt.ytdlp_subtitle(video["id"], tempdir, lang, is_auto)
+            except subprocess.TimeoutExpired:
+                failed += 1
+                print(f"다음에 다시 시도: {video.get('title', video['id'])} — {label} 자막 받기 시간 초과")
+                time.sleep(PAUSE_SECONDS)
+                continue
+            if re.search(r"429|too many requests|rate.?limit", result.stderr + result.stdout, re.I):
+                print(f"429로 멈춤: {index}/{len(videos)}편까지 확인. 다음 fetch에서 이어 받습니다.")
+                return 2
+            files = {p.name[len(video["id"]) + 1:]: str(p) for p in tempdir.iterdir() if p.is_file() and p.name.startswith(video["id"] + ".")}
+            chosen = yt.choose_caption(info or {}, files)
+            if not chosen:
+                failed += 1
+                message = result.stderr or result.stdout or ""
+                if re.search(r"members?[- ]only|join this channel|멤버 전용|회원 전용", message, re.I):
+                    no_caption[video["id"]] = "멤버 전용 영상"
+                    no_caption_path.write_text(json.dumps(no_caption, ensure_ascii=False, indent=2), encoding="utf-8")
+                    print(f"자막 없음: {video.get('title', video['id'])} — 멤버 전용 영상")
+                else:
+                    print(f"다음에 다시 시도: {video.get('title', video['id'])} — {label} 자막 받기 실패")
+            else:
+                path, label = chosen
+                raw = Path(path).read_text(encoding="utf-8")
+                events = yt.json3_events(json.loads(raw)) if path.endswith(".json3") else yt.vtt_events(raw)
+                (folder / "auto.txt").write_text(f"자막 출처: {label}\n" + yt.captions_text(events, info.get("chapters"), dedupe=label.endswith("orig")), encoding="utf-8")
+                no_caption.pop(video["id"], None)
+                got += 1
+                print(f"받음 {index}/{len(videos)}: {video.get('title', video['id'])}")
+            no_caption_path.write_text(json.dumps(no_caption, ensure_ascii=False, indent=2), encoding="utf-8")
+        time.sleep(PAUSE_SECONDS)
+    print(f"대본 받음 {got}편 · 자막 없음/실패 {failed}편 · 전체 {len(videos)}편")
+    return 0
+
+
+def duration_seconds(info: dict, video: dict) -> int:
+    if info.get("duration"):
+        return int(info["duration"])
+    raw = video.get("length", "")
+    total = 0
+    for value, unit in re.findall(r"(\d+)\s*(시간|분|초)", raw):
+        total += int(value) * {"시간": 3600, "분": 60, "초": 1}[unit]
+    return total
+
+
+def topic_for(text: str) -> str:
+    lowered = text.casefold()
+    scores = {topic: sum(lowered.count(term.casefold()) for term in terms) for topic, terms in TOPICS.items()}
+    return max(scores, key=scores.get) if max(scores.values(), default=0) else "생성형 AI·모델"
+
+
+def read_topics(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        return {row["id"]: row["주제"] for row in csv.DictReader(stream) if row.get("id") and row.get("주제")}
+
+
+def stamp_lines(text: str) -> str:
+    out = []
+    next_mark = 0
+    for line in text.splitlines():
+        match = re.match(r"\s*\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.*)", line)
+        if not match:
+            match = re.match(r"\s*(\d{1,2}:\d{2}(?::\d{2})?)\s+(.*)", line)
+        if not match:
+            if line.strip():
+                out.append(line.strip())
+            continue
+        try:
+            seconds = yt.parse_time(match.group(1))
+        except ValueError:
+            out.append(line.strip())
+            continue
+        if seconds >= next_mark:
+            out.append(f"[{seconds // 3600}:{(seconds // 60) % 60:02d}:{seconds % 60:02d}] {match.group(2).strip()}")
+            next_mark = seconds + 90
+        else:
+            out.append(match.group(2).strip())
+    return "\n".join(x for x in out if x)
+
+
+def render_video(video: dict, info: dict, folder: Path) -> tuple[str, str]:
+    screen, auto = folder / "screen.txt", folder / "auto.txt"
+    transcript = screen if screen.is_file() else auto
+    if not transcript.is_file():
+        return "", ""
+    body = transcript.read_text(encoding="utf-8", errors="replace")
+    body = re.sub(r"^자막 출처:.*\n", "", body, count=1)
+    body = stamp_lines(body)
+    source = "화면 자막(screen.txt)" if transcript == screen else "자동 자막(auto.txt)"
+    title = info.get("title") or video.get("title") or video["id"]
+    channel = info.get("channel") or video.get("channel") or "확인 안 됨"
+    uploaded = info.get("upload_date") or "확인 안 됨"
+    if re.fullmatch(r"\d{8}", str(uploaded)):
+        uploaded = f"{uploaded[:4]}-{uploaded[4:6]}-{uploaded[6:]}"
+    seconds = duration_seconds(info, video)
+    url = info.get("webpage_url") or f"https://www.youtube.com/watch?v={video['id']}"
+    body = re.sub(r"(?m)^## (?=\d{1,2}:\d{2}(?::\d{2})?\b)", "### ", body)
+    text = f"## {title}\n- 채널: {channel}\n- 올린 날: {uploaded}\n- 주소: {url}\n- 길이: {yt.stamp(seconds) if seconds else video.get('length', '확인 안 됨')}\n- 대본: {source}\n\n{body}\n"
+    return text, source
+
+
+def cmd_build(name: str) -> int:
+    item, videos = playlist(name)
+    output = out_dir(item["name"])
+    topic_path = output / "주제.csv"
+    topics = read_topics(topic_path)
+    records, long_records = {}, []
+    topic_rows = []
+    no_caption = json.loads((output / "자막없음.json").read_text(encoding="utf-8")) if (output / "자막없음.json").exists() else {}
+    for video in videos:
+        info, folder = metadata(video)
+        title = info.get("title") or video.get("title")
+        if video["id"] not in topics:
+            topics[video["id"]] = topic_for(f"{title or ''}\n{info.get('description') or ''}")
+        topic_rows.append((video["id"], title or "", topics[video["id"]]))
+        rendered, source = render_video(video, info, folder)
+        if not rendered:
+            continue
+        entry = (video, info, rendered, source)
+        if duration_seconds(info, video) >= LONG_SECONDS:
+            long_records.append(entry)
+        else:
+            records.setdefault(topics[video["id"]], []).append(entry)
+    with topic_path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["id", "제목", "주제"])
+        writer.writerows(topic_rows)
+    changed = []
+    outputs = []
+    for topic, entries in sorted(records.items()):
+        if not entries:
+            continue
+        file = output / f"{safe_name(topic)}.md"
+        body = f"# {topic}\n\n영상 수: {len(entries)}\n\n" + "\n---\n\n".join(entry[2] for entry in entries)
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        if not file.exists() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+            file.write_text(body, encoding="utf-8", newline="\n")
+            changed.append(file.name)
+        outputs.append((file, body))
+    for video, info, rendered, source in long_records:
+        file = output / f"긴 영상 - {safe_name(info.get('title') or video.get('title') or video['id'])} {video['id']}.md"
+        body = f"# 긴 영상\n\n{rendered}"
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        if not file.exists() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+            file.write_text(body, encoding="utf-8", newline="\n")
+            changed.append(file.name)
+        outputs.append((file, body))
+    active_names = [file.name for file, _ in outputs]
+    (output / "묶음.json").write_text(json.dumps(active_names, ensure_ascii=False, indent=2), encoding="utf-8")
+    uploaded = json.loads((output / "올림.json").read_text(encoding="utf-8")) if (output / "올림.json").exists() else {}
+    # NotebookLM keeps each merged source below 500,000 words.
+    for file, body in outputs:
+        if len(re.findall(r"\b[\w가-힣]+\b", body)) > 450_000:
+            raise RuntimeError(f"소스 낱말 한도에 가까워 분할이 필요함: {file.name}")
+    guide = [f"# {item['name']} 길잡이", "", f"만든 날: {datetime.now().date().isoformat()}", "", "## 주제별 소스", ""]
+    guide += [f"- {file.name}: {len(records.get(file.stem, []))}편" for file, _ in outputs if not file.name.startswith("긴 영상")]
+    guide += ["", "## 영상 목록", ""]
+    for video in videos:
+        info, folder = metadata(video)
+        if not (folder / "screen.txt").is_file() and not (folder / "auto.txt").is_file():
+            continue
+        title = info.get("title") or video.get("title") or video["id"]
+        date = info.get("upload_date") or "확인 안 됨"
+        guide.append(f"- {title} — {topics[video['id']]} — {date} — https://www.youtube.com/watch?v={video['id']}")
+    (output / "길잡이.md").write_text("\n".join(guide) + "\n", encoding="utf-8", newline="\n")
+    print(f"묶음 {len(outputs)}개 · 새로 바뀐 묶음 {len(changed)}개 · 올림 확인 {len(uploaded)}개")
+    for file, body in outputs:
+        print(f"{file.name}\t{len(re.findall(r'\b[\w가-힣]+\b', body))} 낱말")
+    return 0
+
+
+def _upload_record(value, filename: str) -> dict | None:
+    """Read both the legacy filename-to-hash entry and the structured form."""
+    if isinstance(value, str):
+        return {"hash": value, "source_name": filename, "delete_names": []}
+    if isinstance(value, dict) and isinstance(value.get("hash"), str) and isinstance(value.get("source_name"), str):
+        return {"hash": value["hash"], "source_name": value["source_name"],
+                "delete_names": list(value.get("delete_names", []))}
+    return None
+
+
+def _save_uploads(path: Path, uploaded: dict) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(uploaded, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+    temporary.replace(path)
+
+
+def _source_name(file: Path, digest: str) -> str:
+    return f"{file.stem} [{digest[:6]}]{file.suffix}"
+
+
+def cmd_status(name: str) -> int:
+    item, videos = playlist(name)
+    output = out_dir(item["name"])
+    have = no_caption = 0
+    for video in videos:
+        _, folder = metadata(video)
+        have += int((folder / "screen.txt").is_file() or (folder / "auto.txt").is_file())
+    failed = json.loads((output / "자막없음.json").read_text(encoding="utf-8")) if (output / "자막없음.json").exists() else {}
+    uploads = json.loads((output / "올림.json").read_text(encoding="utf-8")) if (output / "올림.json").exists() else {}
+    names_path = output / "묶음.json"
+    names = json.loads(names_path.read_text(encoding="utf-8")) if names_path.exists() else []
+    merged = [output / name for name in names if (output / name).is_file()]
+    new = []
+    for path in merged:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        record = _upload_record(uploads.get(path.name), path.name)
+        if not record or record["hash"] != digest or record["delete_names"]:
+            new.append(path.name)
+    total = item.get("total_count")
+    count_text = f"목록 화면 {total}편 · 읽음 {len(videos)}편" if total is not None else f"목록 {len(videos)}편"
+    missing = max(0, int(total) - len(videos)) if total is not None else 0
+    uploaded = sum(1 for path in merged if (record := _upload_record(uploads.get(path.name), path.name))
+                   and record["hash"] == hashlib.sha256(path.read_bytes()).hexdigest() and not record["delete_names"])
+    print(f"{count_text} · 대본 있음 {have}편 · 자막 없음/실패 {len(failed)}편 · 노트북에 올림 {uploaded}개 · 새로 바뀐 묶음 {len(new)}개")
+    if missing:
+        print(f"목록에서 읽지 못함 {missing}편 · 원인 확인 필요")
+    for key, reason in failed.items():
+        print(f"자막 없음 {key}: {reason}")
+    for file in new:
+        print(f"새 묶음: {file}")
+    return 0
+
+
+def cmd_upload(name: str) -> int:
+    item, _ = playlist(name)
+    output = out_dir(item["name"])
+    names_path = output / "묶음.json"
+    if not names_path.is_file():
+        raise RuntimeError("현재 묶음 목록이 없습니다. 먼저 build를 실행하세요.")
+    files = [output / value for value in json.loads(names_path.read_text(encoding="utf-8"))]
+    if len(files) > 40:
+        raise RuntimeError(f"현재 묶음이 {len(files)}개입니다. 노트북 소스 40개 제한을 넘길 수 없어 멈춥니다.")
+    if any(not path.is_file() for path in files):
+        raise RuntimeError("현재 묶음 파일이 없습니다. build를 다시 실행하세요.")
+    state_path = output / "올림.json"
+    uploaded = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    check_command = [sys.executable, str(SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py"),
+                     "--title", f"유튜브 {item['name']}", "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--check"]
+    checked = subprocess.run(check_command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if checked.returncode:
+        print(checked.stderr or checked.stdout, file=sys.stderr)
+        return checked.returncode
+    try:
+        snapshot = json.loads(checked.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("NotebookLM 상태 응답을 읽지 못해 아무것도 올리지 않았습니다.") from exc
+    if snapshot.get("spinners", 0):
+        raise RuntimeError("NotebookLM에서 소스를 읽는 중이라 아무것도 올리지 않았습니다.")
+    existing_names = list(snapshot.get("source_names", []))
+    source_count = int(snapshot.get("sources", len(existing_names)))
+    uploader = str((SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py").resolve())
+    changed = False
+    current_names = {path.name for path in files}
+    for path in files:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        target_name = _source_name(path, digest)
+        prior = _upload_record(uploaded.get(path.name), path.name)
+        if prior and prior["hash"] == digest and prior["source_name"] == target_name:
+            record = prior
+        else:
+            old_names = []
+            if prior:
+                old_names = [prior["source_name"]]
+                old_names.extend(prior["delete_names"])
+            old_names = list(dict.fromkeys(old for old in old_names if old != target_name))
+            record = {"hash": digest, "source_name": target_name, "delete_names": old_names}
+
+        target_count = sum(1 for source in existing_names if source.strip() == target_name)
+        if target_count == 1 and prior and prior["hash"] == digest and prior["source_name"] == target_name and not record["delete_names"]:
+            continue
+        if target_count > 1:
+            raise RuntimeError(f"새 소스 이름 {target_name!r}이 {target_count}개 있어 멈춥니다.")
+        if target_count == 0:
+            # Count the temporary second copy against the notebook's 40-source limit.
+            if source_count + 1 > 40:
+                raise RuntimeError(f"새 소스를 더하면 일시적으로 소스 40개를 넘습니다(현재 {source_count}개): {target_name}")
+            with tempfile.TemporaryDirectory(prefix="youtube-notebook-") as temp_dir:
+                temp_file = Path(temp_dir) / target_name
+                temp_file.write_bytes(path.read_bytes())
+                result = subprocess.run([
+                    sys.executable, uploader, "--title", f"유튜브 {item['name']}",
+                    "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", str(temp_file),
+                ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode:
+                print(result.stderr or result.stdout, file=sys.stderr)
+                print("업로드를 멈췄습니다. 성공한 소스는 올림.json에 기록했습니다.")
+                return result.returncode
+            source_count += 1
+            existing_names.append(target_name)
+            changed = True
+            print(result.stdout.strip())
+
+        # Save ownership and pending removals before touching any old source.
+        uploaded[path.name] = record
+        _save_uploads(state_path, uploaded)
+        for old_name in list(record["delete_names"]):
+            old_count = sum(1 for source in existing_names if source.strip() == old_name)
+            if old_count == 0:
+                record["delete_names"].remove(old_name)
+                uploaded[path.name] = record
+                _save_uploads(state_path, uploaded)
+                continue
+            if old_count != 1:
+                raise RuntimeError(f"기록된 옛 소스 {old_name!r}이 {old_count}개 있어 삭제하지 않았습니다.")
+            result = subprocess.run([
+                sys.executable, uploader, "--title", f"유튜브 {item['name']}",
+                "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--delete-source", old_name,
+            ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode:
+                print(result.stderr or result.stdout, file=sys.stderr)
+                print(f"기록된 옛 소스 삭제가 남아 있습니다: {old_name}")
+                return result.returncode
+            existing_names.remove(old_name)
+            source_count -= 1
+            changed = True
+            record["delete_names"].remove(old_name)
+            uploaded[path.name] = record
+            _save_uploads(state_path, uploaded)
+            print(result.stdout.strip())
+
+    # A topic removed from the current bundle list can still have an owned source.
+    # Finish all current uploads first, then remove only exact recorded names.
+    for bundle_name in list(uploaded):
+        if bundle_name in current_names:
+            continue
+        record = _upload_record(uploaded[bundle_name], bundle_name)
+        if not record:
+            continue
+        stale_names = list(dict.fromkeys([record["source_name"], *record["delete_names"]]))
+        for old_name in stale_names:
+            old_count = sum(1 for source in existing_names if source.strip() == old_name)
+            if old_count == 0:
+                continue
+            if old_count != 1:
+                raise RuntimeError(f"기록된 옛 소스 {old_name!r}이 {old_count}개 있어 삭제하지 않았습니다.")
+            result = subprocess.run([
+                sys.executable, uploader, "--title", f"유튜브 {item['name']}",
+                "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--delete-source", old_name,
+            ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if result.returncode:
+                print(result.stderr or result.stdout, file=sys.stderr)
+                print(f"주제에서 빠진 소스 삭제가 남아 있습니다: {old_name}")
+                return result.returncode
+            existing_names.remove(old_name)
+            source_count -= 1
+            changed = True
+            print(result.stdout.strip())
+        uploaded.pop(bundle_name)
+        _save_uploads(state_path, uploaded)
+    if not changed:
+        print("올릴 새 묶음이 없습니다.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("fetch", "build", "status", "upload"):
+        child = sub.add_parser(command)
+        child.add_argument("playlist")
+    args = parser.parse_args(argv)
+    try:
+        return {"fetch": cmd_fetch, "build": cmd_build, "status": cmd_status, "upload": cmd_upload}[args.command](args.playlist)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"멈춤: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

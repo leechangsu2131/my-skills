@@ -6,14 +6,19 @@
 ## 🔵 진행 중
 
 ### ISSUE-006: 계정·제목을 확인하며 NotebookLM 에 소스 더하기 (2026-12-30)
-- **상태**: 🔵 진행 중 (실제 업로드·읽기·중복 멈춤 확인 완료, 업로드 직후 제목 재지정 오멈춤 원인 추적 필요)
+- **상태**: 🔵 진행 중 (이름 기반 업로드·삭제와 한글 출력 확인 완료. 질의 흐름은 남음)
 - **증상**: 기존 `_find_target` 이 카드 전체 글과 제목을 견줘 홈 카드(`KB 리서치 2026-12`)를 못 찾았고, 못 찾으면 `--create` 없이 새 노트북을 만들었다. 파일 올리기가 실제 된 방식과 달랐고 `--check` 에 소스 4개가 고정되어 있었다.
 - **해결/조치**: ① 홈 카드의 제목 칸(`.project-button-title`·`aria-labelledby` `-title`)만 견주고, 같은 제목이 둘 이상이거나 `--create` 없이 못 찾으면 홈 제목 목록을 알리며 멈추게 수정. ② `Page.setInterceptFileChooserDialog` + 백그라운드 탭 `Page.captureScreenshot`·0.5초 대기·좌표 재조회 + CDP 클릭(`Input.dispatchMouseEvent`) + `DOM.setFileInputFiles` 로 교체. ③ `--check` 는 `--expect-sources N`(없으면 개수만 알림)으로 변경. ④ 백그라운드 탭 제목 입력도 CDP 직접 입력(`captureScreenshot` 후 좌표 재조회·클릭·`insertText`·`Enter`)으로 변경하고, 실패 시 실제 `title`/`docTitle` 을 오류에 남기도록 보강. ⑤ `KNOWHOW.md` 의 반대로 적힌 줄과 `SKILL.md` 를 실제 동작대로 수정.
 - **시험**: 단위 시험 8개 통과. 실제 시험(개인 계정, `notebook.google.com`, 포트 `9225`): ① `KB 리서치 2026-12` `--check --expect-sources 4` 통과(소스 4개, 공유 제한됨, 미변경). ② 새 노트북 `공개 보고서 2026-12`(`05b98204-5b7b-4868-bc93-303128d7f867`)에 `자본시장연구원.md`·`KDI.md` 차례로 업로드됨(홈 1개뿐, 소스 2개, 제목·공유 `제한됨` 유지, `--check --expect-sources 2` 통과). 다만 **두 업로드 모두 소스 읽힘 직후 `_ensure_title_after_upload` 안 `_set_title` 에서 멈춤**이 났고, 다시 열어 보니 서버 제목·`document.title` 은 `공개 보고서 2026-12` 로 유지돼 있었다(원인은 아직 미확인 — 실패 시 `title`/`docTitle` 을 찍도록 보강함). ③ `KDI.md` 재실행은 `같은 이름의 소스가 이미 있습니다: KDI.md` 로 멈춤. 사진: `공개보고서/노트북/01_home.png`·`02_sources.png`·`03_share.png`.
 - **덧붙임(총괄)**: 올린 직후 제목 확인에서 잘못 멈추던 것은, 멈추기 전에 새로 읽어 맞으면 성공으로 치게 고침. 2026-12-30 실제로 파일 둘을 더해 `올림 완료`까지 확인. 답의 숫자는 맞아도 날짜는 틀릴 수 있어(넷 중 둘) 옮길 때 원문과 맞춘다.
 - **관련 파일**: `nb_upload.py`, `test_nb_upload.py`, `KNOWHOW.md`, `SKILL.md`
+- **총괄 검토 정정(2027-01-01)**: 앞 기록의 “교체 후 새 소스” 판정은 소스 개수가 1개인 것만 확인한 결과다. 본문은 대조하지 않았다.
+- **이번 작업(2027-01-01)**: 앞 시도는 중앙 `.env`에 `UTIL_NOTEBOOKLM__ACCOUNT` 설정 한 줄이 없어 `upload`에서 멈췄다. 설정 뒤 `load_env()`가 이 값을 `ACCOUNT`로 펼치는 것을 실제 공통 로더와 가짜 `.env`로 시험했다. 업로더는 양쪽 이름을 읽고, 설정이 없으면 필요한 키 이름과 중앙 `.env` 위치를 안내한다. 지정 노트북 `--check`는 종료 0, 소스 1개, 공유 `제한됨`. 실제 카드의 `data-source-id`·`id`는 모두 비었다. 제목 클릭은 카드 선택만 하고 본문 미리보기는 열지 않았다. 파일 끝이 옛것인지 새것인지 확인하지 못해 `--replace`와 후속 업로드는 실행하지 않았다. 같은 이름이 둘 이상이면 반복 실행도 멈춰 보존하지만 ID 없는 중복 상태의 복구 경로는 아직 없다.
+- **시험**: `test_nb_upload.py` 17 passed, 2 subtests passed. 전체 지정 pytest 209 passed, 5 subtests passed (35.08초). `build_catalog.py --check` 종료 코드 0, 기존 경고가 남았다.
 - → 노하우: KNOWHOW.md §1
 
+- **이름 기반 삭제·실제 확인(2027-01-01)**: 카드 ID 대신 정확한 소스 이름이 하나일 때만 지우도록 했다. 한글 이름이 깨진 원인은 `nb_upload.py` 하위 프로세스의 기본 cp949 출력과 상위 `notebook.py`의 UTF-8 읽기 불일치였다. stdout·stderr를 UTF-8로 맞춘 뒤 환경변수 `PYTHONUTF8`·`PYTHONIOENCODING` 없이 실제 하위 `--check`가 한글 이름을 정상 전달했다. `유튜브 AI·코딩`에서 해시 이름 소스는 다시 올리지 않고 `하드웨어·로컬 AI.md`만 삭제했으며 나머지 묶음을 완료했다. 최종 11개 소스 이름이 `올림.json`과 모두 일치하고 공유는 `제한됨`; `status` 새 묶음 0, 재실행은 `올릴 새 묶음이 없습니다.`
+- **최종 시험(2027-01-01)**: `C:\Python313\python.exe -m pytest skills/personal-youtube-desk/tests skills/util-notebooklm -q` — 216 passed, 3 subtests passed (33.70초). 카탈로그 검사 종료 0, 기존 경고만.
 ### ISSUE-003: 실제 NotebookLM 노트북으로 찾기 질문 시험 (2026-11-22)
 - **상태**: 🔵 진행 중
 - **할 일**: 수업 과목 노트북을 만들어 `nb add 수업-수학 <주소>` 로 등록하고, `nb open … --q` 질문으로 원문·쪽 인용이 잘 오는지, 북마클릿 md 가 `split` 으로 잘 잘리는지 확인

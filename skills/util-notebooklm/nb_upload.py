@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -118,6 +119,14 @@ def _account(client: CDP) -> str:
 
 def _account_matches(actual: str, expected: str) -> bool:
     return actual.strip().casefold() == expected.casefold() or expected.casefold() in actual.casefold()
+
+
+def _account_value(account_env: str, account: str | None = None) -> str:
+    """전체 환경변수명과 load_env()가 펼친 끝 이름을 모두 읽는다."""
+    names = [account_env]
+    if "__" in account_env:
+        names.append(account_env.rsplit("__", 1)[1])
+    return next((os.environ.get(key, "").strip() for key in names if os.environ.get(key, "").strip()), "") or (account or "").strip()
 
 
 def _list_home_cards(client: CDP) -> list[dict]:
@@ -414,6 +423,82 @@ def _wait_sources(client: CDP, names: list[str], expected_total: int, timeout: i
     raise RuntimeError("업로드한 모든 소스가 읽힘 상태가 되기 전에 시간이 끝났습니다.")
 
 
+def _source_name_count(snapshot: dict, name: str) -> int:
+    return sum(1 for source in snapshot.get("sources", []) if source.strip() == name)
+
+
+def _click_visible_rect(client: CDP, rect_expression: str) -> bool:
+    client.call("Page.captureScreenshot", {"format": "png"})
+    time.sleep(0.5)
+    rect = client.js(rect_expression)
+    if not rect:
+        return False
+    for event in ("mousePressed", "mouseReleased"):
+        client.call("Input.dispatchMouseEvent", {"type": event, "x": rect["x"], "y": rect["y"], "button": "left", "clickCount": 1})
+    return True
+
+
+
+def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dict:
+    """Remove a source only when its exact name occurs once, then verify disappearance."""
+    if _source_name_count(_snapshot(client), name) != 1:
+        raise RuntimeError(f"소스 {name!r}이 하나가 아니어서 삭제하지 않았습니다.")
+    menu_rect = """(name => {
+      const cards = [...document.querySelectorAll('.single-source-container')].filter(c => {
+        const t = c.querySelector('.source-title, [class*=\"source-title\"]');
+        return ((t && t.innerText) || '').trim().replace(/\\s+/g, ' ') === name;
+      });
+      if (cards.length !== 1) return null;
+      const r = cards[0].querySelector('[data-testid=\"source-item-more-button\"]')?.getBoundingClientRect();
+      return r && r.width && r.height ? {x:r.left+r.width/2,y:r.top+r.height/2} : null;
+    })(__SOURCE_NAME__)""".replace("__SOURCE_NAME__", json.dumps(name, ensure_ascii=False))
+    if not _click_visible_rect(client, menu_rect):
+        raise RuntimeError(f"이름이 하나뿐인 소스 {name!r}을 선택하지 못했습니다.")
+    time.sleep(0.25)
+    remove_rect = """(() => {const e=document.querySelector('[data-testid=\"source-item-remove\"]');const r=e?.getBoundingClientRect();return r&&r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null})()"""
+    if not _click_visible_rect(client, remove_rect):
+        raise RuntimeError(f"소스 {name!r}의 삭제 메뉴를 찾지 못했습니다.")
+    native_dialog = False
+    try:
+        client.call("Page.handleJavaScriptDialog", {"accept": True}, timeout=2)
+        native_dialog = True
+    except Exception:
+        pass
+    if not native_dialog:
+        confirm_click = """(() => {
+          const d = [...document.querySelectorAll('mat-dialog-container')].find(e =>
+            (e.innerText||'').includes(__SOURCE_NAME__) && (e.innerText||'').includes('영구적으로 삭제')
+          );
+          const b = d && [...d.querySelectorAll('button')].find(e => (e.innerText||'').trim() === '삭제');
+          if (!b) return false; b.click(); return true;
+        })()""".replace("__SOURCE_NAME__", json.dumps(name, ensure_ascii=False))
+        confirmed = False
+        for _ in range(10):
+            if client.js(confirm_click):
+                confirmed = True
+                break
+            time.sleep(0.2)
+        if not confirmed:
+            raise RuntimeError(f"소스 {name!r}의 삭제를 확인하지 못했습니다.")
+    time.sleep(3)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        snap = _snapshot(client)
+        if len(snap["sources"]) == expected_total and _source_name_count(snap, name) == 0 and snap["spinners"] == 0:
+            return snap
+        time.sleep(1)
+    client.call("Page.reload")
+    _wait_notebook_ready(client)
+    _open_sources_tab(client)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        snap = _snapshot(client)
+        if len(snap["sources"]) == expected_total and _source_name_count(snap, name) == 0 and snap["spinners"] == 0:
+            return snap
+        time.sleep(1)
+    raise RuntimeError(f"소스 {name!r}이 삭제됐는지 확인하지 못했습니다.")
+
+
 def _create_notebook(client: CDP, title: str) -> str:
     old_url = client.js("location.href") or ""
     clicked = client.js("""(() => {
@@ -468,20 +553,35 @@ def run(args: argparse.Namespace) -> int:
         os.sys.path.insert(0, sys_path)
     from skill_env import load_env
 
-    load_env()
-    account = (os.environ.get(args.account_env, "") or getattr(args, "account", "") or "").strip()
+    env_path = load_env()
+    # load_env() flattens skill-scoped keys (UTIL_NOTEBOOKLM__ACCOUNT → ACCOUNT).
+    # Keep accepting the explicitly requested environment key for existing callers,
+    # and also check its flattened suffix for any --account-env value.
+    account = _account_value(args.account_env, getattr(args, "account", None))
+    account_env_name = args.account_env.rsplit("__", 1)[-1]
     if not account:
-        raise RuntimeError(f"계정 환경변수 {args.account_env} 가 비었습니다.")
+        location = str(env_path) if env_path else "%OneDriveCommercial%\\96. 인증\\.env (또는 %OneDrive% 아래 같은 자리)"
+        raise RuntimeError(
+            f"계정 설정이 비었습니다. 중앙 .env의 {args.account_env}=<로그인 계정> 줄을 확인하세요: {location} "
+            f"(load_env()는 이 값을 {account_env_name} 이름으로도 읽습니다)."
+        )
     create = bool(getattr(args, "create", False))
     expect_sources = getattr(args, "expect_sources", None)
     if args.check and create:
         raise RuntimeError("--check 와 --create 는 함께 쓸 수 없습니다.")
     files = [Path(value).expanduser().resolve() for value in args.files]
-    if not args.check:
-        if not files or any(not path.is_file() for path in files):
-            raise RuntimeError("올릴 파일 경로를 확인해 주세요.")
-    elif files:
-        raise RuntimeError("--check 는 파일을 받지 않습니다.")
+    duplicate_names = sorted({path.name for path in files if sum(1 for other in files if other.name == path.name) > 1})
+    if duplicate_names:
+        raise RuntimeError("올릴 파일 이름이 서로 겹칩니다: " + ", ".join(duplicate_names))
+    delete_source = getattr(args, "delete_source", None)
+    if args.check:
+        if files or delete_source:
+            raise RuntimeError("--check에는 파일이나 삭제 이름을 함께 쓸 수 없습니다.")
+    elif delete_source:
+        if files:
+            raise RuntimeError("--delete-source와 업로드 파일을 함께 쓸 수 없습니다.")
+    elif not files or any(not path.is_file() for path in files):
+        raise RuntimeError("업로드할 파일 경로를 확인하세요.")
 
     chosen: tuple[int, str, CDP] | None = None
     open_ports = []
@@ -538,6 +638,19 @@ def run(args: argparse.Namespace) -> int:
             raise RuntimeError(f"열린 노트북 제목('{snap['title']}')이 요청한 이름('{args.title}')과 다릅니다.")
         if not _share_is_restricted(client):
             raise RuntimeError("노트북 공유가 '제한됨'이 아니어서 멈췄습니다.")
+        if getattr(args, "delete_source", None):
+            name = args.delete_source
+            if snap["spinners"]:
+                raise RuntimeError("소스를 읽는 중이라 삭제하지 않았습니다.")
+            count = _source_name_count(snap, name)
+            if count == 0:
+                print(f"소스가 이미 없습니다: {name}")
+                return 0
+            if count != 1:
+                raise RuntimeError(f"소스 {name!r}이 {count}개 있어 삭제하지 않았습니다.")
+            _remove_one_named_source(client, name, len(snap["sources"]) - 1)
+            print(f"소스 하나를 삭제하고 확인했습니다: {name}")
+            return 0
         if args.check:
             if snap["spinners"]:
                 raise RuntimeError(f"읽기 확인 실패: 소스 {len(snap['sources'])}개, 진행 중 {snap['spinners']}개")
@@ -553,6 +666,7 @@ def run(args: argparse.Namespace) -> int:
                         "title": snap["title"],
                         "url": url,
                         "sources": len(snap["sources"]),
+                        "source_names": snap["sources"],
                         "restricted": True,
                     },
                     ensure_ascii=False,
@@ -560,13 +674,11 @@ def run(args: argparse.Namespace) -> int:
             )
             return 0
         before_count = len(snap["sources"])
-        existing = set(snap["sources"])
-        collisions = [path.name for path in files if any(path.name == s or path.name in s for s in existing)]
+        collisions = [path.name for path in files if _source_name_count(snap, path.name)]
         if collisions:
-            raise RuntimeError("같은 이름의 소스가 이미 있습니다: " + ", ".join(collisions))
+            raise RuntimeError("이 이름의 소스가 이미 있습니다: " + ", ".join(collisions))
         _click_upload_and_set_files(client, files)
         after_snap = _wait_sources(client, [path.name for path in files], expected_total=before_count + len(files))
-        # 새 노트북은 파일을 다 읽은 뒤 제목이 자동으로 바뀔 수 있으므로 다시 확인·지정한다.
         _ensure_title_after_upload(client, args.title)
         if not _share_is_restricted(client):
             raise RuntimeError("업로드 뒤 공유 상태가 '제한됨'이 아니어서 중단했습니다.")
@@ -582,6 +694,9 @@ def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    for stream in (os.sys.stdout, os.sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--title", required=True)
     parser.add_argument("--account-env", required=True, help="중앙 .env 에 있는 계정 환경변수 이름")
@@ -589,6 +704,7 @@ def main() -> int:
     parser.add_argument("--create", action="store_true", help="노트북이 없을 때만 새로 만든다")
     parser.add_argument("--check", action="store_true", help="실제 노트북을 읽기만 확인")
     parser.add_argument("--expect-sources", type=int, default=None, help="--check 때 기대하는 소스 개수(없으면 개수만 알림)")
+    parser.add_argument("--delete-source", help="정확한 이름의 소스가 하나일 때만 삭제")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     try:

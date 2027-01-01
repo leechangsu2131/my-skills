@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -608,6 +609,26 @@ def test_cmd_new_without_visible_sort_uses_likes_direction_fallback(tmp_path, mo
     assert len(calls) == 2
 
 
+def test_cmd_new_refreshes_only_selected_read_at_and_find_keeps_fresh_cache(monkeypatch, capsys):
+    old_global = (yt.datetime.now(yt.timezone.utc) - yt.timedelta(minutes=5)).isoformat()
+    cache = {"read_at": old_global, "playlists": [], "lists": {"좋아요": {"id": "LL", "read_at": old_global, "videos": [{"id": "likes-old"}]}}}
+    writes = []
+    reads = []
+    monkeypatch.setattr(yt, "read_list_cache", lambda: cache)
+    monkeypatch.setattr(yt, "write_list_cache", lambda value: writes.append(json.loads(json.dumps(value))))
+    monkeypatch.setattr(yt, "read_page", lambda url: reads.append(url) or (
+        ([ ("https://youtube.com/playlist?list=PLAI", "AI·코딩") ], []) if "feed/playlists" in url else
+        ([("https://youtube.com/watch?v=abcdefghijk&list=PLAI", "새 영상")], ["새 영상", "채널"])
+    ))
+    monkeypatch.setattr(yt, "vault_video_ids", lambda: set())
+    assert yt.cmd_new("AI코딩") == 0
+    capsys.readouterr()
+    assert cache["read_at"] == old_global
+    assert cache["lists"]["AI·코딩"]["read_at"] != old_global
+    assert yt.cmd_find("없는 영상", no_desc=True) == 0
+    assert len(reads) == 2
+
+
 def test_done_is_idempotent_and_bad_json_is_preserved(tmp_path, monkeypatch):
     monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
     assert yt.cmd_done(["abcdefghijk"], "확인") == 0
@@ -780,3 +801,26 @@ def test_gemini_read_timeout_moves_to_next_model(tmp_path, monkeypatch):
     answers, missing = yt.read_strips(tmp_path, [(0, 10)])
     assert answers == ["[0:01] ok"] and missing == []
     assert len(used) == 2 and used[0] != used[1]
+
+
+def test_playlist_total_and_rows_keep_more_than_100_videos():
+    links = [(f"https://www.youtube.com/watch?v={i:011d}&list=PLtest", f"영상 {i}") for i in range(137)]
+    assert yt.page_reader.playlist_total(["동영상 137개"]) == 137
+    assert len(yt.rows_from(links, [f"영상 {i}" for i in range(137)])) == 137
+
+
+def test_failed_window_close_does_not_raise_or_change_collected_read():
+    page = ([('url', '제목')], ['동영상 1개', '제목'])
+    win32gui = Mock()
+    win32gui.IsWindow.return_value = True
+    win32gui.PostMessage.side_effect = RuntimeError("close failed")
+    assert yt.page_reader.close_opened_window(22, {11}, win32gui) is False
+    assert page[0][0][1] == "제목"
+    win32gui.PostMessage.assert_called_once_with(22, 0x0010, 0, 0)
+
+
+def test_close_only_targets_window_opened_by_this_call():
+    win32gui = Mock()
+    win32gui.IsWindow.return_value = True
+    assert yt.page_reader.close_opened_window(22, {22}, win32gui) is False
+    win32gui.PostMessage.assert_not_called()

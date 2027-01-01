@@ -1,0 +1,283 @@
+import importlib.util
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+SKILL = Path(__file__).parents[1]
+spec = importlib.util.spec_from_file_location("youtube_desk_notebook", SKILL / "notebook.py")
+nb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nb)
+
+
+def test_stamp_lines_keeps_one_time_marker_about_every_90_seconds():
+    text = "[0:00] one\n[0:20] two\n[1:31] three\n[3:10] four"
+    assert nb.stamp_lines(text) == "[0:00:00] one\ntwo\n[0:01:31] three\n[0:03:10] four"
+
+
+def test_page_reader_scrolls_until_all_137_playlist_links_are_collected():
+    state = {"page": 0}
+    pages = []
+    for start in range(0, 137, 10):
+        controls = []
+        for index in range(start, min(start + 10, 137)):
+            vid = f"{index:011d}"
+            controls.append(SimpleNamespace(
+                Name=f"제목 {index}", ControlTypeName="HyperlinkControl",
+                Element=SimpleNamespace(GetCachedPropertyValue=lambda _prop, url=f"https://youtube.com/watch?v={vid}&list=PL1": url),
+            ))
+        controls.append(SimpleNamespace(Name="동영상 137개", ControlTypeName="TextControl"))
+        pages.append(controls)
+
+    class Scroll:
+        def Scroll(self, _horizontal, _vertical):
+            state["page"] = min(state["page"] + 1, len(pages) - 1)
+
+    scroll_control = SimpleNamespace(Name="", ControlTypeName="PaneControl", GetPattern=lambda _pattern: Scroll())
+
+    class Quiet:
+        @staticmethod
+        def read(_hwnd, reader, _done, seconds=4):
+            return reader()
+
+    # Read_all takes a control window; its fresh tree changes after each ScrollPattern call.
+    class Window:
+        @property
+        def controls(self):
+            return pages[state["page"]] + [scroll_control]
+
+    class UiaFast:
+        VALUE = 1
+        @staticmethod
+        def read_controls(_window):
+            return _window.controls
+
+    links, texts = nb.yt.page_reader.read_all(
+        Window(), 1, Quiet, UiaFast, SimpleNamespace(PatternId=SimpleNamespace(Scroll=1)),
+        lambda url: url.split("v=")[1].split("&")[0], nb.yt.page_reader.playlist_total,
+    )
+    assert len(links) == 137
+    assert nb.yt.page_reader.playlist_total(texts) == 137
+
+
+def test_build_only_rewrites_topic_that_gains_a_video(tmp_path, monkeypatch):
+    first = {"id": "aaaaaaaaaaa", "title": "파이썬 자동화", "channel": "A", "length": "10분"}
+    second = {"id": "bbbbbbbbbbb", "title": "GPT 모델", "channel": "B", "length": "12분"}
+    third = {"id": "ccccccccccc", "title": "파이썬 새 영상", "channel": "C", "length": "11분"}
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "AI 코딩"}, [first, second]))
+    folders = {}
+
+    def metadata(video):
+        return ({"title": video["title"], "duration": 600, "upload_date": "20260101"}, folders[video["id"]])
+
+    for video in (first, second, third):
+        folder = tmp_path / (video["id"] + "-transcript")
+        folder.mkdir()
+        (folder / "auto.txt").write_text("자막 출처: 자동 한국어\n[0:00] 시작\n[2:00] 끝\n", encoding="utf-8")
+        folders[video["id"]] = folder
+    out = tmp_path / "AI 코딩"
+    out.mkdir()
+    (out / "주제.csv").write_text("id,제목,주제\naaaaaaaaaaa,파이썬 자동화,코딩·개발\nbbbbbbbbbbb,GPT 모델,생성형 AI·모델\n", encoding="utf-8")
+    monkeypatch.setattr(nb, "metadata", metadata)
+    old_file = out / "코딩·개발.md"
+    other_file = out / "생성형 AI·모델.md"
+    assert nb.cmd_build("AI 코딩") == 0
+    old_stat = other_file.stat().st_mtime_ns
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "AI 코딩"}, [first, second, third]))
+    topic_map = nb.read_topics(out / "주제.csv")
+    topic_map[third["id"]] = "코딩·개발"
+    (out / "주제.csv").write_text("id,제목,주제\n" + "\n".join(f"{v['id']},{v['title']},{topic_map[v['id']]}" for v in (first, second, third)), encoding="utf-8")
+    monkeypatch.setattr(nb.time, "time", lambda: 100)
+    assert nb.cmd_build("AI 코딩") == 0
+    assert old_file.exists()
+    assert other_file.stat().st_mtime_ns == old_stat
+    assert "GPT 모델" in other_file.read_text(encoding="utf-8")
+    assert json.loads((out / "묶음.json").read_text(encoding="utf-8")) == ["생성형 AI·모델.md", "코딩·개발.md"]
+    assert nb.render_video(first, {"title": "파이썬 자동화", "duration": 600}, folders[first["id"]])[0].startswith("## 파이썬 자동화\n")
+
+
+def test_build_lowers_chapter_headings_below_video_heading(tmp_path, monkeypatch):
+    folder = tmp_path / "video"
+    folder.mkdir()
+    (folder / "auto.txt").write_text("## 0:00 시작\n## 1:20 다음\n", encoding="utf-8")
+    monkeypatch.setattr(nb, "metadata", lambda _video: ({"title": "영상", "duration": 100}, folder))
+    rendered, _ = nb.render_video({"id": "aaaaaaaaaaa"}, {}, folder)
+    assert "## aaaaaaaaaaa" in rendered
+    assert "### 0:00 시작" in rendered
+    assert "\n## 0:00 시작" not in rendered
+
+
+def test_fetch_stops_on_429_and_next_run_can_resume(tmp_path, monkeypatch):
+    item = {"name": "AI 코딩"}
+    videos = [{"id": "aaaaaaaaaaa", "title": "처음 영상"}, {"id": "bbbbbbbbbbb", "title": "429 영상"}]
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: (item, videos))
+    folders = {v["id"]: tmp_path / v["id"] for v in videos}
+    for folder in folders.values(): folder.mkdir()
+    monkeypatch.setattr(nb, "metadata", lambda video: ({}, folders[video["id"]]))
+    calls = []
+    info = {"title": "제목", "subtitles": {"ko": [{}]}, "automatic_captions": {}}
+
+    def fake_info(video_id, _tempdir):
+        calls.append(video_id)
+        if video_id == "bbbbbbbbbbb" and calls.count(video_id) == 1:
+            return None, SimpleNamespace(returncode=1, stderr="HTTP Error 429: Too Many Requests", stdout="")
+        return info, SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    def fake_subtitle(video_id, tempdir, _lang, _auto):
+        (tempdir / f"{video_id}.ko.json3").write_text(json.dumps({"events": [{"tStartMs": 0, "segs": [{"utf8": "captured"}]}]}), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    monkeypatch.setattr(nb.yt, "ytdlp_info", fake_info)
+    monkeypatch.setattr(nb.yt, "ytdlp_subtitle", fake_subtitle)
+    monkeypatch.setattr(nb.time, "sleep", lambda *_: None)
+    assert nb.cmd_fetch("AI 코딩") == 2
+    assert (folders["aaaaaaaaaaa"] / "auto.txt").exists()
+    assert not (folders["bbbbbbbbbbb"] / "auto.txt").exists()
+    assert nb.cmd_fetch("AI 코딩") == 0
+    assert calls == ["aaaaaaaaaaa", "bbbbbbbbbbb", "bbbbbbbbbbb"]
+    assert all((folder / "auto.txt").exists() for folder in folders.values())
+
+
+def test_fetch_does_not_freeze_transient_info_or_subtitle_failures(tmp_path, monkeypatch):
+    item = {"name": "AI 코딩"}
+    video = {"id": "aaaaaaaaaaa", "title": "잠깐 오류"}
+    folder = tmp_path / video["id"]
+    folder.mkdir()
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: (item, [video]))
+    monkeypatch.setattr(nb, "metadata", lambda _video: ({}, folder))
+    monkeypatch.setattr(nb.time, "sleep", lambda *_: None)
+    calls = {"info": 0, "subtitle": 0}
+
+    def info(_video_id, _temp):
+        calls["info"] += 1
+        return (None, SimpleNamespace(returncode=1, stderr="temporary network failure", stdout="")) if calls["info"] == 1 else (
+            {"subtitles": {"ko": [{}]}}, SimpleNamespace(returncode=0, stderr="", stdout=""))
+
+    def subtitle(_video_id, _temp, _lang, _auto):
+        calls["subtitle"] += 1
+        if calls["subtitle"] == 1:
+            return SimpleNamespace(returncode=1, stderr="temporary download failure", stdout="")
+        (_temp / "aaaaaaaaaaa.ko.json3").write_text(json.dumps({"events": [{"tStartMs": 0, "segs": [{"utf8": "ok"}]}]}), encoding="utf-8")
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    monkeypatch.setattr(nb.yt, "ytdlp_info", info)
+    monkeypatch.setattr(nb.yt, "ytdlp_subtitle", subtitle)
+    assert nb.cmd_fetch("AI 코딩") == 0
+    assert calls == {"info": 1, "subtitle": 0}
+    assert nb.cmd_fetch("AI 코딩") == 0
+    assert calls == {"info": 2, "subtitle": 1}
+    assert nb.cmd_fetch("AI 코딩") == 0
+    assert calls == {"info": 3, "subtitle": 2}
+    saved = json.loads((tmp_path / "AI 코딩" / "자막없음.json").read_text(encoding="utf-8"))
+    assert saved == {}
+
+
+def test_fetch_records_no_caption_and_continues(tmp_path, monkeypatch, capsys):
+    item = {"name": "AI 코딩"}
+    videos = [{"id": "aaaaaaaaaaa", "title": "자막 없음"}, {"id": "bbbbbbbbbbb", "title": "정보 있음"}]
+    folders = {v["id"]: tmp_path / v["id"] for v in videos}
+    for folder in folders.values():
+        folder.mkdir()
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: (item, videos))
+    monkeypatch.setattr(nb, "metadata", lambda video: ({"title": video["title"]}, folders[video["id"]]))
+    monkeypatch.setattr(nb.yt, "pick_caption_track", lambda _info: None)
+    monkeypatch.setattr(nb.time, "sleep", lambda *_: None)
+    assert nb.cmd_fetch("AI 코딩") == 0
+    saved = json.loads((tmp_path / "AI 코딩" / "자막없음.json").read_text(encoding="utf-8"))
+    assert set(saved) == {"aaaaaaaaaaa", "bbbbbbbbbbb"}
+    assert "자막 없음" in capsys.readouterr().out
+
+
+def test_status_counts_only_matching_uploaded_hashes(tmp_path, monkeypatch, capsys):
+    video = {"id": "aaaaaaaaaaa", "title": "title"}
+    folder = tmp_path / "video"
+    folder.mkdir()
+    (folder / "auto.txt").write_text("[0:00] body", encoding="utf-8")
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "AI coding", "total_count": 1}, [video]))
+    monkeypatch.setattr(nb, "metadata", lambda _video: ({}, folder))
+    out = tmp_path / "AI coding"
+    out.mkdir()
+    uploaded = out / "uploaded.md"
+    changed = out / "changed.md"
+    uploaded.write_text("source", encoding="utf-8")
+    changed.write_text("new", encoding="utf-8")
+    (out / "stale-old-bundle.md").write_text("old", encoding="utf-8")
+    (out / "묶음.json").write_text(json.dumps([uploaded.name, changed.name]), encoding="utf-8")
+    (out / "올림.json").write_text(json.dumps({
+        uploaded.name: hashlib.sha256(uploaded.read_bytes()).hexdigest(),
+        changed.name: "old hash",
+    }), encoding="utf-8")
+    assert nb.cmd_status("AI coding") == 0
+    result = capsys.readouterr().out
+    assert "노트북에 올림 1개 · 새로 바뀐 묶음 1개" in result
+    assert "목록에서 읽지 못함 0편" not in result
+
+
+def test_status_names_unread_playlist_count_without_guessing_cause(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "AI coding", "total_count": 101}, []))
+    assert nb.cmd_status("AI coding") == 0
+    assert "목록에서 읽지 못함 101편 · 원인 확인 필요" in capsys.readouterr().out
+
+
+def test_safe_name_rejects_replacement_and_incomplete_names():
+    with pytest.raises(ValueError, match="이름이 깨졌거나 불완전"):
+        nb.safe_name("AI___")
+    with pytest.raises(ValueError, match="이름이 깨졌거나 불완전"):
+        nb.safe_name("AI\ufffd코딩")
+
+
+def test_upload_stops_before_notebook_would_exceed_40_sources(tmp_path, monkeypatch):
+    out = tmp_path / "AI coding"
+    out.mkdir()
+    files = []
+    for index in range(2):
+        path = out / f"topic-{index}.md"
+        path.write_text("body", encoding="utf-8")
+        files.append(path.name)
+    (out / "묶음.json").write_text(json.dumps(files), encoding="utf-8")
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "AI coding"}, []))
+    calls = []
+    monkeypatch.setattr(nb.subprocess, "run", lambda args, **_kw: calls.append(args) or SimpleNamespace(
+        returncode=0, stdout=json.dumps({"sources": 39, "source_names": []}), stderr=""))
+    with pytest.raises(RuntimeError, match="올린 뒤 소스가 40개를 넘어"):
+        nb.cmd_upload("AI coding")
+    assert len(calls) == 1
+    assert not (out / "올림.json").exists()
+
+
+def test_upload_records_each_success_and_stops_on_first_failure(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "AI coding"
+    out.mkdir()
+    files = []
+    for index in range(2):
+        path = out / f"topic-{index}.md"
+        path.write_text(f"body {index}", encoding="utf-8")
+        files.append(path.name)
+    (out / "묶음.json").write_text(json.dumps(files), encoding="utf-8")
+    monkeypatch.setattr(nb, "OUT_ROOT", tmp_path)
+    monkeypatch.setattr(nb, "playlist", lambda _name: ({"name": "AI coding"}, []))
+    calls = []
+
+    def fake_run(args, **_kw):
+        calls.append(args)
+        if len(calls) == 1:
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"sources": 2, "source_names": []}), stderr="")
+        if len(calls) == 2:
+            return SimpleNamespace(returncode=0, stdout="올림 완료", stderr="")
+        return SimpleNamespace(returncode=1, stdout="업로드 실패", stderr="중단")
+
+    monkeypatch.setattr(nb.subprocess, "run", fake_run)
+    assert nb.cmd_upload("AI coding") == 1
+    state = json.loads((out / "올림.json").read_text(encoding="utf-8"))
+    assert list(state) == [files[0]]
+    assert all("--replace" in call for call in calls[1:])
+    assert "여기까지 올림 확인: 1개" in capsys.readouterr().out

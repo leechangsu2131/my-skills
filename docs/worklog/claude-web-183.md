@@ -10,3 +10,4 @@
 - 2026-12-29 10:27 S8 (personal-knowledge-inbox) 시작 (브랜치 task/S8-personal-knowledge-inbox)
 - 2026-12-29 10:29 S8 (personal-knowledge-inbox) PR 올림 — ISSUE-012 ② 올리다 실패해 남은 0분 빈 노트 때문에 녹음이 '이미 올림'으로 빠지던 것 고침. 가짜 시험 3개 더해 77개·카탈로그·개인정보 점검 통과, 실제 클로바는 안 올려 봄
 - 2027-01-01 09:40 S8 (classmanage-semester-grading) 시작 (브랜치 task/S8-classmanage-semester-grading)
+- 2027-01-01 09:40 S8 (classmanage-semester-grading) 막힘 — 12-29 확인 뒤 열린 항목 상태 그대로. 남은 것(fix·자료반영·비고·마감·스포츠클럽 활동 등록, ISSUE-001·018)은 실제 나이스 화면 확인이 필요. 필요한 것: 교사 PC 확인

@@ -609,6 +609,32 @@ def test_cmd_new_without_visible_sort_uses_likes_direction_fallback(tmp_path, mo
     assert len(calls) == 2
 
 
+def test_cmd_new_records_hidden_count_and_retries_short_playlist_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(yt, "data_dir", lambda name: tmp_path / name)
+    cache = {"read_at": "", "playlists": [], "lists": {}}
+    monkeypatch.setattr(yt, "read_list_cache", lambda: cache)
+    monkeypatch.setattr(yt, "write_list_cache", lambda value: None)
+    reads = []
+    def fake_read(url):
+        reads.append(url)
+        if "feed/playlists" in url:
+            return ([ ("https://youtube.com/playlist?list=PLHID", "투자") ], [])
+        if len(reads) == 2:
+            return ([ (f"https://youtube.com/watch?v=video00000{i}&list=PLHID", f"영상 {i}") for i in range(1, 3) ],
+                    ["동영상 5개", "사용할 수 없는 동영상 2개가 숨겨졌습니다"])
+        return ([ (f"https://youtube.com/watch?v=video00000{i}&list=PLHID", f"영상 {i}") for i in range(1, 4) ],
+                ["동영상 5개", "사용할 수 없는 동영상 2개가 숨겨졌습니다"])
+    monkeypatch.setattr(yt, "read_page", fake_read)
+    monkeypatch.setattr(yt, "vault_video_ids", lambda: set())
+    assert yt.cmd_new("투자") == 0
+    output = capsys.readouterr().out
+    assert len(reads) == 3
+    assert cache["lists"]["투자"]["hidden_count"] == 2
+    assert len(cache["lists"]["투자"]["videos"]) == 3
+    assert "숨겨진 영상 2편(삭제·비공개)" in output
+    assert "목록에서 읽지 못함" not in output
+
+
 def test_cmd_new_refreshes_only_selected_read_at_and_find_keeps_fresh_cache(monkeypatch, capsys):
     old_global = (yt.datetime.now(yt.timezone.utc) - yt.timedelta(minutes=5)).isoformat()
     cache = {"read_at": old_global, "playlists": [], "lists": {"좋아요": {"id": "LL", "read_at": old_global, "videos": [{"id": "likes-old"}]}}}

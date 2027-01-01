@@ -13,6 +13,14 @@ def playlist_total(texts: list[str]) -> int | None:
     return None
 
 
+def playlist_hidden(texts: list[str]) -> int:
+    for text in texts:
+        match = re.search(r"사용할 수 없는 동영상\s*([\d,]+)개가 숨겨졌습니다", text.strip())
+        if match:
+            return int(match.group(1).replace(",", ""))
+    return 0
+
+
 def close_opened_window(hwnd: int, before: set[int], win32gui) -> bool:
     try:
         if win32gui.IsWindow(hwnd) and hwnd not in before:

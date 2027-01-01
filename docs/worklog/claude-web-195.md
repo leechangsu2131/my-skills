@@ -15,3 +15,4 @@
 - 2026-12-27 05:55 진행 — T267 phone.py covers·name, 시험(파이썬 24개 통과, adb 가짜) / 다음: PR
 - 2026-12-27 05:55 PR 올림 — T267 #310 (core 49개·파이썬 24개 통과, 실제 폰 확인은 총괄)
 - 2026-12-28 11:57 T278 시작·진행 (브랜치 task/T278-gear-one-second-hold) — 읽는 중 ⚙ 1초 누르기, ToddlerRulesTest 7개 통과(kotlinc 2.0.21, kotlin.test 는 JUnit 대용), build_catalog --check 확인. 폰·가상 폰 확인 전 / 다음: PR 자동 검사·검토
+- 2027-01-02 PR #371(T309) 검토·합치기 — 뺀 슬라이드가 --all 에서 되살아나던 것 고침(4db6ef57), test_scenes 59개 통과. TASKS 완료·의도 쪽지 6절·ISSUE-005 기록

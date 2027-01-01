@@ -266,7 +266,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: 설치
-        run: pip install -r requirements.txt pillow psutil websocket-client pytest
+        run: pip install -r requirements.txt pillow psutil websocket-client tzdata pytest
+      - name: 시간대 맞춤 (한국 시간 — 날짜·시각 시험이 UTC 와 9시간 어긋나지 않게)
+        shell: pwsh
+        run: tzutil /s "Korea Standard Time"
       - name: 시험 (파일별 실행 — 한 프로세스로 몰아 돌리면 560번째쯤에서 멈춤)
         shell: bash
         env:

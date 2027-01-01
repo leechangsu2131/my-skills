@@ -1,4 +1,4 @@
-"""Gemini 파일 추가 단추가 늦게 나타나도 붙인다(ISSUE-292). 가짜 탭·가짜 시계."""
+"""Gemini 파일 추가 단추가 늦게 나타나도 붙인다(ISSUE-293). 가짜 탭·가짜 시계."""
 from pathlib import Path
 
 import pytest

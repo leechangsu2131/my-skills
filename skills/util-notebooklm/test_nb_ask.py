@@ -142,3 +142,23 @@ def test_quota_message_is_not_saved_as_an_answer(monkeypatch):
     monkeypatch.setattr(ask.time, "sleep", lambda *_: None)
     with pytest.raises(RuntimeError, match="한도"):
         ask._wait_answer(client, "Q")
+
+
+def test_question_shown_as_a_list_is_still_the_same_question():
+    sent = "범위: 전체\n\n아래를 적어.\n1) 방법\n2) 까닭\n\n규칙\n- 대본에 있는 말만 써."
+    shown = "범위: 전체\n\n\n아래를 적어.\n\n방법\n\n까닭\n\n규칙\n\n대본에 있는 말만 써."
+    assert ask._question_key(sent) == ask._question_key(shown)
+    assert ask._question_key(sent) != ask._question_key(shown.replace("까닭", "때"))
+
+
+def test_page_scripts_are_valid_javascript():
+    """화면에서 돌 글을 실제로 읽혀 본다. 가짜 화면으로는 깨진 줄바꿈을 못 잡았다."""
+    import ast, shutil, subprocess
+    if not shutil.which("node"):
+        pytest.skip("node 없음")
+    scripts = [n.args[0].value for n in ast.walk(ast.parse(MODULE.read_text(encoding="utf-8")))
+               if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "js" and isinstance(n.args[0], ast.Constant)]
+    assert scripts
+    for script in scripts:
+        run = subprocess.run(["node", "--check", "-"], input=script, text=True, encoding="utf-8", capture_output=True)
+        assert run.returncode == 0, run.stderr

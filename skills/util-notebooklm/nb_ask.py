@@ -21,6 +21,12 @@ def _js_json(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _question_key(text: str) -> str:
+    """화면은 `1)`·`-` 를 목록 모양으로 바꿔 보여 준다. 목록 표시와 띄어쓰기를 빼고 견준다."""
+    lines = [re.sub(r'^\s*(?:\d+[.)]|[-*•])\s+', '', line) for line in text.splitlines()]
+    return re.sub(r'\s+', '', ''.join(lines))
+
+
 def _chat_state(client: CDP) -> dict:
     """NotebookLM 의 실제 사용자 질문·답 컨테이너를 읽는다."""
     return client.js("""(() => {
@@ -48,7 +54,7 @@ def _wait_for_empty_chat(client: CDP) -> bool:
 
 def _new_chat(client: CDP, owned_questions: list[str] | None = None) -> None:
     """빈 채팅은 그대로 쓴다. 삭제만 가능한 화면에서는 이번 실행의 질문만 지운다."""
-    owned = set(owned_questions or [])
+    owned = {_question_key(q) for q in owned_questions or []}
     state = _chat_state(client)
     if not state.get('users') and not state.get('answers'):
         if state.get('hasInput'):
@@ -66,7 +72,7 @@ def _new_chat(client: CDP, owned_questions: list[str] | None = None) -> None:
         raise RuntimeError("새 채팅 뒤 빈 대화인지 확인하지 못했습니다.")
 
     users = state.get('users', [])
-    if not users or any(question not in owned for question in users):
+    if not users or any(_question_key(question) not in owned for question in users):
         raise RuntimeError("새 채팅 메뉴가 없고 이번 실행의 물음이 아닌 대화가 있어 보존하고 멈췄습니다.")
     if len(state.get('answers', [])) < len(users):
         raise RuntimeError("이번 실행의 기존 물음에 저장할 답이 없어 대화를 지우지 않았습니다.")
@@ -98,7 +104,7 @@ def _input_value(client: CDP) -> str:
 
 
 def _turn_snapshot(client: CDP) -> dict:
-    return client.js("""(() => {const pair=[...document.querySelectorAll('.chat-message-pair')].at(-1);if(!pair)return {};
+    return client.js(r"""(() => {const pair=[...document.querySelectorAll('.chat-message-pair')].at(-1);if(!pair)return {};
       const q=pair.querySelector('.from-user-container .message-text-content');
       const a=pair.querySelector('.to-user-message-inner-content .message-text-content');
       if(!a)return {question:(q?.innerText||'').trim(),answer:''};
@@ -120,7 +126,7 @@ def _turn_snapshot(client: CDP) -> dict:
 
 def _send_question(client: CDP, question: str, owned_questions: list[str] | None = None) -> str:
     state = _chat_state(client)
-    if state.get('users') and state['users'][-1] == question:
+    if state.get('users') and _question_key(state['users'][-1]) == _question_key(question):
         # An interrupted process may have sent this exact question. Reuse its completed answer.
         return _wait_answer(client, question)
     _new_chat(client, owned_questions)
@@ -144,7 +150,7 @@ def _wait_answer(client: CDP, question: str) -> str:
     last = None; stable = 0
     while time.monotonic() < deadline:
         snap = _turn_snapshot(client)
-        current = snap.get('answer','').strip() if snap.get('question') == question else ''
+        current = snap.get('answer','').strip() if _question_key(snap.get('question') or '') == _question_key(question) else ''
         failure = client.js("""(() => [...document.querySelectorAll('[role=alert],mat-snack-bar-container,.error-message')]
           .map(e=>(e.innerText||'').trim()).filter(Boolean).join('\\n'))()""") or ''
         bad = re.compile(r"quota exceeded|limit reached|too many requests|try again later|rate limit exceeded|요청 한도에 도달|사용량 한도에 도달|일일 한도에 도달|할당량 초과|오류가 발생|문제가 발생",re.I)

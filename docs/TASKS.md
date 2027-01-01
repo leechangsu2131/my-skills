@@ -270,6 +270,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 |---|---|---|---|---|
 | T303 | **영상 장면 캡처**: AI 답을 통째로 받아 시각·설명을 뽑고, 시각마다 앞뒤를 훑어 그래프·표가 잘 나온 장면을 골라 이름 붙여 저장하고, 모아 보기 화면을 만든다(`yt.py scenes`) | 새 `skills/personal-youtube-desk/scenes.py`·`tests/test_scenes.py`, `yt.py`(명령 등록만), 그 스킬 `SKILL.md`·`ISSUES.md` | 쪽지 3번 표의 줄마다 시험이 있음. 시험은 코드로 만든 가짜 영상(얼굴 대신 단색·그래프 장면)으로 하고, 그래프가 말보다 6초 늦게 나와도 그래프를 고름. `shots` 의 기존 시험 그대로 통과 | R · 완료(2027-01-01 합침 — PR #362) |
 | T309 | **영상 장면 캡처 고침 — 슬라이드와 발표자가 번갈아 나오는 영상**: 사람만 나온 장보다 슬라이드를 먼저 고르고, `03:10~04:10` 처럼 구간으로 준 곳은 끝까지 훑어 그 안의 서로 다른 슬라이드를 모두 남기고, 영상에 나온 슬라이드를 전부 모으는 `--all` 을 더한다 | `skills/personal-youtube-desk/scenes.py`·`tests/test_scenes.py`, `yt.py`(선택지만), 그 스킬 `SKILL.md`·`ISSUES.md`, `docs/intents/youtube-scenes.md` 6절 | 가짜 영상 시험: 무늬 옷 발표자와 슬라이드가 번갈아 나올 때 슬라이드가 1등, 구간 안 슬라이드 여러 장이 모두 나옴, `--all` 이 겹침 없이 모음, 진행자와 차트가 한 화면인 것·사람만 나온 것의 지금 시험 그대로 통과 | R |
+| T311 | **보고 확인·사전 질문** — 완료 보고 확인 한 줄, 큰 일 시작 전 정할 것 3개까지 | `SHARED_AGENTS`·`WORKER_GUIDE`·`delegation`·`CHIEF`·`INTENT`·`WORKER_START`·`review-merge` | 각 +200자 이하, catalog·pytest 통과 | R |
 
 ## Q. 2027-01-01 채움 — 클로드 웹 주간 사용량
 

@@ -1,7 +1,7 @@
 import json
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -720,3 +720,32 @@ def test_convert_uses_local_day_of_bookmarklet_export(tmp_path, monkeypatch):
             assert intake.local_day("2026-12-24") == "2026-12-24" and intake.local_day("") == ""
     finally:
         time.tzset()
+
+
+# ---------- Notion 업무·습관이 끝난 뒤 (ISSUE-018) ----------
+
+def test_after_notion_cutoff_table_and_daily_do_not_claim_notion(tmp_path):
+    doc = intake.parse(SAMPLE.replace("## 확인 필요", "### [업무] 회의 기록\n- 민감: 아니오\n\n## 확인 필요"))
+    acts = intake.plan(doc)
+    old, new = intake.table(doc, acts, today=date(2026, 12, 31)), intake.table(doc, acts, today=date(2027, 1, 1))
+    assert "Notion 업무일지" in old and "Notion 업무일지" not in new and "daily 에만 (Notion" in new
+    assert "Notion 독서 DB" in new
+    sent, _, fails = intake.apply(doc, acts, tmp_path, FakeSheet(), FakeNotion(), now=datetime(2027, 1, 1, 9))
+    assert fails == 0 and any("[독서]" in x for x in sent) and not any("[업무]" in x for x in sent)
+    _, _, fails = intake.apply(doc, [a for a in acts if a.dest == "notion-work"], tmp_path, skip={"notion", "vault"},
+                               now=datetime(2027, 1, 1, 9))
+    assert fails == 0, "어차피 안 넣는 것을 --skip 실패로 세지 않음"
+
+
+def test_notion_check_after_cutoff_asks_only_for_reading_db(capsys):
+    def call(path, body):
+        if path == "users/me":
+            return {"name": "book manage"}
+        return {"results": [{"title": [{"plain_text": "독서 DB"}]}], "has_more": False}
+
+    assert intake.show_notion(call=call, today=date(2027, 1, 1)) == 0
+    out = capsys.readouterr().out
+    assert "✅ 독서" in out and "❌" not in out and "daily 에만" in out
+    intake.show_notion(call=call, today=date(2026, 12, 31))
+    out = capsys.readouterr().out
+    assert "❌ 업무" in out and "아직 없어요" not in out

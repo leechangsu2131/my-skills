@@ -212,11 +212,18 @@ def shown(p: Piece, i: int) -> str:
     return f"(민감 조각 {i} — 제목 숨김)" if p.sensitive else p.title
 
 
-def table(doc: Doc, acts: list) -> str:
+def notion_closed(dest: str, day: date) -> bool:
+    """업무·습관 Notion 은 NOTION_UNTIL 까지만 — 그 뒤에는 daily 에만(독서 DB 는 계속)."""
+    return dest in ("notion-work", "notion-habit") and day > NOTION_UNTIL
+
+
+def table(doc: Doc, acts: list, today: date | None = None) -> str:
+    today = today or date.today()
     out = [f"{doc.date} 하루 기록 — 조각 {len(doc.pieces)}개 (민감 {sum(p.sensitive for p in doc.pieces)}개)",
            f"모든 조각 → 볼트 daily/{doc.date}.md", "", "| # | 갈래 | 조각 | 보낼 곳 |", "|---|---|---|---|"]
     for i, a in enumerate(acts, 1):
-        out.append(f"| {i} | {a.piece.kind} | {shown(a.piece, i)} | {a.where} |")
+        where = f"daily 에만 (Notion 은 {NOTION_UNTIL} 까지)" if notion_closed(a.dest, today) else a.where
+        out.append(f"| {i} | {a.piece.kind} | {shown(a.piece, i)} | {where} |")
     return "\n".join(out)
 
 
@@ -400,10 +407,10 @@ class Notion:
         return "새 행"
 
 
-# 하루 기록이 Notion 에 넣고 싶은 DB — (갈래, 제목에 들어갈 낱말). 아직 쓰기는 독서만, 나머지는 공유 확인부터(ISSUE-001)
+# `notion` 명령이 보이는지 확인하는 DB — (갈래, 제목에 들어갈 낱말). 업무·습관은 NOTION_UNTIL 까지만 본다
 NOTION_WANTED = (("독서", "독서"), ("업무", "업무일지"), ("습관", "습관"))
 NOTION_HOWTO = """Notion 에서 연결하는 법(DB 마다 한 번):
-  1. Notion 에서 그 DB(또는 DB 가 든 페이지 — 예: '2026 업무일지', '습관기록')를 연다
+  1. Notion 에서 그 DB(또는 DB 가 든 페이지 — 예: '독서 DB')를 연다
   2. 오른쪽 위 ··· → '연결'(Connections) → '{bot}' 를 찾아 누르고 '확인'
      (페이지에 연결하면 그 안의 DB 들이 함께 열린다)
   3. 다시 python intake.py notion 으로 ✅ 가 되는지 본다"""
@@ -426,26 +433,33 @@ def notion_status(call) -> tuple[str, list[tuple[str, str, str | None]]]:
     return me.get("name") or "(이름 모름)", rows
 
 
-def show_notion() -> int:
-    token = os.environ.get("NOTION_TOKEN", "").strip()
-    if not token:
-        print("중앙 .env 에 NOTION_TOKEN 이 없어요.")
-        return 1
+def show_notion(call=None, today: date | None = None) -> int:
+    """연결이 되는지와 DB 가 보이는지. call 을 주면(시험) 그것으로 묻는다."""
+    if call is None:
+        token = os.environ.get("NOTION_TOKEN", "").strip()
+        if not token:
+            print("중앙 .env 에 NOTION_TOKEN 이 없어요.")
+            return 1
 
-    def call(path, body):
-        req = urllib.request.Request(
-            "https://api.notion.com/v1/" + path, data=json.dumps(body).encode("utf-8") if body is not None else None,
-            headers={"Authorization": "Bearer " + token, "Notion-Version": "2022-06-28", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)
+        def call(path, body):
+            req = urllib.request.Request(
+                "https://api.notion.com/v1/" + path, data=json.dumps(body).encode("utf-8") if body is not None else None,
+                headers={"Authorization": "Bearer " + token, "Notion-Version": "2022-06-28",
+                         "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.load(r)
 
     bot, rows = notion_status(call)
+    closed = (today or date.today()) > NOTION_UNTIL
+    if closed:
+        rows = [r for r in rows if r[0] == "독서"]
     print(f"Notion 연결 이름: {bot}")
     for kind, word, title in rows:
         print(f"{'✅' if title else '❌'} {kind}: " + (f"'{title}' 보임" if title else f"'{word}' 가 든 DB 가 안 보임 — 공유 필요"))
+    if closed:
+        print(f"업무일지·습관기록은 {NOTION_UNTIL} 까지만 썼어요 — 지금은 볼트 daily 에만.")
     if any(t is None for _, _, t in rows):
         print("\n" + NOTION_HOWTO.format(bot=bot))
-        print("\n공유한 뒤에도 업무·습관에 실제로 쓰는 기능은 아직 없어요 — 공유가 되면 Claude 에게 'Notion 쓰기 붙여 줘'(ISSUE-001).")
     return 0
 
 
@@ -530,11 +544,11 @@ def apply(doc: Doc, acts: list, vault: Path, sheet=None, notion=None, skip=(), n
                 path.write_text(note_text(doc, a), encoding="utf-8")
                 note(i, a, "새 노트")
             elif a.dest.startswith("notion-"):
+                if notion_closed(a.dest, now.date()):  # 안 보냈으니 '보낸 곳'에도 안 적는다
+                    note(i, a, f"Notion 은 {NOTION_UNTIL:%Y}년까지만 — daily 에만", record=False)
+                    continue
                 if "notion" in skip:
                     note(i, a, "건너뜀(--skip)", ok=False)
-                    continue
-                if now.date() > NOTION_UNTIL and a.dest != "notion-reading":
-                    note(i, a, f"Notion 은 {NOTION_UNTIL:%Y}년까지만 — daily 에만")
                     continue
                 nt = nt or (notion() if callable(notion) else notion)
                 if a.dest == "notion-reading":
@@ -570,7 +584,7 @@ HANDOFF = """옵시디언 볼트(GitLab home-group5760246/obsidian-vault)에 하
 {notes}
 3. 나머지 조각은 기존 노트에 흡수할 후보만 '어느 노트에 무엇을' 한 줄씩 — 고치지 말고 다음 승인 묶음 후보로 일지에 남긴다.
 4. 민감 조각(학생·가족 등)은 노트로 따로 빼지 않고 daily 에만.
-5. 일정·할 일(시트), 업무(Notion), 개선 아이디어, 학생 기록(Supabase)은 총괄이 볼트 밖에서 이미 처리 — 하지 않는다.
+5. 일정·할 일(시트), 개선 아이디어, 학생 기록(Supabase)은 총괄이 볼트 밖에서 이미 처리 — 하지 않는다. 업무·습관 조각은 일지에만 남긴다(Notion 은 2026-12-31 로 끝).
 6. 새 노트를 만들기 전에 조각 요지를 '## 원문'과 견준다 — 원문과 다르면 원문대로 고쳐 쓰고 일지에 적는다(정리는 AI 가 한 것). 원문은 한 글자도 고치지 않는다.
 {lesson}
 새 파일만이면 가이드 규칙 4 대로 main 에 바로 올려도 되고, 일지에 덧붙였으면 규칙 5 대로 합니다. 결과는 `reports/작업관리/worklog/claude-web-{worker}.md` 와 TASKS 새 번호로 남기고, 끝에 `[상태] 하는 일 / 끝낸 것 / 다음 / 막힘` 한 줄을 붙여 주세요."""

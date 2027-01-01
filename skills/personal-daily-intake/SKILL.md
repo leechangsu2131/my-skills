@@ -42,9 +42,7 @@ Notion·시트에는 처리할 것(할 일, 책 행)만 보낸다. mem 대신 �
   `PERSONAL_DAILY_INTAKE__NOTION_READING_DB_ID`(독서 DB), 볼트 경로 `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT`
   (이 스킬만 다른 볼트를 쓰려면 `PERSONAL_DAILY_INTAKE__VAULT`)
 - **Notion 연결**: `NOTION_TOKEN` 의 연결 이름은 **`book manage`** 다(2026-11-28 확인). 이 연결에 공유된 DB 만 읽고 쓸 수 있다 —
-  지금은 독서 DB 뿐. 업무일지·습관 DB 를 쓰려면 Notion 에서 그 DB(또는 DB 가 든 페이지)를 열고
-  오른쪽 위 ··· → 연결 → `book manage` 추가. 확인은 `python intake.py notion`(무엇이 보이고 무엇이 안 보이는지 + 연결 방법).
-  업무일지·습관기록·프로젝트 DB 는 2026-11-28 공유·연결됨(DB id: `.env` `PERSONAL_DAILY_INTAKE__NOTION_WORK|HABIT|PROJECT_DB_ID`).
+  지금 쓰는 것은 독서 DB 뿐(업무일지·습관기록은 2026-12-31 로 끝). 확인·연결 방법은 `python intake.py notion`.
 
 ## 사용법
 ```powershell
@@ -67,9 +65,9 @@ python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼�
 | 독서 | Notion 독서 DB 새 행(책제목·한줄평·읽은기간) |
 | 학생 | Edge C 의 '초등3학년 대상 학생 관리' 프로젝트에 새 대화로 → 그 창이 Supabase `class-manage` 에 기록(학생 이야기가 나온 문단만 보냄, 교사 결정 2026-12-24). 못 보내면 `class_todo/` 에 남아 다음 실행 때 다시 |
 | 투자 | 후보만 — 투자시트 분위기 일지(`personal-invest-sheet`) |
-| 업무 | Notion 업무일지 새 행(이름·날짜, 말에 프로젝트 이름이 나오면 프로젝트 DB 에 연결, 본문에 내용·daily 링크) |
+| 업무 | 볼트 daily 에만 (2026-12-31 까지는 Notion 업무일지 새 행) |
 | 일기 | 볼트 daily 에만. 감정은 그날 파일 속성 `감정: [😤]`, 민감한 내용이 있으면 `민감: true` |
-| 습관 | Notion 습관기록 — 그날 줄이 있으면 해당 칸(운동·독서·명상·물·일찍자기·감사일기)만 체크, 없으면 새 줄 |
+| 습관 | 볼트 daily 에만 (2026-12-31 까지는 Notion 습관기록 체크) |
 | 개선 | 데이터 폴더 `ideas.json` 에 적음(대상 스킬을 낱말로 짐작) → `python intake.py ideas` 로 보고, 교사가 고른 것을 그 스킬 `ISSUES.md` 📌 백로그로 옮김 → S8 로 작업자에게 감 |
 | 모든 조각 | 볼트 `daily/YYYY-MM-DD.md` (원문 그대로 + '보낸 곳' 목록) |
 

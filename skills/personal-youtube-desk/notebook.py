@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import difflib
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,6 +34,19 @@ TOPICS = {
     "업무도구·생산성": ("생산성", "업무", "엑셀", "구글", "슬랙", "도구", "툴", "앱", "확장"),
     "AI 산업·뉴스": ("뉴스", "전망", "산업", "시장", "투자", "정책", "저작권", "윤리", "미래"),
     "하드웨어·로컬 AI": ("gpu", "그래픽", "로컬 llm", "ollama", "하드웨어", "서버", "vram", "맥미니", "npu"),
+}
+INVEST_TOPICS = {
+    "매일 시황": ("시황분석", "시황", "모닝브리핑", "마감시황", "장마감"),
+    "금리·환율·거시": ("금리", "환율", "연준", "fomc", "매크로", "거시", "달러", "양적 완화", "통화", "인플레", "트럼프", "국가 자본주의", "미국 경제", "중국", "자본", "노동", "경제 공식", "코스피", "코스닥", "인도"),
+    "위기와 역사": ("대공황", "imf", "외환위기", "버블", "플라자", "붕괴", "폭락", "위기", "역사", "게임스톱", "숏베팅", "드러켄밀러", "1994", "2000년"),
+    "투자 원칙과 심리": ("원칙", "심리", "행동경제학", "인지 오류", "원시인의 뇌", "투자대가", "피터린치", "투자공식", "투자 회고", "성공 투자", "매도", "타이밍", "주도주", "훈련프로그램", "실전투자", "인사이트", "탈출은 지능순", "상승과 하락", "2가지만", "무손실", "프랍트레이더"),
+    "자산배분·금·채권·코인": ("자산배분", "리밸런싱", "포트폴리오", "금, 은", "금 투자", "금이 ", "구리", "원자재", "채권", "비트코인", "코인", "부동산", "강남", "몰빵"),
+    "기업과 산업": ("기업", "산업", "반도체", "hbm", "삼성전자", "하이닉스", "메모리", "mlcc", "기판", "정유", "화학", "k-energy", "빅테크", "메타", "ms 폭락", "종목", "청바지", "신기술주", "텐배거", "수익 모델", "핵심 섹터", "섹터", "ai 주식"),
+    "가치평가와 분석 도구": ("가치평가", "저평가", "valuation", "modeling", "excel", "엑셀", "dart", "전자공시", "대시보드", "자동매매", "조건검색식", "클로드코드", "챗gpt", "프롬프트", "ai를 주식", "ai 활용", "financial modeling"),
+    "기타": ("온수기", "태양열", "시골집", "수상한설계"),
+}
+PLAYLIST_TOPICS = {
+    "투자": (INVEST_TOPICS, "기타"),
 }
 
 
@@ -165,10 +179,21 @@ def duration_seconds(info: dict, video: dict) -> int:
     return total
 
 
-def topic_for(text: str) -> str:
-    lowered = text.casefold()
-    scores = {topic: sum(lowered.count(term.casefold()) for term in terms) for topic, terms in TOPICS.items()}
-    return max(scores, key=scores.get) if max(scores.values(), default=0) else "생성형 AI·모델"
+def topics_for_playlist(playlist_name: str | None = None) -> tuple[dict[str, tuple[str, ...]], str]:
+    if playlist_name:
+        norm = yt.normalized_name(playlist_name)
+        for key, spec in PLAYLIST_TOPICS.items():
+            key_norm = yt.normalized_name(key)
+            if norm == key_norm or (key_norm and key_norm in norm):
+                return spec
+    return TOPICS, "생성형 AI·모델"
+
+
+def topic_for(text: str, playlist_name: str | None = None) -> str:
+    topics, default = topics_for_playlist(playlist_name)
+    lowered = unicodedata.normalize("NFC", text).casefold()
+    scores = {topic: sum(lowered.count(term.casefold()) for term in terms) for topic, terms in topics.items()}
+    return max(scores, key=scores.get) if max(scores.values(), default=0) else default
 
 
 def read_topics(path: Path) -> dict[str, str]:
@@ -274,7 +299,7 @@ def cmd_build(name: str) -> int:
         info, folder = metadata(video)
         title = info.get("title") or video.get("title")
         if video["id"] not in topics:
-            topics[video["id"]] = topic_for(f"{title or ''}\n{info.get('description') or ''}")
+            topics[video["id"]] = topic_for(f"{title or ''}\n{info.get('description') or ''}", item["name"])
         topic_rows.append((video["id"], title or "", topics[video["id"]]))
         rendered, source = render_video(video, info, folder, title_labels[video["id"]])
         if not rendered:
@@ -758,6 +783,18 @@ def cmd_status(name: str) -> int:
     return 0
 
 
+def _notebook_missing(title: str, returncode: int, stderr: str) -> bool:
+    """nb_upload.py --check 가 홈 목록을 실제로 읽고 지정한 제목만 없을 때만 참."""
+    if returncode != 2 or not stderr:
+        return False
+    marker = f"지정한 노트북('{title}')을 찾지 못했습니다. 홈에서 본 제목: "
+    for line in stderr.splitlines():
+        if marker in line:
+            preview = line.split(marker, 1)[1].strip()
+            return bool(preview) and preview != "(없음)"
+    return False
+
+
 def cmd_upload(name: str) -> int:
     item, _ = playlist(name)
     output = out_dir(item["name"])
@@ -771,16 +808,23 @@ def cmd_upload(name: str) -> int:
         raise RuntimeError("현재 묶음 파일이 없습니다. build를 다시 실행하세요.")
     state_path = output / "올림.json"
     uploaded = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    notebook_title = f"유튜브 {item['name']}"
+    needs_create = False
     check_command = [sys.executable, str(SKILL_DIR.parent / "util-notebooklm" / "nb_upload.py"),
-                     "--title", f"유튜브 {item['name']}", "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--check"]
+                     "--title", notebook_title, "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", "--check"]
     checked = subprocess.run(check_command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if checked.returncode:
-        print(checked.stderr or checked.stdout, file=sys.stderr)
-        return checked.returncode
-    try:
-        snapshot = json.loads(checked.stdout)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("NotebookLM 상태 응답을 읽지 못해 아무것도 올리지 않았습니다.") from exc
+        if _notebook_missing(notebook_title, checked.returncode, checked.stderr):
+            snapshot = {"sources": 0, "source_names": [], "spinners": 0}
+            needs_create = True
+        else:
+            print(checked.stderr or checked.stdout, file=sys.stderr)
+            return checked.returncode
+    else:
+        try:
+            snapshot = json.loads(checked.stdout)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("NotebookLM 상태 응답을 읽지 못해 아무것도 올리지 않았습니다.") from exc
     if snapshot.get("spinners", 0):
         raise RuntimeError("NotebookLM에서 소스를 읽는 중이라 아무것도 올리지 않았습니다.")
     existing_names = list(snapshot.get("source_names", []))
@@ -814,14 +858,19 @@ def cmd_upload(name: str) -> int:
             with tempfile.TemporaryDirectory(prefix="youtube-notebook-") as temp_dir:
                 temp_file = Path(temp_dir) / target_name
                 temp_file.write_bytes(path.read_bytes())
-                result = subprocess.run([
-                    sys.executable, uploader, "--title", f"유튜브 {item['name']}",
-                    "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT", str(temp_file),
-                ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+                upload_command = [
+                    sys.executable, uploader, "--title", notebook_title,
+                    "--account-env", "UTIL_NOTEBOOKLM__ACCOUNT",
+                ]
+                if needs_create:
+                    upload_command.append("--create")
+                upload_command.append(str(temp_file))
+                result = subprocess.run(upload_command, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if result.returncode:
                 print(result.stderr or result.stdout, file=sys.stderr)
                 print("업로드를 멈췄습니다. 성공한 소스는 올림.json에 기록했습니다.")
                 return result.returncode
+            needs_create = False
             source_count += 1
             existing_names.append(target_name)
             changed = True

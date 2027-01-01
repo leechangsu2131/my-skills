@@ -9,3 +9,4 @@
 - 2026-12-29 10:21 S8 (classmanage-semester-grading) PR 올림 — ISSUE-018 링크 없는 날 나이스 주소로 바로 열기(assign- 탭 제외, 안 열리면 닫음). 시험 42개·카탈로그·개인정보 점검 통과, 실제 나이스는 안 돌림. ISSUE-003 해결로 옮김. 남은 것은 모두 교사 PC 에서 화면 확인 필요(fix·자료반영 명령, 비고·마감, 스포츠클럽 활동 등록)
 - 2026-12-29 10:27 S8 (personal-knowledge-inbox) 시작 (브랜치 task/S8-personal-knowledge-inbox)
 - 2026-12-29 10:29 S8 (personal-knowledge-inbox) PR 올림 — ISSUE-012 ② 올리다 실패해 남은 0분 빈 노트 때문에 녹음이 '이미 올림'으로 빠지던 것 고침. 가짜 시험 3개 더해 77개·카탈로그·개인정보 점검 통과, 실제 클로바는 안 올려 봄
+- 2027-01-01 09:40 S8 (classmanage-semester-grading) 시작 (브랜치 task/S8-classmanage-semester-grading)

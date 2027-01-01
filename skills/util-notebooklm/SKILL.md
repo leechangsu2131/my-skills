@@ -37,7 +37,7 @@ metadata:
 | `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] [--create] <파일…>` | 계정이 일치하는 CDP 연결의 새 백그라운드 탭에서 같은 이름의 노트북에 파일을 더한다(`--create` 가 있을 때만 없을 때 새로 만듦, 같은 이름이 둘 이상이면 멈춤). 파일 이름이 이미 있으면 중복 업로드를 막는다. | 입력 파일만 |
 | `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --delete-source <정확한 소스 이름>` | 그 이름이 목록에 정확히 하나 있을 때만 지우고, 목록에서 사라졌는지 확인한다. 이름이 없으면 이미 지운 것으로 성공 처리하고, 둘 이상이면 멈춘다. | 없음 |
 | `python nb_upload.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT [--account <주소>] --check [--expect-sources N]` | 계정·노트북·소스 개수(`--expect-sources` 를 주면 일치 여부)·공유 제한됨을 읽기만 확인 | 없음 |
-| `python nb_ask.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT --question-file <물음.txt> [--question-file …] --out <폴더>` | 계정·제목을 확인한 뒤 물음마다 새 대화로 묻고 답·인용 출처를 JSON·md 로 저장. 대화 내용이 있으면 새 대화 단추가 없을 때 멈추며 기존 대화를 지우지 않음 | 지정 폴더 |
+| `python nb_ask.py --title <노트북 이름> --account-env UTIL_NOTEBOOKLM__ACCOUNT --question-file <물음.txt> [--question-file …] --out <폴더>` | 계정·제목을 확인한 뒤 물음마다 빈 대화에서 묻고 답·인용 출처를 JSON·md 로 저장. 화면에 새 대화 단추가 없어 `--owned-question-file` 로 알려 준 이 도구의 물음만 치우며, 다른 대화가 있으면 멈춤 | 지정 폴더 |
 
 - 저장 위치는 모두 데이터 폴더 `내 문서\my-skills-data\util-notebooklm\` 아래다. `--out` 으로 바꿀 수 있다. 다만 `find`·`pages` 의 `--out` 은 **파일 경로**, `prep`·`split` 의 `--out` 은 **폴더**다.
 - `nb add` 의 주소는 `https://notebooklm.google.com/` 으로 시작해야 한다.

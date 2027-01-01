@@ -528,3 +528,73 @@ def test_upload_counts_temporary_growth_against_40_source_limit(tmp_path, monkey
     with pytest.raises(RuntimeError, match="일시적으로 소스 40개를 넘습니다"):
         nb.cmd_upload("AI coding")
     assert len(calls) == 1
+
+
+def _long_video_bundle(tmp_path, monkeypatch):
+    video={"id":"long-one","title":"긴 강의 모음","length":"10분"}
+    folder=tmp_path/"long"; folder.mkdir()
+    monkeypatch.setattr(nb,"metadata",lambda v:({"title":v["title"],"duration":600,"webpage_url":f"https://youtube.com/watch?v={v['id']}"},folder))
+    bundle=tmp_path/"bundle"; bundle.mkdir()
+    (bundle/"긴 영상.md").write_text(
+        "# 긴 영상\n\n## 긴 강의 모음\n- 채널: 가\n- 주소: https://www.youtube.com/watch?v=long-one\n- 대본: 자동 자막(auto.txt)\n\n"
+        "### 0:00 시작\n[0:00:00] 첫 부분에서 하는 말입니다\n"
+        "## 5:00 둘째 단원\n[0:05:02] 둘째 단원에서 하는 말입니다\n[0:06:40] 한참 뒤에 이어지는 설명입니다\n\n---\n",encoding="utf-8")
+    return video,bundle
+
+
+def test_big_heading_inside_a_long_transcript_does_not_end_the_video(tmp_path,monkeypatch):
+    video,bundle=_long_video_bundle(tmp_path,monkeypatch)
+    row,=nb.transcript_quote_checks('1. 긴 강의 모음\n"한참 뒤에 이어지는 설명입니다" (긴 강의 모음, [6:40])',[video],bundle)
+    assert (row["status"],row["video_match"],row["timestamp_match"])==("있음","맞음","맞음")
+
+
+def test_heading_time_counts_and_far_time_does_not(tmp_path,monkeypatch):
+    video,bundle=_long_video_bundle(tmp_path,monkeypatch)
+    check=lambda when: nb.transcript_quote_checks(f'"한참 뒤에 이어지는 설명입니다" (긴 강의 모음, [{when}])',[video],bundle)[0]["timestamp_match"]
+    assert check("5:00")=="맞음" and check("0:30")=="틀림"
+
+
+def test_quoted_titles_and_single_words_are_not_transcript_quotes(tmp_path,monkeypatch):
+    video,bundle=_long_video_bundle(tmp_path,monkeypatch)
+    assert nb.transcript_quote_checks('"긴 강의 모음" 에서 "MCP" 를 말합니다.',[video],bundle)==[]
+
+
+def test_ask_remembers_sent_questions_across_result_folders(tmp_path,monkeypatch):
+    monkeypatch.setattr(nb,"OUT_ROOT",tmp_path/"out")
+    monkeypatch.setattr(nb,"playlist",lambda _name:({"name":"목록"},[]))
+    seen=[]
+    def fake_run(command,**_kwargs):
+        seen.append([Path(command[i+1]).read_text(encoding="utf-8") for i,part in enumerate(command) if part=="--owned-question-file"])
+        question=Path(command[command.index("--question-file")+1]); out=Path(command[command.index("--out")+1]); out.mkdir(parents=True)
+        (out/f"{question.stem}.json").write_text(json.dumps({"answer":"없음"}),encoding="utf-8")
+        (out/f"{question.stem}.md").write_text("# 물음 1\n",encoding="utf-8")
+        return SimpleNamespace(returncode=0,stdout="",stderr="")
+    monkeypatch.setattr(nb.subprocess,"run",fake_run)
+    for name in ("하나","둘"):
+        source=tmp_path/f"{name}.txt"; source.write_text(f"{name} 물음",encoding="utf-8")
+        assert nb.cmd_ask("목록",[source],tmp_path/f"답-{name}")==0
+    assert seen==[[],["하나 물음"]]
+
+
+def test_shortened_or_rebracketed_title_is_the_same_video():
+    titles=["[활용 가이드] 자동매매 봇 구축하기","다른 영상의 아주 긴 제목"]
+    answer='1. 다른 영상의 아주 긴 제목\n"앞 영상의 말"\n\n2. (활용 가이드) 자동매매 봇 구축\n\n영상 제목: (활용 가이드) 자동매매 봇 구축[1]\n\n대본 문장:\n"이 영상의 말"'
+    assert nb._cited_video_title(answer,"이 영상의 말",titles,["구축"])==titles[0]
+    assert nb._cited_video_title(answer,"앞 영상의 말",titles,["구축"])==titles[1]
+
+
+def test_ask_uses_answer_kept_from_an_interrupted_run_and_never_deletes_others(tmp_path,monkeypatch):
+    monkeypatch.setattr(nb,"OUT_ROOT",tmp_path/"out")
+    monkeypatch.setattr(nb,"playlist",lambda _name:({"name":"목록"},[]))
+    source=tmp_path/"하나.txt"; source.write_text("하나 물음",encoding="utf-8")
+    other=tmp_path/"둘.txt"; other.write_text("둘 물음",encoding="utf-8")
+    root=tmp_path/"답"
+    for index,question in ((1,"하나 물음"),(2,"전혀 다른 물음")):
+        kept=root/f"_run-{index}"; kept.mkdir(parents=True)
+        (kept/f"_question-{index}.json").write_text(json.dumps({"question":question,"answer":f"받아 둔 답 {index}"}),encoding="utf-8")
+        (kept/f"_question-{index}.md").write_text("# 물음 1\n",encoding="utf-8")
+    monkeypatch.setattr(nb.subprocess,"run",lambda *_a,**_k: SimpleNamespace(returncode=1,stdout="",stderr="화면 오류"))
+    assert nb.cmd_ask("목록",[source,other],root)==1
+    assert json.loads((root/"하나.json").read_text(encoding="utf-8"))["answer"]=="받아 둔 답 1"
+    left=[json.loads(path.read_text(encoding="utf-8"))["answer"] for path in root.glob("앞-실행-2-*/_question-2.json")]
+    assert left==["받아 둔 답 2"]

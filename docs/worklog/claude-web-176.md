@@ -22,3 +22,4 @@
 - 2026-12-17 18:05 S8 (util-ai-delegate) PR 올림 — main 병합(교사 지시 '1번'): ISSUES·SKILL·시험·일지 충돌 해결(양쪽 모두 유지), 내 항목 ISSUE-010→017 로 번호 바꿈(main 에 다른 010 이 있음). 시험 37 통과·1 건너뜀, build_catalog --check 에 이 스킬 경고 없음. 합치지 않음
 - 2026-12-25 15:45 fix/assistant-shortcut-bundle PR 올림 — 교사 요청(Ctrl·Alt 말고, 묶음형태): 수업 비서 단축키를 양쪽 Shift → 글자(web/keys.js)로. 확인: pytest 1354 통과, node 16개, feedback_click 13/15(안 된 2개는 화면 없는 환경이라 main 도 같음). 남음: 교사 PC 키보드에서 확인
 - 2026-12-28 08:15 feature/yearend-fill-changes PR 올림 — 교사 '추천대로': fill_hwpx.py 가 덮어쓴 칸을 '앞 → 뒤'로 알림(admin-yearend-forms ISSUE-011), 이슈 양식에 '택하지 않은 것' 줄. 확인: test_yearend_forms 9 통과, build_catalog --check 통과. 남음: 교사 PC 실제 서식에서 확인
+- 2027-01-01 20:15 T303 시작 (브랜치 task/T303-youtube-scenes)

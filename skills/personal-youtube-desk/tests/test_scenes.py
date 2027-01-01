@@ -341,24 +341,46 @@ def test_warm_area_chart_wins_even_if_read_as_skin(tmp_path, chart):
     assert looks_like(picks[0]["frame"], chart)
 
 
+# 점수가 경계값을 넘나드는 그림은 putText 를 쓰지 않는다 — OpenCV 4.13 과 5.0 은 글자 모양이 달라
+# 같은 코드로 그려도 점수가 두 배 넘게 벌어진다(점수 계산은 같은 그림이면 두 버전이 같다).
+def _glyphs(frame, x, y, count, color):
+    """글자 대신 작은 네모. 어느 버전에서나 같은 화소."""
+    for k in range(count):
+        cv2.rectangle(frame, (x + k * 34, y), (x + k * 34 + 16, y + 24), color, 3)
+
+
 def _small_presenter(frame):
     cv2.ellipse(frame, (1150, 330), (70, 95), 0, 0, 360, (130, 165, 215), -1)
     return frame
 
 
-def sparse_presenter_chart(i: int):
+def sparse_presenter_chart(_i: int):
     """점수는 충분하지만 촘촘한 표의 절반이 안 되는 진행자+차트."""
-    return _small_presenter(blue_area(i))
+    frame = np.full((720, 1280, 3), 248, np.uint8)
+    line = [(130, 420), (280, 360), (430, 390), (580, 280), (730, 310), (880, 210), (1000, 240)]
+    cv2.fillPoly(frame, [np.array(line + [(1000, 480), (130, 480)])], (200, 140, 60))
+    cv2.line(frame, (130, 482), (1000, 482), (0, 0, 0), 3)
+    _glyphs(frame, 130, 70, 10, (20, 20, 20))
+    _glyphs(frame, 40, 230, 3, (20, 20, 20))
+    _glyphs(frame, 130, 140, 9, (20, 20, 20))
+    return _small_presenter(frame)
 
 
-def dim_presenter_chart(i: int):
-    """흐린 차트(0.30 아래) + 진행자."""
-    return _small_presenter(dark_chart(i))
+def dim_presenter_chart(_i: int):
+    """글자가 적고 흐린 차트(0.30 아래) + 진행자."""
+    frame = np.full((720, 1280, 3), (30, 22, 18), np.uint8)
+    cv2.line(frame, (120, 482), (1000, 482), (170, 170, 170), 3)
+    for y in (60, 140, 220):
+        _glyphs(frame, 140, y, 4, (220, 220, 220))
+    points = [(150, 440), (300, 360), (450, 380), (600, 300), (750, 320), (950, 180)]
+    cv2.polylines(frame, [np.array(points)], False, (0, 220, 255), 4)
+    return _small_presenter(frame)
 
 
 def test_sparse_presenter_chart_is_not_pushed_behind_a_later_dense_table(tmp_path):
     score = scenes.frame_score(sparse_presenter_chart(0))
     assert scenes.SURE_MIN <= score < scenes.frame_score(dense_table(0)) / 2
+    assert scenes.face_share(scenes._score_area(sparse_presenter_chart(0))) > 0
     picks = pick_wide(tmp_path, [(0, wide(person)), (12, sparse_presenter_chart), (38, dense_table)], 20)
     assert looks_like(picks[0]["frame"], sparse_presenter_chart) and picks[0]["check"]
 
@@ -366,6 +388,7 @@ def test_sparse_presenter_chart_is_not_pushed_behind_a_later_dense_table(tmp_pat
 def test_winner_is_marked_when_a_face_screen_was_put_back(tmp_path):
     # 점수가 모자란 얼굴 화면은 계속 뒤로 미루되, 그래서 올라온 1등에 표시한다
     assert scenes.GRAPH_MIN <= scenes.frame_score(dim_presenter_chart(0)) < scenes.SURE_MIN
+    assert scenes.face_share(scenes._score_area(dim_presenter_chart(0))) > 0
     picks = pick_wide(tmp_path, [(0, dense_table), (18, dim_presenter_chart), (45, wide(person))], 20)
     assert looks_like(picks[0]["frame"], dense_table) and picks[0]["check"]
 

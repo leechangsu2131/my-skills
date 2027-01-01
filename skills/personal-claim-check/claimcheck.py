@@ -117,11 +117,11 @@ def cmd_slides(a) -> int:
             print("화면 없음", t)
             continue
         cv2.putText(f, t, (5, 25), 0, .8, (0, 0, 255), 2)
-        frames.append(f)
+        frames.append((t, f))
     for n in range(0, len(frames), 4):
-        b = frames[n:n + 4]
-        b += [np.zeros_like(frames[0])] * (4 - len(b))
-        p = out / "slides" / f"{v}_{a.times[n].replace(':', '-')}.jpg"
+        group = frames[n:n + 4]
+        b = [f for _, f in group] + [np.zeros_like(frames[0][1])] * (4 - len(group))
+        p = out / "slides" / f"{v}_{group[0][0].replace(':', '-')}.jpg"  # 못 읽은 시각이 있어도 첫 화면의 시각
         p.write_bytes(cv2.imencode(".jpg", np.vstack([np.hstack(b[:2]), np.hstack(b[2:])]), [1, 90])[1].tobytes())
         print(p)
     return 0 if frames else 1
@@ -161,7 +161,7 @@ def count_after(frame, col: str, when: str, days: int, gap: int):
     """조건이 켜진 날 뒤 days 거래일의 수익을, 아무 날이나 산 것과 견준다. gap 안에 다시 켜진 것은 한 번으로 묶는다."""
     import pandas as pd
     c = frame[col].dropna()
-    env = {"c": c, "col": lambda n: frame[n].reindex(c.index).ffill(), "ma": lambda x, n: x.rolling(n).mean(),
+    env = {"c": c, "col": lambda n: frame[n].ffill().reindex(c.index), "ma": lambda x, n: x.rolling(n).mean(),  # 그날까지의 가장 최근 값
            "chg": lambda x, n: x / x.shift(n) - 1, "peak": lambda x: x.cummax(), "low": lambda x, n: x.rolling(n).min()}
     on = pd.Series(eval(when, {"__builtins__": {}}, env), index=c.index).fillna(False).astype(bool)  # noqa: S307 — 본인이 적은 식
     fwd = (c.shift(-days) / c - 1) * 100
@@ -188,7 +188,7 @@ def cmd_after(a) -> int:
     show("켜진 모든 날", hit)
     show("처음 켜진 날만", fwd[done])
     for d in first[-a.show:]:
-        print(f"    {d.date()}  뒤 {'아직' if pd.isna(fwd[d]) else format(fwd[d], '+.1f') + '%'}  그사이 더 빠진 폭 {worst[d]:.1f}%")
+        print(f"    {d.date()}  뒤 {'아직' if pd.isna(fwd[d]) else format(fwd[d], '+.1f') + '%'}  그사이 더 빠진 폭 {'-' if pd.isna(worst[d]) else format(worst[d], '.1f') + '%'}")
     if len(done) < 10:
         print("  ⚠ 열 번이 안 됨 — '늘 그렇다'고 적지 말 것")
     return 0

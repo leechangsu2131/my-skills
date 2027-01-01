@@ -217,7 +217,7 @@ class NotebookUploadTests(unittest.TestCase):
                 patch.object(nb_upload, "_click_upload_and_set_files") as set_files,
                 patch.object(nb_upload, "_close_target"),
             ):
-                with self.assertRaisesRegex(RuntimeError, "exact name already exists"):
+                with self.assertRaisesRegex(RuntimeError, "이 이름의 소스가 이미 있습니다"):
                     nb_upload.run(args)
             set_files.assert_not_called()
         self.assertTrue(client.closed)
@@ -240,7 +240,7 @@ class NotebookUploadTests(unittest.TestCase):
                 patch.object(nb_upload, "_remove_one_named_source") as remove,
                 patch.object(nb_upload, "_close_target"),
             ):
-                with self.assertRaisesRegex(RuntimeError, "appears 2 times"):
+                with self.assertRaisesRegex(RuntimeError, "소스 'topic.md'이 2개 있어 삭제하지 않았습니다"):
                     nb_upload.run(args)
             remove.assert_not_called()
 

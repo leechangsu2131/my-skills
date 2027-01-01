@@ -442,7 +442,7 @@ def _click_visible_rect(client: CDP, rect_expression: str) -> bool:
 def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dict:
     """Remove a source only when its exact name occurs once, then verify disappearance."""
     if _source_name_count(_snapshot(client), name) != 1:
-        raise RuntimeError(f"Source {name!r} is not unique; nothing was removed.")
+        raise RuntimeError(f"소스 {name!r}이 하나가 아니어서 삭제하지 않았습니다.")
     menu_rect = """(name => {
       const cards = [...document.querySelectorAll('.single-source-container')].filter(c => {
         const t = c.querySelector('.source-title, [class*=\"source-title\"]');
@@ -453,11 +453,11 @@ def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dic
       return r && r.width && r.height ? {x:r.left+r.width/2,y:r.top+r.height/2} : null;
     })(__SOURCE_NAME__)""".replace("__SOURCE_NAME__", json.dumps(name, ensure_ascii=False))
     if not _click_visible_rect(client, menu_rect):
-        raise RuntimeError(f"Could not select the unique source {name!r}.")
+        raise RuntimeError(f"이름이 하나뿐인 소스 {name!r}을 선택하지 못했습니다.")
     time.sleep(0.25)
     remove_rect = """(() => {const e=document.querySelector('[data-testid=\"source-item-remove\"]');const r=e?.getBoundingClientRect();return r&&r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null})()"""
     if not _click_visible_rect(client, remove_rect):
-        raise RuntimeError(f"Could not find the remove action for {name!r}.")
+        raise RuntimeError(f"소스 {name!r}의 삭제 메뉴를 찾지 못했습니다.")
     native_dialog = False
     try:
         client.call("Page.handleJavaScriptDialog", {"accept": True}, timeout=2)
@@ -467,9 +467,9 @@ def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dic
     if not native_dialog:
         confirm_click = """(() => {
           const d = [...document.querySelectorAll('mat-dialog-container')].find(e =>
-            (e.innerText||'').includes(__SOURCE_NAME__) && (e.innerText||'').includes('\\uC601\uAD6C\uC801\uC73C\uB85C \uC0AD\uC81C')
+            (e.innerText||'').includes(__SOURCE_NAME__) && (e.innerText||'').includes('영구적으로 삭제')
           );
-          const b = d && [...d.querySelectorAll('button')].find(e => (e.innerText||'').trim() === '\uC0AD\uC81C');
+          const b = d && [...d.querySelectorAll('button')].find(e => (e.innerText||'').trim() === '삭제');
           if (!b) return false; b.click(); return true;
         })()""".replace("__SOURCE_NAME__", json.dumps(name, ensure_ascii=False))
         confirmed = False
@@ -479,7 +479,7 @@ def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dic
                 break
             time.sleep(0.2)
         if not confirmed:
-            raise RuntimeError(f"Could not confirm deletion of {name!r}.")
+            raise RuntimeError(f"소스 {name!r}의 삭제를 확인하지 못했습니다.")
     time.sleep(3)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -496,7 +496,7 @@ def _remove_one_named_source(client: CDP, name: str, expected_total: int) -> dic
         if len(snap["sources"]) == expected_total and _source_name_count(snap, name) == 0 and snap["spinners"] == 0:
             return snap
         time.sleep(1)
-    raise RuntimeError(f"Removal of {name!r} was not confirmed.")
+    raise RuntimeError(f"소스 {name!r}이 삭제됐는지 확인하지 못했습니다.")
 
 
 def _create_notebook(client: CDP, title: str) -> str:
@@ -576,12 +576,12 @@ def run(args: argparse.Namespace) -> int:
     delete_source = getattr(args, "delete_source", None)
     if args.check:
         if files or delete_source:
-            raise RuntimeError("--check does not accept files or a delete name.")
+            raise RuntimeError("--check에는 파일이나 삭제 이름을 함께 쓸 수 없습니다.")
     elif delete_source:
         if files:
-            raise RuntimeError("--delete-source does not accept upload files.")
+            raise RuntimeError("--delete-source와 업로드 파일을 함께 쓸 수 없습니다.")
     elif not files or any(not path.is_file() for path in files):
-        raise RuntimeError("Check the upload file paths.")
+        raise RuntimeError("업로드할 파일 경로를 확인하세요.")
 
     chosen: tuple[int, str, CDP] | None = None
     open_ports = []
@@ -641,15 +641,15 @@ def run(args: argparse.Namespace) -> int:
         if getattr(args, "delete_source", None):
             name = args.delete_source
             if snap["spinners"]:
-                raise RuntimeError("Source processing is still active; nothing was removed.")
+                raise RuntimeError("소스를 읽는 중이라 삭제하지 않았습니다.")
             count = _source_name_count(snap, name)
             if count == 0:
-                print(f"Source is already absent: {name}")
+                print(f"소스가 이미 없습니다: {name}")
                 return 0
             if count != 1:
-                raise RuntimeError(f"Source {name!r} appears {count} times; nothing was removed.")
+                raise RuntimeError(f"소스 {name!r}이 {count}개 있어 삭제하지 않았습니다.")
             _remove_one_named_source(client, name, len(snap["sources"]) - 1)
-            print(f"Removed and verified one source: {name}")
+            print(f"소스 하나를 삭제하고 확인했습니다: {name}")
             return 0
         if args.check:
             if snap["spinners"]:
@@ -676,7 +676,7 @@ def run(args: argparse.Namespace) -> int:
         before_count = len(snap["sources"])
         collisions = [path.name for path in files if _source_name_count(snap, path.name)]
         if collisions:
-            raise RuntimeError("A source with this exact name already exists: " + ", ".join(collisions))
+            raise RuntimeError("이 이름의 소스가 이미 있습니다: " + ", ".join(collisions))
         _click_upload_and_set_files(client, files)
         after_snap = _wait_sources(client, [path.name for path in files], expected_total=before_count + len(files))
         _ensure_title_after_upload(client, args.title)
@@ -694,6 +694,9 @@ def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    for stream in (os.sys.stdout, os.sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--title", required=True)
     parser.add_argument("--account-env", required=True, help="중앙 .env 에 있는 계정 환경변수 이름")
@@ -701,7 +704,7 @@ def main() -> int:
     parser.add_argument("--create", action="store_true", help="노트북이 없을 때만 새로 만든다")
     parser.add_argument("--check", action="store_true", help="실제 노트북을 읽기만 확인")
     parser.add_argument("--expect-sources", type=int, default=None, help="--check 때 기대하는 소스 개수(없으면 개수만 알림)")
-    parser.add_argument("--delete-source", help="remove one source only when exactly one source has this exact name")
+    parser.add_argument("--delete-source", help="정확한 이름의 소스가 하나일 때만 삭제")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     try:

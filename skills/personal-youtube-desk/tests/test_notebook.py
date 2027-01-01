@@ -278,6 +278,8 @@ def test_upload_replaces_owned_legacy_source_after_saving_pending_delete(tmp_pat
         return _result()
     monkeypatch.setattr(nb.subprocess, "run", fake_run)
     assert nb.cmd_upload("AI coding") == 0
+    assert len(calls) == 3
+    assert "--delete-source" not in calls[1]
     assert "--delete-source" in calls[-1]
     saved = json.loads((out / "\uC62C\uB9BC.json").read_text(encoding="utf-8"))[path.name]
     assert saved["delete_names"] == []
@@ -308,6 +310,27 @@ def test_upload_resumes_after_old_source_was_already_deleted(tmp_path, monkeypat
     assert json.loads((out / "\uC62C\uB9BC.json").read_text(encoding="utf-8"))[path.name]["delete_names"] == []
 
 
+def test_upload_removes_legacy_name_left_beside_already_recorded_hashed_source(tmp_path, monkeypatch):
+    out, path = _upload_fixture(tmp_path, monkeypatch)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    target = f"topic [{digest[:6]}].md"
+    (out / "올림.json").write_text(json.dumps({path.name: {
+        "hash": digest, "source_name": target, "delete_names": [],
+    }}), encoding="utf-8")
+    calls = []
+
+    def fake_run(args, **_kw):
+        calls.append(args)
+        return _result({"sources": 2, "source_names": [target, path.name]}) if "--check" in args else _result()
+
+    monkeypatch.setattr(nb.subprocess, "run", fake_run)
+    assert nb.cmd_upload("AI coding") == 0
+    assert len(calls) == 2
+    assert calls[1][-1] == path.name
+    saved = json.loads((out / "올림.json").read_text(encoding="utf-8"))[path.name]
+    assert saved["delete_names"] == []
+
+
 def test_upload_keeps_duplicate_owned_old_names_and_does_not_delete(tmp_path, monkeypatch):
     out, path = _upload_fixture(tmp_path, monkeypatch)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -318,7 +341,7 @@ def test_upload_keeps_duplicate_owned_old_names_and_does_not_delete(tmp_path, mo
         calls.append(args)
         return _result({"sources": 3, "source_names": [target, "old.md", "old.md"]}) if "--check" in args else _result()
     monkeypatch.setattr(nb.subprocess, "run", fake_run)
-    with pytest.raises(RuntimeError, match="occurs 2 times"):
+    with pytest.raises(RuntimeError, match="2개 있어 삭제하지 않았습니다"):
         nb.cmd_upload("AI coding")
     assert len(calls) == 1
 
@@ -334,6 +357,41 @@ def test_upload_does_not_delete_unrecorded_similar_source(tmp_path, monkeypatch)
     assert json.loads((out / "\uC62C\uB9BC.json").read_text(encoding="utf-8"))[path.name]["delete_names"] == []
 
 
+def test_upload_removes_recorded_source_for_topic_removed_from_current_list_after_uploads(tmp_path, monkeypatch):
+    out, path = _upload_fixture(tmp_path, monkeypatch)
+    stale_bundle = "옛 주제.md"
+    stale_source = "옛 주제 [123abc].md"
+    (out / "올림.json").write_text(json.dumps({
+        path.name: "not uploaded yet",
+        stale_bundle: {"hash": "old", "source_name": stale_source, "delete_names": []},
+    }), encoding="utf-8")
+    calls = []
+
+    def fake_run(args, **_kw):
+        calls.append(args)
+        if "--check" in args:
+            return _result({"sources": 1, "source_names": [stale_source]})
+        return _result()
+
+    monkeypatch.setattr(nb.subprocess, "run", fake_run)
+    assert nb.cmd_upload("AI coding") == 0
+    assert "--delete-source" in calls[-1]
+    assert calls[-1][-1] == stale_source
+    assert set(json.loads((out / "올림.json").read_text(encoding="utf-8"))) == {path.name}
+
+
+def test_upload_reports_no_new_bundles_when_nothing_was_uploaded_or_deleted(tmp_path, monkeypatch, capsys):
+    out, path = _upload_fixture(tmp_path, monkeypatch)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    source_name = nb._source_name(path, digest)
+    (out / "올림.json").write_text(json.dumps({path.name: {
+        "hash": digest, "source_name": source_name, "delete_names": [],
+    }}), encoding="utf-8")
+    monkeypatch.setattr(nb.subprocess, "run", lambda _args, **_kw: _result({"sources": 1, "source_names": [source_name]}))
+    assert nb.cmd_upload("AI coding") == 0
+    assert "올릴 새 묶음이 없습니다" in capsys.readouterr().out
+
+
 def test_upload_legacy_state_reads_filename_as_old_source_name():
     assert nb._upload_record("old-hash", "topic.md") == {"hash": "old-hash", "source_name": "topic.md", "delete_names": []}
 
@@ -342,6 +400,6 @@ def test_upload_counts_temporary_growth_against_40_source_limit(tmp_path, monkey
     out, _path = _upload_fixture(tmp_path, monkeypatch)
     calls = []
     monkeypatch.setattr(nb.subprocess, "run", lambda args, **_kw: calls.append(args) or _result({"sources": 40, "source_names": []}))
-    with pytest.raises(RuntimeError, match="temporarily exceed 40"):
+    with pytest.raises(RuntimeError, match="일시적으로 소스 40개를 넘습니다"):
         nb.cmd_upload("AI coding")
     assert len(calls) == 1

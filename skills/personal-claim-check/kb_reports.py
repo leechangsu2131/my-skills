@@ -231,6 +231,7 @@ def read_reports(
             time.sleep(0.25)
             response = context.request.post(BASE + "/ajax/rcCategoryReportList.json", data={"pageNo": page_no, **query}, timeout=60000, max_redirects=0)
             if response.status != 200:
+                print(f"⚠ 목록 {page_no}쪽 응답 오류(HTTP {response.status}) — 뒤쪽 보고서가 빠졌을 수 있습니다.", file=sys.stderr)
                 break
             rows = response.json().get("response", {}).get("reportList", [])
             if not rows:
@@ -541,10 +542,14 @@ def main() -> int:
             path = app_data() / "목록.csv"
             print(f"새로 추가 {append_csv(items, path)}건; 전체 결과 {len(items)}건; {path}")
             return 0
+        requested_ids = {value.strip() for value in (args.ids or "").split(",") if value.strip()}
+        missing = sorted(requested_ids - {item["documentid"] for item in items})
+        if missing:  # get 의 기본 기간은 하루라, 며칠 전 번호를 주면 조용히 0건이 됨
+            looked = f"{since or '처음'}~{until or '오늘'}" if since or until else f"최근 {args.days}일"
+            print(f"⚠ 기간 안에 없는 문서 번호 {len(missing)}건: {', '.join(missing)} — {looked}만 봄. --since 로 넓혀 다시 받으세요.")
         if args.match:
             items = [item for item in items if args.match.casefold() in item["제목"].casefold()]
         if args.ids:
-            requested_ids = {value.strip() for value in args.ids.split(",") if value.strip()}
             items = [item for item in items if item["documentid"] in requested_ids]
         append_csv(items, app_data() / "목록.csv")
         print(f"기간 안 {len(items)}건, 새로 받는 상한 {args.limit}건")

@@ -4,6 +4,16 @@
 
 ## 🔵 진행 중
 
+### ISSUE-130: 자주 고치는 도구 셋 시험을 깃허브 자동 점검에 연결 (2027-01-02, 교사 승인 — T310)
+- **종류**: 시험 자동화
+- **상태**: 🟡 진행 중 (PR 검증·일부러 깬 시험용 가지 확인 예정)
+- **증상**: `util-ai-delegate`(3개 파일)·`util-worker-foreman`(5개 파일)·`util-chrome-profiles`(129개 파일) 시험이 `.github/workflows/check.yml` 에 없어 고칠 때마다 사람이 손으로 돌려야 했다.
+- **해결**: 기존 `catalog`·`privacy`·`tests`·`node-tests`·`known` 칸은 두고 새 칸 셋을 더함. `util-ai-delegate`·`util-worker-foreman` 은 `ubuntu-latest`, `util-chrome-profiles` 는 PySide6·pywin32·uiautomation 시험이 많아 `windows-latest` 4묶음 병렬(파일 크기 기준 분배)로 돌림. `util-chrome-profiles` 는 한 pytest 프로세스로 몰아 돌리면 ~566번째 시험 부근에서 7분 넘게 멈춰 파일별 subprocess(파일당 180초 제한)로 돌림.
+- **찾아낸 시험 결함**: ① `util-worker-foreman/test_job_steps.py` 의 `C:/Python313/python.exe` 고정 경로 4곳 → `sys.executable`. ② `test_worker_reply_uses_real_who_text_and_message_time` 이 오늘 `17:20` 을 `sent` 로 잡는데 `message_time("오후 5:26", now)` 는 17:26 전에는 어제로 해석해 매일 00:00~17:25 에 실패 → `reply_at - timedelta(minutes=6)` 으로 수정. ③ `util-chrome-profiles/test_web_stop.py:33` 이 `2026-12-28 00:00` 만료 정지를 넣은 뒤 `now=` 없이 `blocked()` 를 불러 12-28 이후 늘 실패 → `now=datetime(2026, 12, 27, 23, 59, tzinfo=SEOUL)` 전달. ④ `util-ai-delegate/test_direct_work_hook.py::test_alert_saves_file_baseline_for_next_command` 가 전체 실행 첫 회에 `''` 로 1회 실패(재실행 통과 — `direct_work_hook.py` `_git(timeout=1.0)` 부하 시간 초과 짐작, 코드는 건드리지 않음).
+- **시험**: 로컬 검증·PR CI 결과는 확인 후 채움.
+- → 노하우: `SKILL.md` '고칠 때'
+- **관련 파일**: `.github/workflows/check.yml`, `docs/TASKS.md`, `skills/util-worker-foreman/test_job_steps.py`, `skills/util-chrome-profiles/test_web_stop.py`.
+
 ### ISSUE-129: 완료 보고 확인 한 줄·큰 일 시작 전 질문 규칙 정리 (2027-01-02, 교사 승인 — T311)
 - **종류**: 지침 정리
 - **상태**: 🟢 고침(1-2, PR #370 보완·합침)

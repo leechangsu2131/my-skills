@@ -209,3 +209,141 @@ jobs:
         run: pip install -r ${{ matrix.requirements }} ${{ matrix.extra }} pytest
       - name: 시험
         run: python -m pytest tests -q
+
+  # 자주 고치는 도구 셋(T310): 비밀값·로그인·크롬·네트워크 없이 도는 시험만. 기존 tests·node-tests·known 칸은 그대로 둔다.
+  tools-delegate:
+    name: tools (util-ai-delegate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: skills/util-ai-delegate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 설치
+        run: pip install pytest
+      - name: 시험
+        env:
+          PYTHONUTF8: "1"
+        run: python -m pytest . -q -rs
+
+  tools-foreman:
+    name: tools (util-worker-foreman)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: skills/util-worker-foreman
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 설치
+        run: pip install pytest
+      - name: 시험
+        env:
+          PYTHONUTF8: "1"
+        run: python -m pytest . -q -rs
+
+  tools-chrome-profiles:
+    name: tools (util-chrome-profiles ${{ matrix.shard }}/4)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    defaults:
+      run:
+        working-directory: skills/util-chrome-profiles
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 설치
+        run: pip install -r requirements.txt pillow psutil websocket-client pytest
+      - name: 시험 (파일별 실행 — 한 프로세스로 몰아 돌리면 560번째쯤에서 멈춤)
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+          QT_QPA_PLATFORM: "offscreen"
+          SHARD: ${{ matrix.shard }}
+          TOTAL_SHARDS: "4"
+        run: |
+          python - <<'PY'
+          import os, pathlib, re, subprocess, sys, time
+
+          shard = int(os.environ["SHARD"])
+          total_shards = int(os.environ["TOTAL_SHARDS"])
+          files = sorted(p.name for p in pathlib.Path(".").glob("test_*.py"))
+          buckets = [[0, []] for _ in range(total_shards)]
+          for fn in sorted(files, key=lambda n: (-pathlib.Path(n).stat().st_size, n)):
+              b = min(buckets, key=lambda x: x[0])
+              b[0] += pathlib.Path(fn).stat().st_size
+              b[1].append(fn)
+          mine = sorted(buckets[shard - 1][1])
+          print(f"shard {shard}/{total_shards}: {len(mine)} files", flush=True)
+
+          passed = skipped = failed = errors = 0
+          bad = []
+          skip_lines = []
+          t_start = time.monotonic()
+          for fn in mine:
+              t0 = time.monotonic()
+              try:
+                  r = subprocess.run(
+                      [sys.executable, "-m", "pytest", fn, "-q", "-rs", "--tb=short"],
+                      capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+                  )
+                  dt = time.monotonic() - t0
+                  out = r.stdout + ("\n" + r.stderr if r.stderr else "")
+                  lines = [ln for ln in out.splitlines() if ln.strip()]
+                  for ln in lines:
+                      if ln.startswith("SKIPPED "):
+                          skip_lines.append(f"{fn}: {ln}")
+                  summary = lines[-1] if lines else ""
+                  for pat, key in ((r"(\d+) passed", "p"), (r"(\d+) skipped", "s"), (r"(\d+) failed", "f"), (r"(\d+) error", "e")):
+                      m = re.search(pat, summary)
+                      if m:
+                          n = int(m.group(1))
+                          if key == "p": passed += n
+                          elif key == "s": skipped += n
+                          elif key == "f": failed += n
+                          else: errors += n
+                  if r.returncode != 0:
+                      bad.append((fn, f"rc={r.returncode} ({dt:.1f}s)"))
+                      print(f"::error::{fn} failed (rc={r.returncode}, {dt:.1f}s)", flush=True)
+                      print(out, flush=True)
+                  else:
+                      print(f"OK {fn} ({dt:.1f}s) | {summary}", flush=True)
+              except subprocess.TimeoutExpired:
+                  dt = time.monotonic() - t0
+                  bad.append((fn, f"TIMEOUT ({dt:.1f}s)"))
+                  print(f"::error::{fn} timed out after {dt:.1f}s", flush=True)
+
+          elapsed = time.monotonic() - t_start
+          msg = (
+              f"shard {shard}/{total_shards}: {len(mine)} files, "
+              f"{passed} passed, {skipped} skipped, {failed} failed, {errors} errors "
+              f"in {elapsed:.1f}s"
+          )
+          print(msg, flush=True)
+          for ln in skip_lines:
+              print("SKIP:", ln, flush=True)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(f"- {msg}\n")
+                  for ln in skip_lines:
+                      fh.write(f"  - `{ln}`\n")
+                  for fn, reason in bad:
+                      fh.write(f"  - FAIL `{fn}`: {reason}\n")
+          if bad:
+              print("FAILED FILES:", bad, flush=True)
+              sys.exit(1)
+          PY

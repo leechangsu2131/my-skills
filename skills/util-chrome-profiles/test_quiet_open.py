@@ -312,7 +312,7 @@ def test_waiting_new_chat_kept_as_todo_on_quit(monkeypatch):
     mgr.run_assign = lambda *a, **kw: ran.append(a)
     monkeypatch.setattr(cp, "automation_log", lambda *a: None)
     mgr.wait_new_chat(22, "g", "제목", "맡길 글", "project", [])
-    assert (waits[0][1]["idle_seconds"], waits[0][1]["max_wait"]) == (cp.QUIET_IDLE, 1800)
+    assert (waits[0][1]["idle_seconds"], waits[0][1]["max_wait"]) == (cp.QUIET_HANDS_SEC, 1800)
     mgr.flush_new_chat_waiting()
     assert [i["text"] for i in mgr.cfg["todo_items"].values()] == ["맡길 글"]
     waits[0][0]()
@@ -320,10 +320,24 @@ def test_waiting_new_chat_kept_as_todo_on_quit(monkeypatch):
     assert ran == [] and len(mgr.cfg["todo_items"]) == 1   # 옮긴 뒤엔 보내지도 두 번 적지도 않음
 
 
+def test_same_new_chat_waiting_is_not_queued_twice(monkeypatch):
+    mgr = _bare_manager()
+    waits = []
+    mgr.when_idle = lambda hwnd, fn, **kw: waits.append((fn, kw))
+    mgr.run_assign = lambda *a, **kw: (_ for _ in ()).throw(AssertionError("한 번만 실행"))
+    mgr.wait_new_chat(22, "g", "제목", "같은 글", "project", [])
+    mgr.wait_new_chat(22, "g", "제목", "같은 글", "project", [])
+    assert len(waits) == 1
+    assert mgr._new_chat_waiting == [(22, "g", "같은 글")]
+    assert "이미 기다리는 중" in mgr.dashboard_log[-1]["text"]
+
+
 def test_answer_card_reply_still_fast():
     import send_queue
     assert cp.TYPING_IDLE == send_queue.IDLE_SECONDS == 3   # 답 카드는 send_queue 로 나간다
-    assert cp.QUIET_IDLE == send_queue.QUIET_IDLE_SECONDS == 20
+    assert cp.QUIET_HANDS_SEC == 1.5
+    assert send_queue.QUIET_IDLE_SECONDS == cp.QUIET_IDLE == 20
+    assert cp.QUIET_IDLE == 20   # quiet open_chat still focuses the target window
 
 
 def test_quiet_window_never_shows_up(monkeypatch):

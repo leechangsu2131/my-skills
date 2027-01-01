@@ -147,7 +147,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 
 ## 보고서·서식 일 맡기기 (12-15 AI 배움터 결과보고서)
 **맡기기 전에 [docs/knowhow/school-reports.md](../../docs/knowhow/school-reports.md)** — 근거 찾는 곳·쓰는 법·한글 쪽수 확인·다른 보고서와 겹치는 것.
-**어디에**: 학교 보고서·서식(hwpx) 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
+**어디에**: 한글 파일을 만들고 고치는 일은 Edge **한멜** '한글 문서 작성' 프로젝트 먼저(선생님 2026-12-31), 화면 캡처·쪽수 재기는 이 PC 작업자. 보고서 글을 쌓아 가며 쓰는 일은 Edge 네이버(yi2131@naver.com) 계정의 **'보고서 작성' 프로젝트**에 맡긴다. 이 계정에 hwpx 스킬이 있고, 선생님이 이 일을 위해 따로 만든 프로젝트다. 현황판 `new_chat` 에 `"project": "보고서 작성"` 과 files 를 준다(util-chrome-profiles ISSUE-110).
 작업자(claude.ai 대화)가 서식을 채우면, 모르는 칸은 【 】로 남긴다. 지어내지 않게 한 것은 맞다. 다만 그 뒤에 이 순서를 이어야 선생님 몫이 준다.
 1. **증빙·자료 붙이기**: 안티그래비티에 맡긴다(`run --engine agy --full`). 대화 읽기(`dashboard.py chat`) → 파일 찾기 → 현황판 `reply`+files 로 보낸다. 학생 이름·성적 파일은 빼게 한다.
 2. **【 】 목록 → 찾을 곳 정하기**: 지출은 에듀파인(admin-edufine 트랙 8 CSV), 활동은 사진·업무기록, 일정은 공문에서 찾는다. 찾을 곳에 그 칸이 없으면 **봇에 칸을 더하는 일**을 작업자에게 맡긴다. 에듀파인 값은 작업자가 읽지 않게 하고, 열 이름·행 수만 보게 한다.
@@ -194,6 +194,10 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 계정 이름은 영문·숫자·`._-` 만(`a2`, `chatgpt3`). 크롬 프로필 매니저 막힘 시각과 맞추려면 `--email` 을 적는다.
 
 ## 총괄의 직접 코드 수정 알림
+
+시험 명령은 기존 파일 내용만 보지 않고 Node 실행 경로의 `e2e`, test·spec·run_batch·matrix 이름, 같은 명령의 Playwright 설정도 확인한다. `npx playwright test`도 감지한다. 합치기는 `foreman.py finish`, `gh pr merge`, `glab mr merge`, GitLab API merge만 감지하며 `git merge`·`merge-tree`·`merge-base`와 도움말·`--no-merge`는 제외한다.
+
+같은 `PostToolUse` 훅은 총괄이 직접 브라우저·e2e 시험을 실행하면 처음 한 번, 이후 다섯 번마다 한 번 알립니다. 실행 위치를 반영하고, Node 경로의 `e2e`, test·spec·run_batch·matrix 이름, 같은 명령의 Playwright 설정, 파일 내용의 Playwright 표식을 감지합니다. `npx playwright test`도 감지합니다. 시험 파일을 만들거나 이름을 검색하는 것만으로는 알리지 않습니다. 시험은 `delegate.py run --engine agy` 또는 `delegate.py run --engine codex`로 작업자에게 맡기세요. `foreman.py finish`, `gh pr merge`, `glab mr merge`, GitLab API merge는 매번 알립니다. 일상 `git merge`와 `merge-tree`·`merge-base`, `finish --help`, `--no-merge`는 제외합니다.
 
 `~/.claude/settings.json`의 `PostToolUse` 훅이 코드 직접 수정량을 세어 총괄에게 알립니다. 선생님 화면이나 도구 실행은 막지 않습니다.
 Edit·Write·NotebookEdit은 도구 입력의 파일과 내용으로 계산합니다. Bash·PowerShell은 명령 글에서 코드 파일 이름만 찾고, `cwd` 저장소와 명령에 적힌 `Documents/GitHub/<폴더>` 저장소의 git 변경 목록에서 이름이 같은 파일을 고릅니다. 명령 해석으로 경로를 만들지 않습니다. `PostToolUse`의 `duration_ms`로 시작 시각을 어림하고, 값이 없으면 최근 10초 안에 바뀐 파일만 봅니다. 파일별 git 줄 차이를 세션 상태에 저장해 다음 번에는 늘어난 만큼만 더합니다. 처음 발견한 파일은 명령 글 줄 수까지만 셉니다.

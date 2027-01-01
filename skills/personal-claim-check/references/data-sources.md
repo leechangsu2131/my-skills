@@ -15,7 +15,7 @@
 | 매출 크기별 성장률 분포 | The Base Rate Book(2016) PDF | `pdftotext -layout`, 표는 21쪽 언저리. 물가를 뺀 성장률 |
 | 등급별 부도율 | 다모다란 엑셀 'Failure Rate worksheet' 탭 | 1\~10년 누적. S&P 원문은 못 열어 봄 |
 | 미국 은행 이익률 | FDIC 'Statistics At A Glance: Historical Trends' PDF | 자기자본이익률 2005년부터 |
-| 한국 기업 공시 | DART | 투자 저장소 `scripts/dart_deep.py`. 받은 것은 드라이브 `invest/data/finance/dart_deep/<종목>/`. **배당 표는 당기·전기·전전기 칸**을 확인하고, 최대주주는 본인과 특수관계인 합계를 나눠 적는다 |
+| 한국 기업 공시 | DART | 투자 저장소 `scripts/dart_deep.py`. 받은 것은 드라이브 `invest/data/finance/dart_deep/<종목>/`. **배당 표는 당기·전기·전전기 칸**을 확인하고, 최대주주는 본인과 특수관계인 합계를 나눠 적는다. **추가상장·변경상장(소각 완료)은 DART 목록에 없고 한국거래소 KIND(`kind.krx.co.kr`)에만 있다**(12-30) |
 
 **막힌 곳**: oracle.com·PwC·BusinessWire(403), 국가법령정보센터 별표. 같은 주소를 되풀이해 두드리지 말고 다른 출처로 간다.
 

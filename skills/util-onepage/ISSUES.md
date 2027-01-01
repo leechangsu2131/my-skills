@@ -17,3 +17,12 @@
 - 작업반장 바퀴 보고와 크롬 매니저 답 카드에 '그림으로 보기' — 며칠 써 보고 선생님이 고르시면.
 
 ## 🟢 해결됨
+
+### ISSUE-002: 클로드 코드 대화에서 고른 말만 증빙 PNG 로 뽑는 `chat_shot.py` 추가 (2026-12-31)
+- **상태**: 🟢 해결됨
+- **종류**: 기능 추가
+- **요청**: 보고서에 AI 지시·답 증빙을 넣으려는데 앱 화면을 흉내 내지 않고, 기록에서 낱말로 찾아 고른 말만 원문 그대로 깔끔한 PNG 한 장(가로 띠 배치 포함)으로 뽑는 도구.
+- **고친 것**: `skills/util-onepage/chat_shot.py` 한 파일로 `find`/`shot` 구현(바이트 줄 검색 사전 필터, 자동 글·도구 결과·이어받기 요약 제외, 시작~끝 원문 자르기 및 자동 `…`, 같은 번호 연속 `--pick` 병합, 이메일·전화번호·`C:\Users\…` 차단, Playwright headless 렌더링 및 Edge fallback, `--ratio >= 3.5` 나란히 배치 + 글자 크기 자동 맞춤, DOM 대 원문 자동 대조). 가짜 대화 시험 `skills/util-onepage/tests/test_chat_shot.py` 추가.
+- **확인**: `test_chat_shot.py`·`test_onepage.py` 21개 통과(3.08초), 실제 111개 `.jsonl`(636MB) `find` 2.17초, 보고서용 PNG(`2400×335px`, 글자 `44px`=인쇄 `8.57pt`) 눈 확인 및 원본 JSONL 대 DOM 글자 대조 통과.
+- **못 한 것**: Edge headless fallback 경로는 Playwright 가 깔린 환경이라 직접 실행하지 않음.
+- → 노하우: `SKILL.md` 고칠 때(`chat_shot.py` 원문 보존·가짜 홈 폴백·바이트 사전 필터)

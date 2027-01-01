@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import collect  # noqa: E402
+import skill_env  # noqa: E402
 
 CLOVA = """음성 261204_141043
 2026.12.04 Fri PM 2:10 ・ 95분
@@ -47,10 +48,12 @@ def env(tmp_path, monkeypatch):
     for d in (kakao, down, vault):
         d.mkdir()
     monkeypatch.setattr(collect, "data_dir", lambda: data)
+    monkeypatch.setattr(skill_env, "data_dir", lambda name=None: tmp_path / "data" / (name or "personal-knowledge-inbox"))
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__KAKAO_DIR", str(kakao))
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__DOWNLOADS", str(down))
     monkeypatch.delenv("PERSONAL_KNOWLEDGE_INBOX__DROP", raising=False)
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO", "clova")
+    monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUDIO_DIR", "")
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__AUTO_INBOX", "0")   # 넣기는 아래 시험에서 따로
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__VAULT_HANDOFF", "0")   # 시험이 진짜 작업자에게 보내지 않게
     monkeypatch.setenv("PERSONAL_KNOWLEDGE_INBOX__RECORDER_DIR", str(tmp_path / "recorder"))   # 진짜 녹음 폴더를 안 봄
@@ -213,6 +216,7 @@ def test_clova_launch_catches_only_its_process_before_popen(monkeypatch, tmp_pat
             assert self.match(21) is True
     class Quiet:
         qv = object()
+        win32gui = type("Gui", (), {"EnumWindows": staticmethod(lambda *_a: None)})   # 팝업 숨기기가 창을 훑는다
         def catch(self, match, _seconds): return Catch(match)
     class Tab:
         def call(self, *_a, **_k): pass
@@ -237,18 +241,21 @@ def test_clova_launch_catches_only_its_process_before_popen(monkeypatch, tmp_pat
     assert events == ["catch", "popen"]
 
 
-@pytest.mark.parametrize("start,jumps,want", [(99, None, ["draw", "tab"]),   # 깨어 있으면 안 깨움
-                                              (99, True, ["draw", "tab", "activate", "front", "draw", "tab"]),
-                                              (99, False, ["draw", "tab", "activate", "draw", "tab"]),
-                                              (10, False, ["draw", "tab", "activate", "tab"])])   # 사람이 그 창을 쓰는 중
+@pytest.mark.parametrize("start,jumps,want", [(99, None, ["tab"]),   # 깨어 있으면 안 깨움
+                                              (99, True, ["tab", "activate", "front", "draw", "tab"]),
+                                              (99, False, ["tab", "activate", "draw", "tab"]),
+                                              (10, False, ["tab", "activate", "tab"])])   # 사람이 그 창을 쓰는 중
 def test_clova_wakes_tab_before_attach_without_taking_front(monkeypatch, tmp_path, start, jumps, want):
     import clova
     events = []
     class Gui:
         def GetForegroundWindow(self): return 10 if jumps and events[-1][0] == "activate" else start
+        def SetWindowPos(self, *_a): pass
     class Quiet:
         qv = object()
+        win32gui = type("Gui", (), {"EnumWindows": staticmethod(lambda *_a: None)})   # 팝업 숨기기가 창을 훑는다
         win32gui = Gui()
+        win32con = type("Con", (), {"SWP_NOACTIVATE": 0x10, "SWP_NOZORDER": 0x4})()
         def _chrome_hwnds(self): return [10]
         def draw(self, hwnd): events.append(("draw", hwnd))
         def bring_front(self, hwnd): events.append(("front", hwnd))
@@ -802,6 +809,14 @@ def test_clova_accounts_from_env(monkeypatch, tmp_path):
     assert len(set(clova.PORTS)) >= collect.MAX_CLOVA_ACCOUNTS
 
 
+def test_pending_note_with_missing_recorded_account_keeps_reason():
+    st = {"items": [{"kind": "녹음", "source": "음성.m4a", "status": "클로바 대기", "account": 3}]}
+    messages = []
+    collect.clova_step(st, log=messages.append, factory={1: lambda _log=None: pytest.fail("계정 1로 다시 올리면 안 됨")})
+    assert "계정3번이 현재 계정 목록에 없어요" in st["items"][0]["error"]
+    assert messages and "계정3번" in messages[0]
+
+
 def test_kst_day():
     import clova
     assert clova.kst_day("2027-01-07T15:00:00.000Z") == "2027-01-08" and clova.kst_day("") == ""
@@ -814,3 +829,99 @@ def test_picture_book_recordings_are_not_transcribed(tmp_path):
     st = {"baseline": "2000-01-01", "files": {}}
     for shared in (True, False):
         assert [p.name for p in collect.new_audio(tmp_path, st, shared)] == ["그림책수업 협의.m4a", "수업 그림책 읽기.m4a", "일기.m4a"]
+
+
+# ── 올리다 실패하면 남는 0분짜리 빈 노트 (ISSUE-012) ──
+
+class BrokenClova(FakeClova):
+    """올리기가 fails 번 실패하고, 실패할 때마다 같은 이름의 0분짜리 빈 노트가 남는다."""
+    def __init__(self, fails, **kw):
+        super().__init__(**kw)
+        self.fails = fails
+
+    def upload(self, path):
+        super().upload(path)
+        if self.fails:
+            self.fails -= 1
+            self.notes.append({"noteId": f"N-empty{self.fails}", "noteName": Path(path).stem, "audioDuration": 0, "recognitionStatus": {"status": "FAIL"}})
+            raise RuntimeError("올리기가 끝나지 않았어요")
+        return "N-new"
+
+
+def _broken(env, monkeypatch, fails, runs):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    monkeypatch.setattr(collect, "gpu_ready", lambda: False)
+    (env["kakao"] / "음성.m4a").write_bytes(b"x")
+    fake = BrokenClova(fails)
+    st = collect.load_state(env["data"] / "state.json")
+    for _ in range(runs):
+        collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=fake)
+    return fake, st["items"][0]
+
+
+def test_empty_note_from_failed_upload_is_uploaded_again(env, monkeypatch):
+    fake, it = _broken(env, monkeypatch, fails=1, runs=2)
+    assert len(fake.uploads) == 2 and it["note_id"] == "N-new" and it["status"] == "대기"
+    assert "error" not in it and "upload_tries" not in it
+
+
+def test_upload_failing_twice_stops_making_empty_notes(env, monkeypatch):
+    fake, it = _broken(env, monkeypatch, fails=5, runs=4)
+    assert len(fake.uploads) == 2 and len(fake.notes) == 2
+    assert it["status"] == "클로바 대기" and "두 번 실패" in it["error"] and "note_id" not in it
+
+
+def test_note_with_audio_wins_over_empty_note_of_same_name(env, monkeypatch):
+    monkeypatch.setattr(collect.time, "sleep", lambda s: None)
+    (env["kakao"] / "음성.m4a").write_bytes(b"x")
+    fake = FakeClova(notes=[{"noteId": "N-full", "noteName": "음성", "audioDuration": 60_000},
+                            {"noteId": "N-empty", "noteName": "음성", "audioDuration": 0}])
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda f, p: NOTE, log=lambda m: None, clova=fake)
+    assert fake.uploads == [] and st["items"][0]["note_id"] == "N-full"
+
+
+def test_processing_zero_duration_note_is_reused_not_reuploaded(env, monkeypatch):
+    monkeypatch.setattr(collect.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(collect, "audio_minutes", lambda _p: 1)
+    (env["kakao"] / "pending.m4a").write_bytes(b"x")
+    note = {"noteId": "N-processing", "noteName": "pending", "audioDuration": 0,
+            "recognitionStatus": {"status": "PROCESSING"}}
+    fake = FakeClova(notes=[note])
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda _f, _p: NOTE, log=lambda _m: None, clova=fake)
+    assert fake.uploads == [] and st["items"][0]["note_id"] == "N-processing"
+
+
+def test_transcribe_hash_record_is_reused_by_collect(env, monkeypatch):
+    import importlib.util
+    import wave
+    audio = env["kakao"] / "shared.wav"
+    with wave.open(str(audio), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 8000)
+    path = collect.SKILLS / "util-transcribe" / "transcribe_file.py"
+    spec = importlib.util.spec_from_file_location("test_shared_transcribe", path)
+    tf = importlib.util.module_from_spec(spec); spec.loader.exec_module(tf)
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name=None: env["data"].parent / "util-transcribe")
+    tf.remember(audio, "N-shared", 1)
+    fake = FakeClova(notes=[{"noteId": "N-shared", "noteName": "shared", "audioDuration": 60_000}])
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda _f, _p: NOTE, log=lambda _m: None, clova=fake)
+    assert fake.uploads == [] and st["items"][0]["note_id"] == "N-shared"
+
+
+def test_collect_upload_is_written_to_transcribe_hash_record(env, monkeypatch):
+    import importlib.util
+    import wave
+    audio = env["kakao"] / "collect.wav"
+    with wave.open(str(audio), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 8000)
+    monkeypatch.setattr(collect, "audio_minutes", lambda _p: 1)
+    path = collect.SKILLS / "util-transcribe" / "transcribe_file.py"
+    spec = importlib.util.spec_from_file_location("test_shared_transcribe_reverse", path)
+    tf = importlib.util.module_from_spec(spec); spec.loader.exec_module(tf)
+    monkeypatch.setattr(tf.skill_env, "data_dir", lambda _name=None: env["data"].parent / "util-transcribe")
+    fake = FakeClova()
+    st = collect.load_state(env["data"] / "state.json")
+    collect.prep(st, ask=lambda _f, _p: NOTE, log=lambda _m: None, clova=fake)
+    assert tf.lookup(audio) == ("N-new", 1)

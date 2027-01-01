@@ -135,6 +135,14 @@ def neis_pages():
     return [t for t in targets() if t.get("type") == "page" and "neis.go.kr" in t.get("url", "")]
 
 
+NEIS_DIRECT = "https://gbe.neis.go.kr/cmc_fcm_lg01_000.do"  # 업무포털에 나이스 링크가 없을 때 바로 여는 주소(2026-12-28 확인)
+
+
+def is_assign(url: str) -> bool:
+    """`assign-gbe.neis.go.kr` 은 자체(관사·상훈) 전용 — 화면 이름은 같아도 성적 화면이 안 열린다(2026-12-28)."""
+    return "//assign-" in url
+
+
 def running_apps(tab: Tab) -> list[str]:
     try:
         return tab.js("return (window.cpr && cpr.core && cpr.core.Platform) ? apps().map(a => a.app && a.app.id).filter(Boolean) : [];") or []
@@ -150,6 +158,8 @@ def own_tab_id() -> str | None:
     f = data_dir(SKILL) / TAB_FILE
     tid = f.read_text().strip() if f.exists() else ""
     t = next((t for t in targets() if tid and t["id"] == tid), None)
+    if t and is_assign(t.get("url", "")):
+        return None
     if t and re.search(r"Logout|login|Login", t.get("url", "")):
         # 세션이 끝나 로그아웃 화면에 남은 전용 탭 — 다시 쓰면 '나이스가 열리지 않았습니다'(2026-12-10). 닫고 새로 연다.
         try:
@@ -176,9 +186,11 @@ def browser_cmd(method, params):
 
 
 def open_own_tab() -> Tab:
-    """전용 나이스 탭: 있으면 그대로, 없으면 업무포털의 나이스 링크로 뒤에서 새 탭을 연다(다른 탭을 가리지 않게 background)."""
+    """전용 나이스 탭: 있으면 그대로, 없으면 업무포털의 나이스 링크로 뒤에서 새 탭을 연다(다른 탭을 가리지 않게 background).
+    링크도 로그인된 나이스 탭도 없는데 업무포털 탭은 있으면(포털에 나이스 메뉴가 안 실린 날) 나이스 주소로 바로 연다."""
     from common import SKILL, data_dir
     tid = own_tab_id()
+    direct = False
     if not tid:
         portal = next((t for t in targets() if t.get("type") == "page" and "eduptl.kr" in t.get("url", "")), None)
         url = None
@@ -192,11 +204,15 @@ def open_own_tab() -> Tab:
         if not url:
             # 업무포털이 첫 화면이 아니면 링크가 없다(2026-12-03) — 이미 로그인된 나이스 탭의 주소로 '새 탭'을 연다.
             # 그 탭은 다른 세션 것일 수 있으므로 주소만 빌리고 조작하지 않는다.
-            other = next((t for t in neis_pages() if "/jsp/main.jsp" in t.get("url", "")), None)
-            if not other:
+            other = next((t for t in neis_pages() if "/jsp/main.jsp" in t.get("url", "") and not is_assign(t["url"])), None)
+            if other:
+                url = other["url"]
+                log("[tab] 업무포털 링크가 없어 로그인된 나이스 주소로 새 탭을 엽니다")
+            elif portal:
+                url, direct = NEIS_DIRECT, True
+                log("[tab] 업무포털에 나이스 링크가 없어 나이스 주소로 바로 엽니다")
+            else:
                 raise SystemExit("업무포털 첫 화면의 나이스 링크도, 로그인된 나이스 탭도 없습니다. 9222 Chrome 에서 업무포털 첫 화면을 열어 주세요.")
-            url = other["url"]
-            log("[tab] 업무포털 링크가 없어 로그인된 나이스 주소로 새 탭을 엽니다")
         tid = browser_cmd("Target.createTarget", {"url": url, "background": True})["targetId"]
         (data_dir(SKILL) / TAB_FILE).write_text(tid)
         log(f"[tab] 전용 나이스 탭을 뒤에서 열었습니다({tid[:8]})")
@@ -208,6 +224,13 @@ def open_own_tab() -> Tab:
         except Exception:
             pass
         time.sleep(1.5)
+    if direct:  # 바로 연 탭이 끝내 안 열리면 닫는다 — 남겨 두면 다음에도 그 죽은 탭만 다시 본다
+        tab.close()
+        try:
+            browser_cmd("Target.closeTarget", {"targetId": tid})
+        except Exception:
+            pass
+        (data_dir(SKILL) / TAB_FILE).unlink(missing_ok=True)
     raise SystemExit("나이스가 열리지 않았습니다(로그인·인증서 확인).")
 
 

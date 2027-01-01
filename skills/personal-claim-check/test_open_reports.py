@@ -344,3 +344,60 @@ class ReportToolsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepeatRunTest(unittest.TestCase):
+    """받은 뒤 다시 돌릴 때 (ISSUE-013)."""
+
+    def setUp(self):
+        for patcher in (patch.object(reports, "date", _FixedDay), patch.object(reports, "OUT", Path(tempfile.mkdtemp())),
+                        patch.object(reports, "PAUSE", 0)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _pdf(self, name: str) -> Path:
+        from pypdf import PdfWriter
+
+        path = reports.OUT / "pdf" / "KDI" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        with path.open("wb") as f:
+            writer.write(f)
+        return path
+
+    def test_listing_again_keeps_downloaded_record(self):
+        url = "https://www.kdi.re.kr/research/reportView?pub_no=1"
+        got = {"source": "KDI", "date": "2026-12-30", "title": "A", "url": url, "pdf_url": "https://www.kdi.re.kr/a.pdf", "status": "받음"}
+        self._pdf("2026-12-30_A.pdf")
+        reports.save_index([got])
+        reports.save_index([{**got, "pdf_url": "", "status": "목록"}])  # 'list' 를 다시 돌림
+        text = next(p for p in reports.bundle(30) if p.name == "KDI.md").read_text(encoding="utf-8")
+        self.assertIn(f"- 원문 주소: {url}", text)
+        self.assertIn("- 낸 곳: KDI", text)
+
+    def test_broken_pdf_does_not_stop_the_other_bundles(self):
+        self._pdf("2026-12-30_good.pdf")
+        (reports.OUT / "pdf" / "KDI" / "2026-12-29_broken.pdf").write_bytes(b"%PDF-1.7 truncated")
+        paths = reports.bundle(30)
+        text = next(p for p in paths if p.name == "KDI.md").read_text(encoding="utf-8")
+        self.assertIn("2026-12-30_good", text)
+        self.assertNotIn("broken", text)
+
+    def test_telegram_follows_days_option(self):
+        body = "삼성전자 산업 분석과 실적 전망 " * 12
+        page = (f'<div class="tgme_widget_message" data-post="c/9"><time datetime="2026-11-16T01:00:00+00:00"></time>'
+                f'<a class="tgme_widget_message_date" href="/c/9"></a><div class="tgme_widget_message_text">{body}</div></div>')
+
+        class Response:
+            def __init__(self, content): self.content = content.encode()
+            def raise_for_status(self): pass
+
+        class Session:
+            def get(self, url, **kwargs): return Response("" if "before=" in url else page)
+
+        with patch.object(reports, "RSS", {}), patch.object(reports, "LISTS", {}), patch.object(reports, "read_toss", lambda *a: []), \
+                patch.object(reports, "TELEGRAM_CHANNELS", {"c": "시험증권"}), patch.object(reports, "_session", Session):
+            rows, _ = reports.collect(60)
+            self.assertEqual([r["date"] for r in rows], ["2026-11-16"])  # 45일 전 글
+            self.assertEqual(reports.collect(30)[0], [])

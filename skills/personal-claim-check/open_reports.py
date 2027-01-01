@@ -284,7 +284,7 @@ def collect(days: int = CUTOFF_DAYS) -> tuple[list[dict], dict[str, str]]:
         name = f"텔레그램 {broker} @{channel}"
         try:
             counts: dict = {"검토용 제외": []}
-            got = read_telegram(channel, broker, session, counts)
+            got = read_telegram(channel, broker, session, counts, days)
             excluded_samples.extend(counts.get("검토용 제외", []))
             rows.extend(got)
             excluded = ", ".join(f"{key} {value}" for key, value in counts.items() if key not in {"전체", "담음", "검토용 제외"} and value)
@@ -349,11 +349,12 @@ def _toss_row(card_text: str, post_url: str, pdf_url: str) -> dict | None:
             "url": post_url, "pdf_url": pdf_url, "status": "목록"}
 
 
-def read_telegram(channel: str, broker: str, session: requests.Session, stats_out: dict | None = None) -> list[dict]:
+def read_telegram(channel: str, broker: str, session: requests.Session, stats_out: dict | None = None,
+                  days: int = CUTOFF_DAYS) -> list[dict]:
     from bs4 import BeautifulSoup
 
     base = f"https://t.me/s/{channel}"
-    cutoff = date.today() - timedelta(days=CUTOFF_DAYS - 1)
+    cutoff = date.today() - timedelta(days=days - 1)
     rows = []
     stats = {"전체": 0, "담음": 0, "그림만": 0, "뉴스 링크만": 0, "일일 시황": 0, "보고서 여부 확인 안 됨": 0, "검토용 제외": []}
     seen: set[str] = set()
@@ -458,7 +459,9 @@ def save_index(rows: list[dict]) -> int:
     old = {url: row for url, row in old.items()
            if not ((row.get("source") == "KDI" and not re.search(r"/research/(?:reportView|focusView|jep)", urlparse(url).path))
                    or (row.get("source") == "토스증권" and not url))}
-    old.update({r["url"]: r for r in rows})
+    for r in rows:  # 받아 둔 기록(원문 주소·PDF 주소)은 목록을 다시 읽거나 다시 받기가 한 번 실패해도 남긴다
+        if not (old.get(r["url"], {}).get("status") == "받음" and r.get("status") != "받음"):
+            old[r["url"]] = r
     with path.open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, FIELDS)
         writer.writeheader()
@@ -671,10 +674,13 @@ def bundle(days: int = CUTOFF_DAYS) -> list[Path]:
             if day < cutoff:
                 continue
             row = by_file.get(pdf.stem, {})
-            reader = PdfReader(str(pdf), strict=True)
+            try:
+                texts = [page.extract_text() or "" for page in PdfReader(str(pdf), strict=True).pages]
+            except Exception as exc:  # 깨진 파일 하나가 나머지 묶음을 멈추지 않게
+                print(f"⚠ 못 읽는 PDF 건너뜀: {pdf.name} ({type(exc).__name__})")
+                continue
             chunks.append(f"# {row.get('title', pdf.stem)}\n\n- 낸 곳: {row.get('source', folder.name)}\n- 날짜: {row.get('date', pdf.name[:10])}\n- 원문 주소: {row.get('url', '확인 못 함')}\n\n")
-            for n, page in enumerate(reader.pages, 1):
-                chunks.append(f"〔p.{n}〕\n{page.extract_text() or ''}\n\n")
+            chunks.extend(f"〔p.{n}〕\n{text}\n\n" for n, text in enumerate(texts, 1))
         if chunks:
             out = OUT / f"{folder.name}.md"
             out.write_text("".join(chunks), encoding="utf-8")

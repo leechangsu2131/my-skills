@@ -51,3 +51,4 @@
 - 2026-11-29 21:38 S5 (claim-task) PR 올림 — claim_task 가 남의 브랜치·끝난 내 로컬 브랜치를 '이미 잡은 일'로 보던 것 고침. 시험 test_claim_task 37 통과(새 3개 중 2개는 고치기 전 실패), 저장소 공용 시험 397 통과·1 건너뜀(test_auto_split 은 이 환경에서 불러오기 실패라 제외). 못 한 것: '코드로 할 일 없음' 그만둠 브랜치를 --next 가 계속 이어받기로 주는 것
 - 2026-11-29 21:38 S8 (teacherlesson-schedule) 시작 (브랜치 task/S8-teacherlesson-schedule-log-path)
 - 2026-11-29 21:39 S8 (teacherlesson-schedule) PR 올림 — ISSUE-10: 서버 실행 기록을 데이터 폴더에 저장(어느 폴더에서 켜도 같은 파일, 옛 파일은 한 번 이어 받음). 시험(flask_cors·PyMuPDF 대신 임시 가짜) 145 통과·4 실패(PDF 시험, 고치기 전과 같음). 실제 서버는 안 켬. ISSUE-9·10 을 해결됨으로 옮김 — 이 스킬의 열린 이슈 없음
+- 2027-01-01 22:55 T308 이어받음 (브랜치 task/T308-cards-wide, 교사 지시, 앞 — claude-web-162 시작만 하고 멈춤·코드 없음. PR #367 은 이미 합쳐짐) / 다음: cards.py 만들기

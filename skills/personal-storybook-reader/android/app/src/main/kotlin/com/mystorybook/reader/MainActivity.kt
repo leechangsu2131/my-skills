@@ -2,34 +2,35 @@ package com.mystorybook.reader
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.ArrayAdapter
-import android.widget.EditText
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.Toast
 import android.widget.FrameLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDialog
 import androidx.core.widget.doAfterTextChanged
 import com.mystorybook.reader.core.Action
 import com.mystorybook.reader.core.Book
 import com.mystorybook.reader.core.Catalog
 import com.mystorybook.reader.core.CoverMatcher
+import com.mystorybook.reader.core.CropQuad
 import com.mystorybook.reader.core.Fix
-import com.mystorybook.reader.core.GearHold
-import com.mystorybook.reader.core.GearPress
+import com.mystorybook.reader.core.GearSwipe
 import com.mystorybook.reader.core.PageCue
 import com.mystorybook.reader.core.PageMarks
 import com.mystorybook.reader.core.ReaderSession
@@ -41,8 +42,12 @@ import com.mystorybook.reader.core.without
 import com.mystorybook.reader.core.TapGuard
 import com.mystorybook.reader.core.ToddlerSound
 import com.mystorybook.reader.databinding.ActivityMainBinding
+import com.mystorybook.reader.databinding.DialogGearBinding
+import com.mystorybook.reader.databinding.DialogPickBookBinding
 import org.opencv.android.OpenCVLoader
+import org.opencv.core.Point
 import kotlin.concurrent.thread
+import kotlin.math.hypot
 
 /** 아기가 쓰는 화면: 표지를 보이면 읽고, 누르면 쉬고, 다 읽으면 멈춘다. 무엇을 할지는 [ReaderSession] 이 정한다. */
 class MainActivity : AppCompatActivity() {
@@ -56,19 +61,18 @@ class MainActivity : AppCompatActivity() {
     /** 읽는 책의 넘김 표시. 표시가 없는 책은 null. */
     private var cue: PageCue? = null
     private val chime = PageChime()
-    /** 읽는 중에 ⚙ 를 1초 누르면 켜지는 '고치며 읽기'. */
+    /** 읽는 중에 ⚙ 창에서 켜는 '고치며 읽기'. */
     private var fixing = false
     /** 이번에 고치며 읽는 동안 고치기 전 것을 이미 남긴 녹음. */
     private val backedUp = HashSet<String>()
     /** [다른 책이에요] 를 고르는 중에는 카메라가 본 것으로 바꾸지 않는다. */
-    private var picking: AlertDialog? = null
+    private var picking: Dialog? = null
     @Volatile private var wantShot = false
-    @Volatile private var shot: ByteArray? = null
+    @Volatile private var shot: CoverShot? = null
     private val sounds = ToddlerSounds()
     private val taps = TapGuard()
-    private val openParent = Runnable { resetParentButton(); startActivity(Intent(this, ParentActivity::class.java)) }
-    /** ⚙ 를 누르고 있는 중. 3초가 되었거나 밖으로 끌면 꺼져서, 떼어도 아무것도 하지 않는다. */
-    private var holdingParent = false
+    /** ⚙ 를 왼쪽으로 밀면 뜨는 창. */
+    private var menu: AlertDialog? = null
     private val watch = object : Runnable {
         override fun run() {
             val title = reading ?: return
@@ -105,15 +109,10 @@ class MainActivity : AppCompatActivity() {
             if (!cameraAllowed()) askCamera.launch(Manifest.permission.CAMERA) else session.onTap()?.let(::run)
             show()
         }
-        ui.parent.setOnClickListener {
-            if (reading == null) return@setOnClickListener
-            if (fixing) stopFixing() else fixing = true
-            showFix()
-        }
         ui.fixTurn.setOnClickListener { fixTurn() }
         ui.fixNot.setOnClickListener { fixNot() }
         ui.fixBook.setOnClickListener { pickBook() }
-        holdToOpenParent()
+        swipeToOpenMenu()
     }
 
     override fun onStart() {
@@ -143,50 +142,83 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         picking?.dismiss(); picking = null
+        menu?.dismiss(); menu = null
         camera?.stop(); camera = null
-        resetParentButton()
+        resetGear()
         leave(); narrator.stop(); session.reset()
     }
 
     override fun onDestroy() { chime.release(); sounds.release(); super.onDestroy() }
 
     /**
-     * ⚙ 는 [GearHold.PARENT_MS] 동안 꾹 눌러야 어른 화면이 열린다. 누르는 동안 단추가 커져 어른이 눌리는 것을 안다.
-     * 그 전에 떼면 누른 시간으로 가른다([GearHold]): 1초부터는 '고치며 읽기', 그보다 짧으면 아무 일 없음.
+     * ⚙ 를 왼쪽으로 밀면([GearSwipe]) 설정 창이 열린다. ⚙ 가 손가락을 따라오고, 지금 떼면 열릴 때 커진다.
+     * 그냥 누르면 아무것도 열리지 않고 ⚙ 가 왼쪽으로 살짝 흔들려 미는 방향만 알려 준다.
      */
     @SuppressLint("ClickableViewAccessibility")
-    private fun holdToOpenParent() {
+    private fun swipeToOpenMenu() {
+        val density = resources.displayMetrics.density
+        var downX = 0f
+        var downY = 0f
+        var moved = false
         ui.parent.setOnTouchListener { view, event ->
+            // ⚙ 자체가 따라 움직이므로 화면 기준 자리(raw)로 잰다.
+            val dx = (event.rawX - downX) / density
+            val dy = (event.rawY - downY) / density
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    holdingParent = true
-                    view.animate().scaleX(1.6f).scaleY(1.6f).alpha(1f).setDuration(GearHold.PARENT_MS)
-                    view.postDelayed(openParent, GearHold.PARENT_MS)
+                    downX = event.rawX; downY = event.rawY; moved = false
+                    view.animate().cancel(); view.translationX = 0f; view.alpha = 1f
                 }
-                MotionEvent.ACTION_MOVE ->
-                    if (event.x < 0 || event.y < 0 || event.x > view.width || event.y > view.height) resetParentButton()
+                MotionEvent.ACTION_MOVE -> {
+                    if (hypot(dx, dy) * density > ViewConfiguration.get(this).scaledTouchSlop) moved = true
+                    view.translationX = dx.coerceIn(-GearSwipe.OPEN_DP * 1.5f, 0f) * density
+                    val size = if (GearSwipe.opens(dx, dy)) 1.6f else 1f
+                    view.scaleX = size; view.scaleY = size
+                }
                 MotionEvent.ACTION_UP -> {
-                    val press = GearHold.decide(event.eventTime - event.downTime, cancelled = !holdingParent)
-                    resetParentButton()
-                    when (press) {
-                        GearPress.TOGGLE_FIX -> view.performClick()
-                        GearPress.OPEN_PARENT -> openParent.run()
-                        GearPress.NOTHING -> {}
-                    }
+                    val open = GearSwipe.opens(dx, dy)
+                    resetGear()
+                    if (open) showMenu() else if (!moved) nudgeGear()
                 }
-                MotionEvent.ACTION_CANCEL -> resetParentButton()
+                MotionEvent.ACTION_CANCEL -> resetGear()
             }
             true
         }
-        // 화면 읽어 주기(접근성)는 위의 터치를 거치지 않는다: 누르기(두 번 두드리기)는 click 으로 '고치며 읽기', 길게 누르기로 어른 화면.
-        ui.parent.setOnLongClickListener { openParent.run(); true }
+        // 화면 읽어 주기(접근성)는 위의 터치를 거치지 않고 누르기(두 번 두드리기)로 연다.
+        ui.parent.setOnClickListener { showMenu() }
+        // 제스처로 뒤로 가는 폰에서 화면 끝의 왼쪽 밀기가 '뒤로 가기'로 먹히지 않게.
+        ui.parent.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ -> v.systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t)) }
     }
 
-    private fun resetParentButton() {
-        holdingParent = false
-        ui.parent.removeCallbacks(openParent)
+    private fun resetGear() {
         ui.parent.animate().cancel()
-        ui.parent.scaleX = 1f; ui.parent.scaleY = 1f; ui.parent.alpha = 0.5f
+        ui.parent.translationX = 0f; ui.parent.scaleX = 1f; ui.parent.scaleY = 1f; ui.parent.alpha = 0.5f
+    }
+
+    private fun nudgeGear() {
+        val step = 16 * resources.displayMetrics.density
+        ui.parent.animate().translationX(-step).setDuration(120).withEndAction { ui.parent.animate().translationX(0f).setDuration(120) }
+    }
+
+    /** [고치며 읽기]·[어른 화면]. 고치며 읽기는 책을 읽는 중에만 켤 수 있다. */
+    private fun showMenu() {
+        if (menu?.isShowing == true || picking != null) return
+        val items = DialogGearBinding.inflate(layoutInflater)
+        val dialog = AlertDialog.Builder(this).setView(items.root).setNegativeButton(R.string.cancel, null).create()
+        items.fixMode.isEnabled = reading != null
+        items.fixMode.setText(when { reading == null -> R.string.fix_only_reading; fixing -> R.string.fix_off; else -> R.string.fix_on })
+        items.fixMode.setOnClickListener {
+            dialog.dismiss()
+            if (reading == null) return@setOnClickListener
+            if (fixing) stopFixing() else fixing = true
+            showFix()
+        }
+        items.adult.setOnClickListener {
+            dialog.dismiss()
+            startActivity(Intent(this, ParentActivity::class.java))
+        }
+        menu = dialog
+        dialog.show()
     }
 
     private fun cameraAllowed() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -202,8 +234,7 @@ class MainActivity : AppCompatActivity() {
     private fun look(frame: Frame) {
         if (wantShot) {
             wantShot = false
-            // 자르는 동안 책을 골라도 사진이 있게 네모 사진부터 둔다.
-            CoverShot.of(frame) { shot = CoverShot.jpeg(it) }.cover?.let { shot = CoverShot.jpeg(it) }
+            shot = CoverShot.of(frame)   // 귀퉁이는 책을 고른 뒤 [CropDialog] 에서 맞춘다
         }
         val ready = matcher ?: return
         if (ready.size == 0 || SystemClock.elapsedRealtime() < nextLook) return
@@ -329,46 +360,61 @@ class MainActivity : AppCompatActivity() {
         if (paused) { session.onTap(); narrator.pause() }
         show()
         var shown = books
-        val search = EditText(this).apply { setHint(R.string.search_hint); isSingleLine = true }
-        val list = ListView(this)
+        val dialog = AppCompatDialog(this, R.style.Theme_Storybook)
+        val pick = DialogPickBookBinding.inflate(layoutInflater)
+        dialog.setContentView(pick.root)
         fun fill() {
-            shown = books.matching(search.text.toString())
-            list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.title })
+            shown = books.matching(pick.search.text.toString())
+            pick.books.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.title })
         }
-        search.doAfterTextChanged { fill() }
+        pick.search.doAfterTextChanged { fill() }
         fill()
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(search); addView(list) }
         val resume = {
             picking = null; wantShot = false
             if (paused) session.onTap()?.let(::run)
             show()
         }
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.fix_book).setView(box)
-            .setNegativeButton(R.string.cancel) { d, _ -> d.cancel() }
-            .setOnCancelListener { resume() }
-            .create()
-        list.setOnItemClickListener { _, _, position, _ ->
+        pick.cancel.setOnClickListener { dialog.cancel() }
+        dialog.setOnCancelListener { resume() }
+        pick.books.setOnItemClickListener { _, _, position, _ ->
             val book = shown[position]
             dialog.dismiss()
             confirmCover(wrong, book)
         }
         picking = dialog
         dialog.show()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
+    /** 고른 책에 방금 본 표지를 더할지 묻는다. 귀퉁이를 맞춰 자른 것을 더한다. */
     private fun confirmCover(wrong: String, book: Book) {
-        val jpeg = shot
+        val taken = shot
         wantShot = false
-        if (jpeg == null) { switchTo(wrong, book); return }
-        val image = ImageView(this).apply {
-            setImageBitmap(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size))
-            adjustViewBounds = true
+        if (taken == null) { switchTo(wrong, book); return }
+        val crop = CropDialog(this, getString(R.string.fix_cover_ask, book.title), taken.whole,
+            CropQuad.box(taken.whole.width, taken.whole.height, CoverShot.GUIDE.toDouble()))
+        fun add(corners: List<Point>?) {
+            val how = when { corners == null -> "네모 그대로"; crop.state.moved -> "손으로 맞춤"; else -> "배경 자름" }
+            val picture = corners?.let { CoverShot.cut(taken.whole, it) } ?: taken.box
+            library.keepShot(taken.whole, book.title, "다른 책 · $how", crop.auto, corners)
+            crop.dismiss()
+            switchTo(wrong, book)
+            addCover(book.title, picture, how)
         }
-        picking = AlertDialog.Builder(this).setTitle(getString(R.string.fix_cover_ask, book.title)).setView(image)
-            .setPositiveButton(R.string.fix_cover_add) { _, _ -> switchTo(wrong, book); addCover(book.title, jpeg) }
-            .setNegativeButton(R.string.fix_cover_skip) { _, _ -> switchTo(wrong, book) }
-            .setOnCancelListener { switchTo(wrong, book) }
-            .show()
+        crop.ui.skip.setText(R.string.fix_cover_skip)
+        crop.ui.asIs.setText(R.string.crop_add_as_is)
+        crop.ui.cut.setText(R.string.crop_add)
+        crop.ui.skip.setOnClickListener {
+            library.keepShot(taken.whole, book.title, "다른 책 · 더하지 않음", crop.auto, null)
+            crop.dismiss()
+            switchTo(wrong, book)
+        }
+        crop.ui.asIs.setOnClickListener { add(null) }
+        crop.ui.cut.setOnClickListener { add(crop.state.corners) }
+        crop.setOnCancelListener { switchTo(wrong, book) }
+        picking = crop
+        crop.show()
+        crop.detect()
     }
 
     private fun switchTo(wrong: String, book: Book) {
@@ -383,10 +429,10 @@ class MainActivity : AppCompatActivity() {
         show()
     }
 
-    private fun addCover(title: String, jpeg: ByteArray) {
+    private fun addCover(title: String, picture: Bitmap, how: String) {
         thread(name = "add-cover") {
-            val saved = try { library.covers.add(title, jpeg) != null } catch (e: Exception) { Log.w(TAG, "표지를 더하지 못함", e); false }
-            Log.i(TAG, "표지 등록: $title · ${if (saved) "됨" else "흐림"}")
+            val saved = try { library.covers.add(title, CoverShot.jpeg(picture)) != null } catch (e: Exception) { Log.w(TAG, "표지를 더하지 못함", e); false }
+            Log.i(TAG, "표지 등록: $title · ${if (saved) "됨" else "흐림"} · $how")
             val fresh = if (saved) library.covers.matcher() else null
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
@@ -411,7 +457,7 @@ class MainActivity : AppCompatActivity() {
             session.state == ReaderSession.State.PAUSED -> getString(R.string.paused)
             session.state == ReaderSession.State.FINISHED -> getString(R.string.finished)
             seedProgress != null -> getString(R.string.cover_seeding, seedProgress!!.first, seedProgress!!.second)
-            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup_hold)
+            matcher != null && (matcher?.size == 0 || catalog?.books.isNullOrEmpty()) -> getString(R.string.need_setup_swipe)
             else -> getString(R.string.show_cover)
         }
     }

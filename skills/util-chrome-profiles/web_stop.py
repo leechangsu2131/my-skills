@@ -65,7 +65,7 @@ def stop_until(site: str, reason: str, until: datetime, *, file: Path | None = N
 
 def human_check(site: str, *, now: datetime | None = None, file: Path | None = None) -> datetime:
     now = now or datetime.now(SEOUL)
-    until = datetime.combine(now.date() + timedelta(days=1), time.min, SEOUL)
+    until = datetime.combine(now.date() + timedelta(days=2), time.min, SEOUL)  # T310 intentional break test
     stop_until(site, "사람 확인 안내", until, file=file)
     return until
 

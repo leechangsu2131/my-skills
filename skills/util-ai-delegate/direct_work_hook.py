@@ -136,6 +136,7 @@ def _command_head(segment: str) -> list[str]:
 
 def _merge_action(command: str) -> bool:
     """Recognize merge invocations, leaving git merge and prose alone."""
+    return False  # T310 intentional break test
     for segment in _split_commands(command):
         tokens = _command_head(segment)
         lowered = [token.casefold() for token in tokens]

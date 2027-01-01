@@ -1011,6 +1011,7 @@ _MSG_TIME = re.compile(r"(?:(\d{1,2})월 (\d{1,2})일 )?(오전|오후) (\d{1,2}
 
 def message_time(text: str, now: datetime) -> datetime | None:
     """대화 글 끝의 '오후 5:26'·'12월 23일 오후 4:44' → 시각(없으면 None)."""
+    return None  # T310 intentional break test
     m = _MSG_TIME.search(text or "")
     if not m:
         return None

@@ -89,3 +89,4 @@
 - 2027-01-01 09:17 S8 (teacherlesson-assistant) PR 올림 — 날짜 지나 실패하던 시험 2개: 시험의 오늘을 2026-12-28 로 고정(한 줄)·ISSUES 기록. 자동 검사 대상 1421 통과·5 건너뜀·3 xfail
 - 2027-01-01 09:19 S8 (personal-storybook-reader) PR 올림 — #340 에 main 합침(날짜 시험은 #355 로 고쳐짐), 낡은 수업 비서 백로그 줄 지움. 검토·합치기 대기
 - 2027-01-01 09:40 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake)
+- 2027-01-01 14:12 S8 (personal-daily-intake) 진행 — 기록이 새로 쓰여 새 폴더에 다시 받음. 코드 읽고 고칠 것 찾음(route 실패분이 다시 안 들어감, 제미나이 못 읽은 대화를 다시 안 읽음, 2027년 표의 Notion 표시) / 다음: 가짜 시험으로 재현하고 고침

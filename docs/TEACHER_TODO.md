@@ -60,7 +60,7 @@
 ## 6. 개인 하루 기록
 - [ ] 👀 일기 저장 바꿈(ISSUE-012): 교사 PC 에서 `git pull` → 감정이 드러나는 일기를 말한 하루 기록 1건 저장 → 볼트 `daily/` 그날 파일에 `감정: [이모지]` 가 있고 Notion 일기에 새 행이 없으면 정상. 볼트 폴더 `git remote -v` 가 옛 `changsu4231` 이면 `git remote set-url origin https://gitlab.com/home-group5760246/obsidian-vault.git`
 - [ ] personal-daily-intake ISSUE-006: `python intake.py bookmarklet` 로 새 북마클릿을 만들고 즐겨찾기 URL 을 갱신한 뒤, Gemini 화면에서 눌러 정리본 날짜가 JSON·하루기록 파일명에 반영되는지 확인.
-- [ ] 👀 자동 실행 고침(PR #360, personal-daily-intake ISSUE-015~020): 합쳐진 뒤 교사 PC 에서 `git pull` → 다음 하루 기록(녹음 또는 제미나이 예약) 1건에서 시트에 할 일이 들어가고 `내 문서\my-skills-data\personal-daily-intake\route_todo` 에 남은 md 가 없으면 정상. md 가 남아 있으면 그 파일과 같은 폴더 위 `log.txt` 의 ❌ 줄을 총괄에게(날짜가 틀린 것은 그 md 를 고치면 다음 실행 때 들어감).
+- [ ] 👀 자동 실행 고침(PR #360, personal-daily-intake ISSUE-015~020): 합쳐진 뒤 교사 PC 에서 `git pull` → 다음 하루 기록(녹음 또는 제미나이 예약) 1건에서 시트에 할 일이 들어가고 `내 문서\my-skills-data\personal-daily-intake\route_todo` 에 남은 md 가 없으면 정상. md 가 남아 있으면 그 파일과 `personal-daily-intake\log.txt`(예약 실행 기록)의 ❌ 줄을 총괄에게(날짜가 틀린 것은 그 md 를 고치면 다음 실행 때 들어감).
 
 ## 7. 학교 시설·기물 관리 (admin-school-facility)
 - [ ] 반납 알림·대여 통계(PR #276): 실제 Apps Script 에 `Code.gs`·`Index.html` 을 반영한 뒤, 웹앱을 열었을 때 \"내일 반납·오늘 반납·기한 지남\" 배너가 뜨는지, 관리자 화면(🛠)의 '📊 통계'가 열리는지 확인. 시트 `대여통계` 에 숫자가 나오는지도 본다.

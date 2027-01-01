@@ -711,3 +711,26 @@ def cmd_scenes(yt, value: str, times: list[str], source: str | None = None, clip
         print(f"화면을 못 읽은 시각: {', '.join(failed)}")
     print(f"결과 경로: {out}\n고르기: {out / '고르기.html'}")
     return 1 if failed else 0
+
+
+# ── yt.py 에 붙는 자리 ────────────────────────────────────────
+
+def register(sub) -> None:
+    parser = sub.add_parser("scenes")
+    parser.add_argument("value")
+    parser.add_argument("times", nargs="*")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--from", dest="source")
+    group.add_argument("--clip", action="store_true")
+    group.add_argument("--keep")
+
+
+def dashed(values: list[str]) -> list[str]:
+    """'-' 로 시작하는 영상 id 가 옵션으로 읽히지 않게. scenes 는 '--' 를 끼우면 --keep 이 안 읽혀 주소로 바꾼다."""
+    if values[0] == "scenes":
+        return [values[0], "https://youtu.be/" + values[1], *values[2:]]
+    return [values[0], "--", *values[1:]]
+
+
+def run(yt, args) -> int:
+    return cmd_scenes(yt, args.value, args.times, args.source, args.clip, args.keep)

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from contextlib import nullcontext
 import copy
 import json
+from pathlib import Path
 import sys
 import time
 from types import SimpleNamespace
@@ -209,6 +210,86 @@ def _make_manager(tmp_path, monkeypatch, with_unlinked=False, profiles=None, lin
     mgr.watch_timer.stop()
     mgr.code_timer.stop()
     return mgr
+
+
+def test_unreadable_profile_links_do_not_get_overwritten_after_manager_starts(qapp, tmp_path, monkeypatch):
+    link_file = tmp_path / "profile_links.json"
+    link_file.write_text('{"keep": "keep@example.com"}', encoding="utf-8")
+    original_read = cp.config_merge.shared_json.read
+    calls = 0
+
+    def fail_first(path, *args, **kwargs):
+        nonlocal calls
+        if Path(path) == link_file and calls == 0:
+            calls += 1
+            raise OSError("temporary lock")
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(cp.config_merge.shared_json, "read", fail_first)
+    mgr = _make_manager(tmp_path, monkeypatch, with_unlinked=True)
+    try:
+        assert mgr._profile_links_load_failed
+        mgr.relink_profile("edge:Profile 9", "new@example.com")
+        saved = json.loads(link_file.read_text(encoding="utf-8"))
+        assert saved["keep"] == "keep@example.com"
+        assert saved["edge:Profile 9"] == "new@example.com"
+    finally:
+        mgr.close()
+
+
+def test_unlink_after_unreadable_profile_links_keeps_other_disk_links(qapp, tmp_path, monkeypatch):
+    link_file = tmp_path / "profile_links.json"
+    link_file.write_text('{"Profile 1": "old@example.com", "Profile 2": "keep@example.com"}', encoding="utf-8")
+    original_read = cp.config_merge.shared_json.read
+
+    failed = False
+
+    def fail_initial_load(path, *args, **kwargs):
+        nonlocal failed
+        if Path(path) == link_file and not failed:
+            failed = True
+            raise OSError("temporary lock")
+        return original_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(cp.config_merge.shared_json, "read", fail_initial_load)
+    mgr = _make_manager(tmp_path, monkeypatch, with_unlinked=True)
+    try:
+        assert mgr._profile_links_load_failed
+        info = mgr.profile_info["Profile 1"]
+        info["own_sid"] = "Profile 1"
+        info["sid"] = "acct:old@example.com"
+        mgr.key_of_sid[info["sid"]] = "Profile 1"
+        mgr.relink_profile("Profile 1", None)
+        assert json.loads(link_file.read_text(encoding="utf-8")) == {"Profile 2": "keep@example.com"}
+    finally:
+        mgr.close()
+
+
+def test_successful_pause_reload_clears_failed_flag_and_allows_save(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    try:
+        mgr.pause_path.write_text('{"old": {"resume": "2027-01-03T12:00"}}', encoding="utf-8")
+        cp.usage_pause.LOAD_FAILED = True
+        mgr.reload_pauses(force=True)
+        assert cp.usage_pause.LOAD_FAILED is False
+        assert mgr.save_pauses() is True
+        assert "old" in json.loads(mgr.pause_path.read_text(encoding="utf-8"))
+    finally:
+        mgr.close()
+
+
+def test_record_pause_none_still_reloads_and_repairs(qapp, tmp_path, monkeypatch):
+    mgr = _make_manager(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(cp.usage_pause, "record", lambda *a: None)
+    monkeypatch.setattr(mgr, "reload_pauses", lambda force=False: calls.append(("reload", force)))
+    mgr._pause_repair_pending = True
+    monkeypatch.setattr(mgr, "save_pauses", lambda: calls.append(("save", True)))
+    try:
+        assert mgr.record_pause("Profile 1", "no time") is None
+        assert calls == [("reload", True), ("save", True)]
+    finally:
+        mgr.close()
 
 
 def _wait_code_check(qapp, mgr):

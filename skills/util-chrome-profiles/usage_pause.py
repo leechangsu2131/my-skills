@@ -20,6 +20,9 @@ from pathlib import Path
 
 import atomic_file
 from config_path import shared_file_path
+import shared_json
+
+LOAD_FAILED = False
 
 PAUSE_WORDS = re.compile(r"일시\s*중지|사용량|한도|초기화|limit|usage|try again|다시 (제공|사용|시도)|resets?"
                          r"|무료\s*메시지|메시지를?\s*(모두\s*)?(사용|소진)|사용할\s*수\s*없|out of (free )?messages", re.I)
@@ -155,10 +158,10 @@ def store_path() -> Path:
 
 
 def load(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    global LOAD_FAILED
+    value, status = shared_json.read(path, {}, seconds=.3, valid=lambda v: isinstance(v, dict))
+    LOAD_FAILED = status == "failed"
+    return value if status != "failed" else {}
 
 
 def classify_usage(text: str) -> tuple[str, int | None]:
@@ -197,22 +200,38 @@ def record(path: Path, name: str, text: str, now: datetime | None = None) -> dat
     """문구에서 시각을 찾으면 적고 그 시각을 돌려준다. 못 찾으면 아무것도 안 적음.
     시각 없는 소진 안내(NO_TIME_SPENT)는 지금 시각으로 적고 'no_time' 표시(ISSUE-180)."""
     now = now or datetime.now()
+    deadline = shared_json.time.monotonic() + .3
     resume = find_resume(text, now)
     no_time = resume is None and is_no_time_spent(text)
     if no_time:
         resume = now.replace(second=0, microsecond=0)
     if resume is None:
         return None
-    data = load(path)
-    kind, pct = classify_usage(text)
-    entry = {"resume": resume.isoformat(timespec="minutes"), "seen": now.isoformat(timespec="minutes"),
-             "text": " ".join(text.split())[:120], "kind": kind}
-    if pct is not None:
-        entry["pct"] = pct
-    if no_time:
-        entry["no_time"] = True
-    data[name] = entry
-    atomic_file.write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
+    global LOAD_FAILED
+    data, status = shared_json.read(path, {}, seconds=max(0, deadline - shared_json.time.monotonic()), valid=lambda v: isinstance(v, dict))
+    if status == "failed":
+        LOAD_FAILED = True
+        return None
+    if resume is not None:
+        kind, pct = classify_usage(text)
+        entry = {"resume": resume.isoformat(timespec="minutes"), "seen": now.isoformat(timespec="minutes"),
+                 "text": " ".join(text.split())[:120], "kind": kind}
+        if pct is not None:
+            entry["pct"] = pct
+        if no_time:
+            entry["no_time"] = True
+        data[name] = entry
+    while True:
+        try:
+            atomic_file.write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
+            break
+        except (PermissionError, FileNotFoundError):
+            if shared_json.time.monotonic() >= deadline:
+                return None
+            shared_json.time.sleep(shared_json.random.uniform(.005, .03))
+        except OSError:
+            return None
+    LOAD_FAILED = False
     return resume
 
 
@@ -247,9 +266,16 @@ def main(argv=None) -> int:
             return 1
         print(f"⏸ {a.name}: {t:%m-%d %H:%M} 부터 다시 쓸 수 있어요 — 적어 둠")
     if a.clear:
-        data = load(path)
+        data, status = shared_json.read(path, {}, seconds=.3, valid=lambda v: isinstance(v, dict))
+        if status == "failed":
+            print("일시 중지 기록을 읽지 못해 지우지 않았어요.")
+            return 1
         data.pop(a.clear, None)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        try:
+            shared_json.write(path, json.dumps(data, ensure_ascii=False, indent=1), seconds=.3)
+        except OSError:
+            print("일시 중지 기록을 저장하지 못했어요.")
+            return 1
     if a.list or not (a.text or a.clear):
         now = datetime.now()
         rows = due(load(path), now)

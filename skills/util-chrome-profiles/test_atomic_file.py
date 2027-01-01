@@ -63,6 +63,24 @@ def test_failed_write_leaves_the_old_file(places, monkeypatch):
     assert target.read_text(encoding="utf-8") == "옛것"
 
 
+def test_same_directory_fallback_uses_unique_tmp_names_and_cleans_them(tmp_path, monkeypatch):
+    target = tmp_path / "state.json"
+    monkeypatch.setattr(af, "_staging", lambda _path: None)
+    names = []
+    real = os.replace
+
+    def capture(source, destination):
+        names.append(Path(source).name)
+        return real(source, destination)
+
+    monkeypatch.setattr(af.os, "replace", capture)
+    af.write_text(target, "one")
+    af.write_text(target, "two")
+    assert len(set(names)) == 2
+    assert target.read_text(encoding="utf-8") == "two"
+    assert list(tmp_path.iterdir()) == [target]
+
+
 def test_conflict_stamps_match_each_file(tmp_path):
     cfg = tmp_path / "config.json"
     for name in ("config.json", "config-PC-2.json", "Config-pc.json", "config-PC.txt", "pending-PC.json", "writer-PC-2.json"):

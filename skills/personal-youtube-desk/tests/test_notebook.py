@@ -17,6 +17,38 @@ def test_stamp_lines_keeps_one_time_marker_about_every_90_seconds():
     assert nb.stamp_lines(text) == "[0:00:00] one\ntwo\n[0:01:31] three\n[0:03:10] four"
 
 
+def test_partial_screen_transcript_is_rejected_and_build_warns_about_short_auto(tmp_path,capsys,monkeypatch):
+    screen=tmp_path/"screen.txt"; auto=tmp_path/"auto.txt"
+    screen.write_text("[1:39] partial start\n[3:39] partial end\n",encoding="utf-8")
+    auto.write_text("[0:00] full start\n[28:00] full end\n",encoding="utf-8")
+    video={"id":"dKahIpCWuhg","title":"병목","length":"28분 16초"}
+    assert not nb._screen_transcript_complete(screen,1696)
+    rendered,source=nb.render_video(video,{"duration":1696},tmp_path)
+    assert source=="자동 자막(auto.txt)"
+    assert "full start" in rendered and "partial start" not in rendered
+    monkeypatch.setattr(nb,"OUT_ROOT",tmp_path/"out")
+    monkeypatch.setattr(nb,"playlist",lambda _name:({"name":"목록"},[video]))
+    monkeypatch.setattr(nb,"metadata",lambda _video:({"duration":1696,"title":"병목"},tmp_path))
+    assert nb.cmd_build("목록")==0
+    assert "짧은 대본 의심" in capsys.readouterr().out
+
+
+def test_transcript_quote_checks_distinguish_exact_similar_missing_wrong_video_and_time(monkeypatch,tmp_path):
+    video={"id":"video-one","title":"영상 하나","length":"5분"}
+    other={"id":"video-two","title":"영상 둘","length":"5분"}
+    folders={"video-one":tmp_path/"one","video-two":tmp_path/"two"}
+    for folder in folders.values(): folder.mkdir()
+    (folders["video-one"]/"auto.txt").write_text("[0:00] alpha exact phrase appears here\n[1:00] another sentence\n[4:50] end\n",encoding="utf-8")
+    (folders["video-two"]/"auto.txt").write_text("[0:00] totally different words appear here\n[4:50] end\n",encoding="utf-8")
+    monkeypatch.setattr(nb,"metadata",lambda v:({"title":v["title"],"duration":300,"webpage_url":f"https://youtube.com/watch?v={v['id']}"},folders[v["id"]]))
+    answer='“alpha exact phrase appears here” (영상 하나, [0:00]) “alpha exact phrase appears slightly” (영상 하나, [0:00]) “totally different words appear here” (영상 하나, [1:30]) “invented quote” (영상 둘, [1:30])'
+    rows=nb.transcript_quote_checks(answer,[video,other])
+    assert [r["status"] for r in rows]==["있음","비슷함","있음","없음"]
+    assert rows[0]["timestamp"]=="0:00" and rows[0]["timestamp_match"]=="맞음"
+    assert rows[2]["video_match"]=="틀림"
+    assert rows[2]["timestamp_match"]=="틀림"
+
+
 def test_page_reader_scrolls_until_all_137_playlist_links_are_collected():
     state = {"page": 0}
     pages = []

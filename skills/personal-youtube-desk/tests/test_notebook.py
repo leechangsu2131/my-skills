@@ -685,3 +685,134 @@ def test_upload_does_not_create_when_check_fails_or_home_is_empty(tmp_path, monk
     assert len(calls) == 1
     assert not any("--create" in arg for call in calls for arg in call)
 
+
+def _synth_video(tmp_path, monkeypatch, entries):
+    videos = []
+    folders = {}
+    for vid, title, text in entries:
+        folder = tmp_path / vid
+        folder.mkdir()
+        (folder / "auto.txt").write_text(text, encoding="utf-8")
+        videos.append({"id": vid, "title": title, "length": "40분"})
+        folders[vid] = folder
+    monkeypatch.setattr(
+        nb,
+        "metadata",
+        lambda v: ({"title": v["title"], "duration": 2400, "webpage_url": f"https://youtube.com/watch?v={v['id']}"}, folders[v["id"]]),
+    )
+    return videos
+
+
+def test_quote_check_handles_parenthesized_and_unclosed_inner_paren_titles(tmp_path, monkeypatch):
+    videos = _synth_video(
+        tmp_path,
+        monkeypatch,
+        [
+            ("v1", "[진행자] 오늘의 시장 이야기", "[0:10:00] 첫 번째 지어낸 대본 문장입니다.\n"),
+            ("v2", "앞으로의 방향 정리 (박사 특강)", "[0:05:20] 두 번째 지어낸 대본 문장입니다.\n"),
+            ("v3", "다르다고 말하던 날 / 해설 (주간 방송 전체판)", "[0:01:39] 세 번째 지어낸 대본 문장입니다.\n"),
+        ],
+    )
+    answer = (
+        '"첫 번째 지어낸 대본 문장입니다." ((진행자) 오늘의 시장 이야기, [0:10:00])\n'
+        '((진행자) 오늘의 시장 이야기, [0:10:00]) "첫 번째 지어낸 대본 문장입니다."\n'
+        '"두 번째 지어낸 대본 문장입니다." (앞으로의 방향 정리 (박사 특강), [0:05:20])\n'
+        '"세 번째 지어낸 대본 문장입니다." (다르다고 말하던 날 / 해설 (주간 방송, [0:01:39])\n'
+        '"첫 번째 지어낸 대본 문장입니다." ((진행자) 오늘의 시장 이야기, [0:10:00])'
+    )
+    rows = nb.transcript_quote_checks(answer, videos)
+    assert len(rows) == 5
+    assert all(r["status"] == "있음" and r["video_match"] == "맞음" and r["timestamp_match"] == "맞음" for r in rows)
+
+
+def test_quote_check_matches_changed_or_shortened_title_endings(tmp_path, monkeypatch):
+    videos = _synth_video(
+        tmp_path,
+        monkeypatch,
+        [
+            ("v1", "주간 경제 점검 | 길고 자세한 부제가 붙은 제목", "[0:02:00] 앞부분만 적은 제목의 문장입니다.\n"),
+            ("v2", "[기획 특집] 알기 쉬운 정리 - 방송 본편", "[0:03:00] 괄호와 끝이 바뀐 제목의 문장입니다.\n"),
+        ],
+    )
+    answer = (
+        '1. 주간 경제 점검\n"앞부분만 적은 제목의 문장입니다." [0:02:00]\n'
+        '2. (기획 특집) 알기 쉬운 정리 (특집판)\n"괄호와 끝이 바뀐 제목의 문장입니다." [0:03:00]\n'
+    )
+    rows = nb.transcript_quote_checks(answer, videos)
+    assert [(r["video_match"], r["timestamp_match"]) for r in rows] == [("맞음", "맞음"), ("맞음", "맞음")]
+
+
+def test_unique_eight_character_numbered_title_prefix_matches_but_ambiguous_is_unknown(tmp_path, monkeypatch):
+    titles = ["주간 경제 점검 | 긴 부제", "주간 경제 점검과 다른 제목"]
+    assert nb._match_unique_title_prefix("주간 경제 점검", titles) is None
+    assert nb._match_unique_title_prefix("주간 경제 점검", titles[:1]) == titles[0]
+
+
+def test_quote_check_distinguishes_part_one_and_part_two_with_same_prefix(tmp_path, monkeypatch):
+    t1 = "[연재] 길고 똑같은 앞부분을 가진 강의 시리즈 - 1부"
+    t2 = "[연재] 길고 똑같은 앞부분을 가진 강의 시리즈 - 2부"
+    videos = _synth_video(
+        tmp_path,
+        monkeypatch,
+        [
+            ("p1", t1, "[0:01:00] 일 부에서만 나오는 짧은 대본입니다.\n"),
+            ("p2", t2, "[0:02:00] 이 부에서만 나오는 짧은 대본입니다.\n"),
+        ],
+    )
+    answer = (
+        f'"일 부에서만 나오는 짧은 대본입니다." ({t1.replace("[연재]", "(연재)")}, [0:01:00])\n'
+        f'"이 부에서만 나오는 짧은 대본입니다." ({t2.replace("[연재]", "(연재)")}, [0:02:00])\n'
+        f'"일 부에서만 나오는 짧은 대본입니다." ({t2.replace("[연재]", "(연재)")}, [0:01:00])\n'
+    )
+    rows = nb.transcript_quote_checks(answer, videos)
+    assert [r["video_match"] for r in rows] == ["맞음", "맞음", "틀림"]
+
+
+def test_quote_check_accepts_timestamp_range_and_does_not_steal_next_quote_time(tmp_path, monkeypatch):
+    videos = _synth_video(
+        tmp_path,
+        monkeypatch,
+        [
+            ("v1", "구간과 시각 시험 영상", "[0:01:00] 시각이 없는 첫 번째 문장입니다.\n[0:31:10] 구간 안에 들어가는 두 번째 문장입니다.\n"),
+            ("v2", "전혀 다른 두 번째 영상", "[0:05:00] 다른 영상에 있는 세 번째 문장입니다.\n"),
+        ],
+    )
+    answer = (
+        '1. 구간과 시각 시험 영상\n"시각이 없는 첫 번째 문장입니다."\n'
+        '2. 전혀 다른 두 번째 영상\n[분:초]: [0:05:00]\n"다른 영상에 있는 세 번째 문장입니다."\n'
+        '3. 구간과 시각 시험 영상 [[0:30:03] ~ [0:33:09]]\n"구간 안에 들어가는 두 번째 문장입니다."\n'
+    )
+    rows = nb.transcript_quote_checks(answer, videos)
+    assert [r["answer_timestamps"] for r in rows] == [[], ["0:05:00"], ["0:30:03 ~ 0:33:09"]]
+    assert [r["timestamp_match"] for r in rows] == ["모름", "맞음", "맞음"]
+
+
+def test_quote_check_still_flags_really_wrong_title_and_handles_nfd_title(tmp_path, monkeypatch):
+    import unicodedata
+
+    nfd_title = unicodedata.normalize("NFD", "2027년 시장 점검 영상 제목")
+    videos = _synth_video(
+        tmp_path,
+        monkeypatch,
+        [
+            ("v1", nfd_title, "[0:04:00] 한글 조합형이 달라도 찾아야 하는 문장입니다.\n"),
+            ("v2", "완전히 다른 제목의 참고 영상", "[0:08:00] 엉뚱한 제목을 댄 짧은 문장입니다.\n"),
+        ],
+    )
+    answer = (
+        '"한글 조합형이 달라도 찾아야 하는 문장입니다." (2027년 시장 점검 영상 제목, [0:04:00])\n'
+        '"엉뚱한 제목을 댄 짧은 문장입니다." (2027년 시장 점검 영상 제목, [0:08:00])\n'
+    )
+    rows = nb.transcript_quote_checks(answer, videos)
+    assert [(r["video_match"], r["timestamp_match"]) for r in rows] == [("맞음", "맞음"), ("틀림", "맞음")]
+
+
+def test_first_video_survives_the_play_all_button_that_shares_its_address():
+    row=lambda vid,name: SimpleNamespace(Name=name,ControlTypeName="HyperlinkControl",
+        Element=SimpleNamespace(GetCachedPropertyValue=lambda _prop: f"https://youtube.com/watch?v={vid}&list=PL1"))
+    controls=[row("aaaaaaaaaaa","모두 재생"),row("aaaaaaaaaaa","맨 위 영상 12분"),row("bbbbbbbbbbb","다음 영상 3분"),
+              SimpleNamespace(Name="동영상 2개",ControlTypeName="TextControl")]
+    links,texts=nb.yt.page_reader.read_all(
+        None,1,SimpleNamespace(read=lambda _h,reader,_d,seconds=4: reader()),SimpleNamespace(VALUE=1,read_controls=lambda _w: controls),
+        SimpleNamespace(PatternId=SimpleNamespace(Scroll=1)),nb.yt.get_id,nb.yt.page_reader.playlist_total)
+    assert [v["title"] for v in nb.yt.rows_from(links,texts)]==["맨 위 영상","다음 영상"]

@@ -386,6 +386,7 @@ def cmd_build(name: str) -> int:
 
 
 def normalize_quote(text: str) -> str:
+    text = unicodedata.normalize("NFC", text)
     text = re.sub(r"(?i)\bmore_horiz\b|\barrow_upward\b|\[자막 의심\]", "", text)
     return re.sub(r"[^\w가-힣]+", "", text).casefold()
 
@@ -399,90 +400,316 @@ def _timestamp_seconds(value: str) -> int:
     return parts[-1] + parts[-2] * 60 + (parts[-3] * 3600 if len(parts) == 3 else 0)
 
 
-def _answer_timestamps(answer: str, quote: str) -> list[str]:
-    """인용 앞의 시간 목록과 뒤 괄호 안의 시각을 모두 읽는다."""
-    position = answer.find(quote)
-    if position < 0:
-        position = 0
-    before = answer[max(0, position - 180):position]
-    after = answer[position + len(quote):position + len(quote) + 220]
-    pattern = re.compile(r"\[(\d{1,2}:\d{2}(?::\d{2})?)\]|(?<!\d)(\d{1,2}:\d{2}(?::\d{2})?)(?!\d)")
-    # Keep all timestamps in the closest preceding citation-like line/list item.
-    preceding=[]
-    for line in reversed(before.splitlines()[-4:]):
-        found=list(pattern.finditer(line))
+_OPEN_PARENS = "(（"
+_CLOSE_PARENS = ")）"
+_QUOTE_CLOSE_CHARS = '”"」』'
+_TIMESTAMP_CORE = r"\d{1,3}:\d{2}(?::\d{2})?"
+_RANGE_RE = re.compile(rf"\[?({_TIMESTAMP_CORE})\]?\s*[~–\-]\s*\[?({_TIMESTAMP_CORE})\]?")
+_STAMP_RE = re.compile(rf"\[({_TIMESTAMP_CORE})\]|(?<![\d:])({_TIMESTAMP_CORE})(?![\d:])")
+_NUMBERED_ITEM_RE = re.compile(r"(?<![\d.])\d{1,2}\.\s+(?:영상:\s*)?")
+
+
+def _match_paren_forward(text: str, start: int) -> tuple[int, int] | None:
+    if start < 0 or start >= len(text) or text[start] not in _OPEN_PARENS:
+        return None
+    depth = 0
+    last_close = None
+    for index in range(start, len(text)):
+        ch = text[index]
+        if ch == "\n":
+            return (start, last_close + 1) if last_close is not None else None
+        if ch in _OPEN_PARENS:
+            depth += 1
+        elif ch in _CLOSE_PARENS:
+            depth -= 1
+            last_close = index
+            if depth == 0:
+                return (start, index + 1)
+            # AI 가 제목 속 여는 괄호를 닫지 않고 '[시각])' 로 끝내는 경우(예: '(제목 (성공예감, [0:01:39])')
+            before_close = text[max(start, index - 14):index]
+            after_close = text[index + 1:index + 12]
+            if re.search(rf"{_TIMESTAMP_CORE}\]?$", before_close) and (
+                not after_close or after_close[0] == "\n" or re.match(r"^(?:,\s*|\s+)[“\"「『]", after_close)
+            ):
+                return (start, index + 1)
+    return (start, last_close + 1) if last_close is not None else None
+
+
+def _match_paren_backward(text: str, end: int) -> tuple[int, int] | None:
+    if end <= 0 or end > len(text) or text[end - 1] not in _CLOSE_PARENS:
+        return None
+    depth = 0
+    last_open = None
+    for index in range(end - 1, -1, -1):
+        ch = text[index]
+        if ch == "\n":
+            return (last_open, end) if last_open is not None else None
+        if ch in _CLOSE_PARENS:
+            depth += 1
+        elif ch in _OPEN_PARENS:
+            depth -= 1
+            last_open = index
+            if depth == 0:
+                return (index, end)
+    return (last_open, end) if last_open is not None else None
+
+
+def _suffix_paren_citation(answer: str, quote_end: int) -> str | None:
+    """인용 바로 뒤(같은 줄)에 붙은 괄호 인용을 괄호 짝을 맞춰 읽는다."""
+    index = quote_end
+    if index < len(answer) and answer[index] in _QUOTE_CLOSE_CHARS:
+        index += 1
+    # 각주([1], [2])와 같은 줄 공백만 건너뛴다.
+    skip = re.match(r"(?:[ \t]*\[\d{1,2}\])*[ \t]*", answer[index:])
+    index += skip.end() if skip else 0
+    span = _match_paren_forward(answer, index)
+    return answer[span[0] + 1:span[1] - 1] if span else None
+
+
+def _prefix_paren_citation(answer: str, quote_start: int) -> str | None:
+    """인용 바로 앞에 붙은 괄호 인용을 괄호 짝을 맞춰 읽는다."""
+    index = quote_start
+    if index > 0 and answer[index - 1] in '“"「『':
+        index -= 1
+    while index > 0 and answer[index - 1] in " \t:：":
+        index -= 1
+    span = _match_paren_backward(answer, index)
+    return answer[span[0] + 1:span[1] - 1] if span else None
+
+
+def _extract_timestamps_from_text(text: str) -> list[str]:
+    """구간([0:30:03] ~ [0:33:09])을 유지하고 단일 시각을 순서대로 뽑는다."""
+    range_spans: list[tuple[int, int]] = []
+    items: list[tuple[int, str]] = []
+    for match in _RANGE_RE.finditer(text):
+        range_spans.append(match.span())
+        items.append((match.start(), f"{match.group(1)} ~ {match.group(2)}"))
+    for match in _STAMP_RE.finditer(text):
+        ms, me = match.span()
+        if any(rs <= ms and me <= re_ for rs, re_ in range_spans):
+            continue
+        items.append((ms, match.group(1) or match.group(2)))
+    items.sort(key=lambda pair: pair[0])
+    return [value for _, value in items]
+
+
+def _quote_span(answer: str, quote: str, position: int | None = None) -> tuple[int, int] | None:
+    pos = answer.find(quote) if position is None else position
+    if pos < 0:
+        return None
+    return (pos, pos + len(quote))
+
+
+def _common_prefix_len(a: str, b: str) -> int:
+    limit = min(len(a), len(b))
+    index = 0
+    while index < limit and a[index] == b[index]:
+        index += 1
+    return index
+
+
+def _match_title_in_text(text: str, titles: list[str], prefer_last: bool = False, allow_truncated: bool = False) -> str | None:
+    """기호를 뺀 글에서 제목 앞부분(12글자, 짧으면 전체)을 찾고, 겹치면 더 길게 견줘 가른다."""
+    norm_text = normalize_quote(text)
+    if not norm_text:
+        return None
+    best = None
+    for title in titles:
+        norm_title = normalize_quote(title)
+        if len(norm_title) < 4:
+            continue
+        prefix = norm_title[:min(12, len(norm_title))]
+        start = 0
+        while True:
+            pos = norm_text.find(prefix, start)
+            if pos < 0:
+                break
+            shared = _common_prefix_len(norm_text[pos:], norm_title)
+            score = (1, pos, shared, len(norm_title)) if prefer_last else (1, shared, len(norm_title), -pos)
+            if best is None or score > best[0]:
+                best = (score, title)
+            start = pos + 1
+    if best:
+        return best[1]
+    if allow_truncated:
+        # '|', '/' 앞까지만 적은 제목(예: '내가 병목인 이유', '동네 치과의 AX 전환기')도 앞부분이 맞으면 같은 영상으로 본다.
+        cand = normalize_quote(re.sub(r"(?:,\s*)?\[?" + _TIMESTAMP_CORE + r"\]?(?:\s*[~–\-]\s*\[?" + _TIMESTAMP_CORE + r"\]?)?\s*$", "", text.strip()))
+        if len(cand) >= 6:
+            hits = [title for title in titles if normalize_quote(title).startswith(cand)]
+            if hits:
+                return max(hits, key=lambda title: len(normalize_quote(title)))
+    return None
+
+
+def _match_unique_title_prefix(text: str, titles: list[str]) -> str | None:
+    """번호 제목 줄은 8글자 이상인 유일한 앞부분만 허용한다."""
+    raw_candidate = re.sub(r"(?:,\s*)?\[?" + _TIMESTAMP_CORE + r"\]?(?:\s*[~–\-]\s*\[?" + _TIMESTAMP_CORE + r"\]?)?\s*$", "", text.strip())
+    def title_line_key(value: str) -> str:
+        value = unicodedata.normalize("NFC", value).casefold()
+        return "".join(ch for ch in value if ch.isalnum() or ch.isspace())
+    candidate = title_line_key(raw_candidate)
+    if len(raw_candidate) < 8 or not candidate:
+        return None
+    hits = [title for title in titles if _common_prefix_len(title_line_key(title), candidate) >= 8]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _item_start_before(answer: str, position: int) -> int:
+    """같은 번호 항목이 시작되는 위치를 찾는다."""
+    matches = list(_NUMBERED_ITEM_RE.finditer(answer[:position]))
+    return matches[-1].start() if matches else 0
+
+
+def _answer_timestamps(answer: str, quote: str, position: int | None = None) -> list[str]:
+    """인용 뒤 괄호 → 앞 괄호/같은 줄 앞 시각 → 같은 번호 항목 시각 줄 차례로 그 인용에 붙은 것만 읽는다."""
+    span = _quote_span(answer, quote, position)
+    if span is None:
+        return []
+    q_start, q_end = span
+    # 1) 인용 바로 뒤 괄호 인용 (제목, [시각]) 또는 같은 줄 바로 뒤 [시각]
+    suffix = _suffix_paren_citation(answer, q_end)
+    if suffix is not None:
+        times = _extract_timestamps_from_text(suffix)
+        if times:
+            return times
+    tail_start = q_end + (1 if q_end < len(answer) and answer[q_end] in _QUOTE_CLOSE_CHARS else 0)
+    tail = answer[tail_start:tail_start + 80]
+    trailing = re.match(r"(?:[ \t]*\[\d{1,2}\])*[ \t]*(\[?" + _TIMESTAMP_CORE + r"\]?(?:\s*[~–\-]\s*\[?" + _TIMESTAMP_CORE + r"\]?)?)", tail)
+    if trailing and not re.match(r"[ \t]*:[ \t]*[“\"「『]", tail[trailing.end():]):
+        times = _extract_timestamps_from_text(trailing.group(1))
+        if times:
+            return times
+    # 2) 인용 바로 앞 괄호 인용 (제목, [시각]) "말"
+    prefix = _prefix_paren_citation(answer, q_start)
+    if prefix is not None:
+        times = _extract_timestamps_from_text(prefix)
+        if times:
+            return times
+    # 2b) 같은 줄에서 인용 바로 앞에 붙은 시각 (이전 인용의 닫는 따옴표를 넘지 않는다)
+    line_start = answer.rfind("\n", 0, q_start) + 1
+    before_on_line = answer[line_start:q_start]
+    # 이전 닫는 따옴표 뒤만 봐서 앞 인용의 시각을 가져오지 않는다.
+    if before_on_line and before_on_line[-1] in '“"「『':
+        before_on_line = before_on_line[:-1]
+    last_close = max((before_on_line.rfind(ch) for ch in _QUOTE_CLOSE_CHARS), default=-1)
+    if last_close >= 0:
+        before_on_line = before_on_line[last_close + 1:]
+    times = _extract_timestamps_from_text(before_on_line)
+    if times:
+        return times
+    # 3) 같은 번호 항목(또는 앞 줄들)의 가장 가까운 시각 줄 — 다음 인용으로 넘어가지 않는다.
+    item_start = _item_start_before(answer, q_start)
+    before_lines = answer[item_start:line_start].splitlines()
+    for line in reversed(before_lines):
+        # 다른 인용이 이미 붙은 줄([시각]: "...")은 건너뛰고 멈춘다.
+        if re.search(r'[“"「『].+[”"」』]', line):
+            continue
+        found = _extract_timestamps_from_text(line)
         if found:
-            preceding=found
-            break
-    # Parenthesized video title / time is the common suffix citation shape.
-    suffix = re.search(r"[（(][^）)]{0,140}(?:,|·|—)\s*(?:\[)?(\d{1,2}:\d{2}(?::\d{2})?)(?:\])?[^）)]*[）)]", after)
-    if suffix:
-        return [suffix.group(1)]
-    if preceding:
-        return [match.group(1) or match.group(2) for match in preceding]
-    return [m.group(1) or m.group(2) for m in pattern.finditer(after[:100])]
+            return found
+    return []
 
 
-def _title_from_line(line: str, titles: list[str]) -> str | None:
-    """끝이 잘리거나 괄호 모양이 바뀐 제목도 같은 영상으로 본다."""
-    key = normalize_quote(line)
-    if len(key) < 6:
+def _cited_video_title(answer: str, quote: str, titles: list[str], subtitles: list[str] | None = None, position: int | None = None) -> str | None:
+    """인용 바로 뒤 괄호 → 바로 앞 괄호 → 같은 번호 항목의 제목 줄 차례로 가장 가까운 제목을 찾는다."""
+    span = _quote_span(answer, quote, position)
+    if span is None:
         return None
-    hits = [title for title in titles if (known := normalize_quote(title)) and len(known) >= 6 and (key in known or known in key)]
-    return max(hits, key=lambda title: len(normalize_quote(title))) if hits else None
-
-
-def _cited_video_title(answer: str, quote: str, titles: list[str], subtitles: list[str] | None = None) -> str | None:
-    """인용 가까이에 적힌 영상 제목(또는 소제목)을 찾는다."""
-    position = answer.find(quote)
-    if position < 0:
-        return None
-    before = answer[max(0, position - 300):position]
-    after = answer[position + len(quote):position + len(quote) + 220]
-    labels=titles+(subtitles or [])
-    # A title and timestamp immediately after the quote are the clearest citation.
-    citation = re.match(r"\s*[”\"」』]?\s*[（(]([^）)]{1,180})[）)]", after, flags=re.S)
-    if citation:
-        label=citation.group(1)
-        mentioned=[title for title in labels if title.casefold() in label.casefold()]
-        if mentioned:
-            return max(mentioned,key=len)
-    heading_context=answer[:position]
-    labelled=list(re.finditer(r"(?m)^[\s*-]*영상 제목\s*[:：]\s*(.+)$",heading_context))
+    q_start, q_end = span
+    sub_list = subtitles or []
+    # 1) 인용 바로 뒤 괄호 인용
+    suffix = _suffix_paren_citation(answer, q_end)
+    if suffix is not None:
+        matched = _match_title_in_text(suffix, titles, allow_truncated=True)
+        if matched:
+            return matched
+    # 2) 인용 바로 앞 괄호 인용
+    prefix = _prefix_paren_citation(answer, q_start)
+    if prefix is not None:
+        matched = _match_title_in_text(prefix, titles, allow_truncated=True)
+        if matched:
+            return matched
+    # 3) 같은 번호 항목의 영상 제목 줄 / 번호 제목 줄 (가장 가까운 것부터)
+    heading_context = answer[:q_start]
+    markers = list(_NUMBERED_ITEM_RE.finditer(heading_context))
+    labelled = list(re.finditer(r"(?m)^[\s*(•-]*영상\s*제목\s*[:：]\s*(.+?)\)?\s*$", heading_context))
     if labelled:
-        named=_title_from_line(re.sub(r"\[\d+\]\s*$","",labelled[-1].group(1).strip()),titles)
+        # 가장 가까운 '영상 제목:' 줄이 마지막 번호 제목보다 뒤이거나 같은 항목에 있을 때 먼저 쓴다.
+        label_match = labelled[-1]
+        clean_label = re.sub(r"\[\d+\]\s*$", "", label_match.group(1).strip())
+        named = _match_title_in_text(clean_label, titles, allow_truncated=True)
+        if named:
+            if not markers or label_match.start() >= markers[-1].start():
+                return named
+            # 번호 제목이 더 가까우면 번호 제목에 영상이 있을 때 그쪽을 우선한다.
+            closer_title = None
+            for marker in reversed(markers):
+                if marker.start() < label_match.start():
+                    break
+                heading = heading_context[marker.end():min(len(heading_context), marker.end() + 240)].split("\n", 1)[0]
+                clean_heading = re.sub(r"\[\d+\]\s*$", "", heading)
+                closer_title = _match_title_in_text(clean_heading, titles, prefer_last=True) or _match_unique_title_prefix(clean_heading, titles)
+                if closer_title:
+                    return closer_title
+            return named
+    for index in range(len(markers) - 1, -1, -1):
+        marker = markers[index]
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(heading_context)
+        heading = heading_context[marker.end():min(end, marker.end() + 240)].split("\n", 1)[0]
+        clean_heading = re.sub(r"\[\d+\]\s*$", "", heading)
+        named = _match_title_in_text(clean_heading, titles, prefer_last=True) or _match_unique_title_prefix(clean_heading, titles)
         if named:
             return named
-    markers=list(re.finditer(r"(?<!\d)\d{1,2}[.)]\s*(?:영상:\s*)?",heading_context))
-    for index in range(len(markers)-1,-1,-1):
-        marker=markers[index]
-        end=markers[index+1].start() if index+1<len(markers) else min(len(answer),marker.end()+240)
-        heading=answer[marker.end():min(end,marker.end()+240)]
-        named=_title_from_line(re.sub(r"\[\d+\]\s*$","",heading.split("\n",1)[0]),titles)
-        if named:
-            return named
-        mentioned=[title for title in labels if title.casefold() in heading.casefold()]
-        if mentioned:
-            return max(mentioned,key=len)
-        ranked=sorted(((difflib.SequenceMatcher(None,normalize_quote(heading),normalize_quote(title)).ratio(),title) for title in labels),reverse=True)
-        if ranked and ranked[0][0]>=.70:
-            return ranked[0][1]
-    mentioned=[title for title in titles if title.casefold() in answer.casefold()]
-    if len(mentioned)==1:
-        return mentioned[0]
-    local_mentions=[label for label in labels if label.casefold() in before.casefold()]
-    return max(local_mentions,key=len) if local_mentions and not mentioned else None
+    # 번호 항목이 없는 짧은 답에서는 '제목' 영상 대본 같은 앞문장이나 '영상: ...' 표기를 본다.
+    if not markers:
+        matched = _match_title_in_text(heading_context[max(0, q_start - 300):q_start], titles, prefer_last=True)
+        if matched:
+            return matched
+    # 제목이 끝내 없으면 같은 차례로 소제목을 본다.
+    if suffix is not None:
+        matched = _match_title_in_text(suffix, sub_list)
+        if matched:
+            return matched
+    if prefix is not None:
+        matched = _match_title_in_text(prefix, sub_list)
+        if matched:
+            return matched
+    video_lines = list(re.finditer(r"영상:\s*([^\n“\"「『]+)", heading_context[max(0, q_start - 300):q_start]))
+    if video_lines:
+        matched = _match_title_in_text(video_lines[-1].group(1), titles) or _match_title_in_text(video_lines[-1].group(1), sub_list)
+        if matched:
+            return matched
+    return None
+
+
+def _parse_time_range(value: str) -> tuple[int, int] | None:
+    stripped = value.strip()
+    match = _RANGE_RE.fullmatch(stripped)
+    if match:
+        a, b = _timestamp_seconds(match.group(1)), _timestamp_seconds(match.group(2))
+        return (min(a, b), max(a, b))
+    if re.fullmatch(_TIMESTAMP_CORE, stripped):
+        sec = _timestamp_seconds(stripped)
+        return (sec, sec)
+    return None
 
 
 def _time_matches(cited: list[str], actual: str | None, heading: str | None, segments: list[dict]) -> str:
-    """그 말이 든 구간(앞뒤 30초)이나 그 구간의 소제목 시각을 대면 맞음."""
+    """그 말이 든 구간(앞뒤 30초)이나 그 구간의 소제목 시각을 대면 맞음. 구간 표기도 허용한다."""
     if not cited or not actual:
         return "모름"
     start = _timestamp_seconds(actual)
     end = min((_timestamp_seconds(seg["time"]) for seg in segments if seg.get("time") and _timestamp_seconds(seg["time"]) > start), default=start + 90)
-    given = [_timestamp_seconds(value) for value in cited]
-    if any(start - 30 <= value < end + 30 for value in given) or (heading and _timestamp_seconds(heading) in given):
-        return "맞음"
+    heading_sec = _timestamp_seconds(heading) if heading else None
+    for value in cited:
+        parsed = _parse_time_range(value)
+        if not parsed:
+            continue
+        c_start, c_end = parsed
+        if c_start - 30 <= end and start - 30 <= c_end:
+            return "맞음"
+        if heading_sec is not None and c_start <= heading_sec <= c_end:
+            return "맞음"
     return "틀림"
 
 
@@ -579,7 +806,7 @@ def transcript_quote_checks(answer: str, videos: list[dict], bundle_dir: Path | 
     for title,vid,url,segments in sources:
         chars=[]; times=[]; subtitles=[]
         for seg in segments:
-            raw=seg["text"]
+            raw=unicodedata.normalize("NFC", seg["text"])
             for ch in raw:
                 normalized=normalize_quote(ch)
                 if not normalized: continue
@@ -587,17 +814,23 @@ def transcript_quote_checks(answer: str, videos: list[dict], bundle_dir: Path | 
                     chars.append(item); times.append(seg.get("time")); subtitles.append(seg.get("subtitle"))
         indexed.append((title,vid,url,"".join(chars),times,subtitles,segments))
     results=[]
+    all_titles=list(dict.fromkeys(row[0] for row in sources))
+    all_subtitles=list(dict.fromkeys(seg.get("subtitle") for row in sources for seg in row[3] if seg.get("subtitle")))
     # 낱말 하나나 영상 제목에 친 따옴표는 대본에서 옮긴 말이 아니다.
     title_keys={normalize_quote(row[0]) for row in sources}
     # 짧아도 문장으로 끝나면(마침표 따위) 옮긴 말로 본다.
     quotes=[q for q in quotes if (len(normalize_quote(q))>=10 or re.search(r'[.?!]\s*$',q)) and not any(normalize_quote(q) in key for key in title_keys)]
+    search_from=0
     for quote in quotes:
         fragments = _quote_fragments(quote); needles = [normalize_quote(part) for part in fragments]
         match=None; best=(0,None,None)
-        cited_times=_answer_timestamps(answer,quote)
-        quote_position=answer.find(quote)
-        context=answer[max(0,quote_position-2400):quote_position+len(quote)+220]
-        cited_title=_cited_video_title(answer,quote,list(dict.fromkeys(row[0] for row in sources)),list(dict.fromkeys(seg.get("subtitle") for row in sources for seg in row[3] if seg.get("subtitle"))))
+        quote_position=answer.find(quote,search_from)
+        if quote_position<0:
+            quote_position=answer.find(quote)
+        if quote_position>=0:
+            search_from=quote_position+len(quote)
+        cited_times=_answer_timestamps(answer,quote,position=quote_position)
+        cited_title=_cited_video_title(answer,quote,all_titles,all_subtitles,position=quote_position)
         for title,vid,url,joined,times,subtitles,segments in indexed:
             found=bool(needles) and all(needle in joined for needle in needles)
             if found:
@@ -605,8 +838,9 @@ def transcript_quote_checks(answer: str, videos: list[dict], bundle_dir: Path | 
                 tm=times[pos] if pos < len(times) else None
                 subtitle=subtitles[pos] if pos < len(subtitles) else None
                 segment=next((seg for seg in segments if seg.get("time")==tm and seg.get("subtitle")==subtitle),{})
-                title_key=title.casefold(); cited_key=(cited_title or "").casefold()
-                video_match="모름" if not cited_title else "맞음" if cited_key in title_key or title_key in cited_key else "소제목" if subtitle and cited_key==subtitle.casefold() else "틀림"
+                title_key=unicodedata.normalize("NFC",title).casefold(); cited_key=unicodedata.normalize("NFC",cited_title or "").casefold()
+                sub_key=unicodedata.normalize("NFC",subtitle or "").casefold()
+                video_match="모름" if not cited_title else "맞음" if cited_key in title_key or title_key in cited_key else "소제목" if subtitle and cited_key==sub_key else "틀림"
                 time_match=_time_matches(cited_times,tm,segment.get("subtitle_time"),segments)
                 match={"quote":quote,"status":"있음","similarity":1.0,"video_match":video_match,"cited_video_title":cited_title,"timestamp_match":time_match,
                     "answer_timestamps":cited_times,"answer_timestamp":cited_times,"video_title":title,"subtitle":subtitle,"video_id":vid,"timestamp":tm,"youtube_url":url}
@@ -629,8 +863,9 @@ def transcript_quote_checks(answer: str, videos: list[dict], bundle_dir: Path | 
             segments=row[6] if row else []
             tm=row[4][pos] if row and pos<len(row[4]) else None
             sub=row[5][pos] if row and pos<len(row[5]) else None
-            title_key=title.casefold(); cited_key=(cited_title or "").casefold()
-            video_match="모름" if not cited_title else "맞음" if cited_key in title_key or title_key in cited_key else "소제목" if sub and cited_key==sub.casefold() else "틀림"
+            title_key=unicodedata.normalize("NFC",title).casefold(); cited_key=unicodedata.normalize("NFC",cited_title or "").casefold()
+            sub_key=unicodedata.normalize("NFC",sub or "").casefold()
+            video_match="모름" if not cited_title else "맞음" if cited_key in title_key or title_key in cited_key else "소제목" if sub and cited_key==sub_key else "틀림"
             match={"quote":quote,"status":"비슷함","similarity":round(best[0],3),"video_match":video_match,"cited_video_title":cited_title,
                     "timestamp_match":_time_matches(cited_times,tm,next((seg.get("subtitle_time") for seg in segments if seg.get("time")==tm and seg.get("subtitle")==sub),None),segments),
                     "answer_timestamps":cited_times,"answer_timestamp":cited_times,"video_title":title,"subtitle":sub,"video_id":vid,"timestamp":tm,"youtube_url":url,
@@ -769,11 +1004,14 @@ def cmd_status(name: str) -> int:
         if not record or record["hash"] != digest or record["delete_names"]:
             new.append(path.name)
     total = item.get("total_count")
+    hidden = int(item.get("hidden_count", 0) or 0)
     count_text = f"목록 화면 {total}편 · 읽음 {len(videos)}편" if total is not None else f"목록 {len(videos)}편"
-    missing = max(0, int(total) - len(videos)) if total is not None else 0
+    missing = max(0, int(total) - hidden - len(videos)) if total is not None else 0
     uploaded = sum(1 for path in merged if (record := _upload_record(uploads.get(path.name), path.name))
                    and record["hash"] == hashlib.sha256(path.read_bytes()).hexdigest() and not record["delete_names"])
     print(f"{count_text} · 대본 있음 {have}편 · 자막 없음/실패 {len(failed)}편 · 노트북에 올림 {uploaded}개 · 새로 바뀐 묶음 {len(new)}개")
+    if hidden:
+        print(f"숨겨진 영상 {hidden}편(삭제·비공개)")
     if missing:
         print(f"목록에서 읽지 못함 {missing}편 · 원인 확인 필요")
     for key, reason in failed.items():

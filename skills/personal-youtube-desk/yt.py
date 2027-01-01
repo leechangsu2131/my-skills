@@ -544,9 +544,14 @@ def cmd_new(query: str, top: int = 10) -> int:
         links, texts = read_page(f"https://www.youtube.com/playlist?list={entry['id']}")
         videos = rows_from(links, texts)
         total_count = page_reader.playlist_total(texts)
+        hidden_count = page_reader.playlist_hidden(texts)
+        if total_count is not None and len(videos) < max(0, total_count-hidden_count):
+            retry_links, retry_texts = read_page(f"https://www.youtube.com/playlist?list={entry['id']}")
+            by_id = {v.get("id"): v for v in rows_from(retry_links, retry_texts) + videos if v.get("id")}
+            videos, hidden_count = list(by_id.values()), max(hidden_count, page_reader.playlist_hidden(retry_texts))
         sort_label = playlist_sort_label(texts)
         cache["playlists"] = playlists
-        cache.setdefault("lists", {})[entry["name"]] = {"id": entry["id"], "read_at": datetime.now(timezone.utc).isoformat(), "total_count": total_count, "videos": videos}
+        cache.setdefault("lists", {})[entry["name"]] = {"id": entry["id"], "read_at": datetime.now(timezone.utc).isoformat(), "total_count": total_count, "hidden_count": hidden_count, "videos": videos}
         write_list_cache(cache)
     except Exception as exc:
         print(f"새 영상 목록 읽기 실패: {exc}")
@@ -577,8 +582,8 @@ def cmd_new(query: str, top: int = 10) -> int:
     vault_count = len({v.get("id") for v in ordered if v.get("id")} & vault_ids_cache) if vault_ids_cache is not None else 0
     new_videos = [v for v in checked if vault_ids_cache is None or v.get("id") not in vault_ids_cache]
     print(heading)
-    if total_count is not None:
-        print(f"목록 편수: 화면 {total_count}편 · 읽음 {len(videos)}편" + (" · 모자람" if len(videos) < total_count else ""))
+    if total_count is not None: print(f"목록 편수: 화면 {total_count}편 · 읽음 {len(videos)}편" + (f" · 목록에서 읽지 못함 {max(0, total_count-hidden_count-len(videos))}편" if total_count-hidden_count>len(videos) else ""))
+    if hidden_count: print(f"숨겨진 영상 {hidden_count}편(삭제·비공개)")
     print(f"점검함 {len(ordered) - len(checked)} · 볼트에 정리됨 {vault_count}{vault_note}")
     print(f"재생목록: {entry['name']} | 새 영상 {len(new_videos)}편")
     print("차례\tid\t제목\t채널\t길이")

@@ -7,6 +7,10 @@ import re
 import subprocess
 import sys
 import time
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 import shlex
 from datetime import datetime, timezone
 from pathlib import Path
@@ -250,20 +254,53 @@ def _direct_action(command: str, cwd: object) -> str | None:
 
 
 def _action_alert(session_id: str, action: str, state_dir: Path) -> str:
+    return _locked_session(session_id, state_dir, _action_alert_locked, action)
+
+
+def _locked_session(session_id: str, state_dir: Path, callback, *args):
+    state_dir.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:120] or "unknown"
+    lock_path = state_dir / (safe + ".lock")
+    with lock_path.open("a+b") as lock:
+        if lock.tell() == 0:
+            lock.write(b"0"); lock.flush()
+        end = time.monotonic() + 0.5
+        while True:
+            try:
+                lock.seek(0)
+                if msvcrt:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= end:
+                    return ""
+                time.sleep(0.005 + (time.monotonic() % 0.02))
+        try:
+            return callback(session_id, state_dir, *args)
+        except OSError:
+            return ""
+        finally:
+            lock.seek(0)
+            if msvcrt:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _action_alert_locked(session_id: str, state_dir: Path, action: str) -> str:
     state_dir.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:120] or "unknown"
     target = state_dir / (safe + ".json")
-    try:
-        state = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {"lines": 0, "next": 21, "files": {}}
+    state = _read_state(target)
     counts = state.setdefault("direct_actions", {})
     count = int(counts.get(action, 0)) + 1
     counts[action] = count
     try:
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, target)
+        _atomic_json(target, state)
     except OSError:
         return ""
     if action == "test" and (count - 1) % DIRECT_ACTION_INTERVAL:
@@ -275,6 +312,50 @@ def _action_alert(session_id: str, action: str, state_dir: Path) -> str:
         context = ("총괄이 직접 브라우저·e2e 시험을 실행했습니다.\n"
                    "시험은 `delegate.py run --engine agy` 또는 `delegate.py run --engine codex`로 맡기세요. 맡긴 일이 끊겼으면 이어받지 말고 다른 작업자에게 맡기세요.")
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}, ensure_ascii=False)
+
+
+def _read_state(target: Path) -> dict:
+    end = time.monotonic() + 0.5
+    while True:
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {"lines": 0, "next": 21, "files": {}}
+        except ValueError:
+            if time.monotonic() >= end:
+                broken = target.with_name(target.name + ".broken-" + time.strftime("%Y%m%d-%H%M%S"))
+                os.replace(target, broken)
+                return {"lines": 0, "next": 21, "files": {}}
+            time.sleep(0.005 + (time.monotonic() % 0.02))
+            continue
+        except OSError:
+            if time.monotonic() >= end:
+                raise OSError("session state unavailable")
+            time.sleep(0.005 + (time.monotonic() % 0.02))
+            continue
+        if isinstance(data, dict):
+            return data
+        broken = target.with_name(target.name + ".broken-" + time.strftime("%Y%m%d-%H%M%S"))
+        os.replace(target, broken)
+        return {"lines": 0, "next": 21, "files": {}}
+
+
+def _atomic_json(target: Path, data: dict) -> None:
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(data, ensure_ascii=False))
+        end = time.monotonic() + 0.5
+        while True:
+            try:
+                os.replace(tmp, target); return
+            except PermissionError:
+                if time.monotonic() >= end: raise
+                time.sleep(0.005 + (time.monotonic() % 0.02))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _changed_files(repo: Path) -> dict[str, tuple[Path, int]]:
@@ -425,20 +506,25 @@ def _increment(input_obj: dict, state: dict | None = None, now: float | None = N
 
 def _update(session_id: str, amount: int, files: list[str], state_dir: Path, now: float | None = None,
             file_state: dict | None = None) -> tuple[int, bool]:
+    result = _locked_session(session_id, state_dir, _update_locked, amount, files, now, file_state)
+    return result if isinstance(result, tuple) else (0, False)
+
+
+def _update_locked(session_id: str, state_dir: Path, amount: int, files: list[str], now: float | None = None,
+                   file_state: dict | None = None) -> tuple[int, bool]:
     state_dir.mkdir(parents=True, exist_ok=True)
     now = time.time() if now is None else now
-    for old in state_dir.glob("*.json"):
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:120] or "unknown"
+    for old in [*state_dir.glob("*.json"), *state_dir.glob("*.json.broken-*"), *state_dir.glob("*.lock")]:
+        if old.name == safe + ".lock":
+            continue
         try:
             if now - old.stat().st_mtime > 7 * 86400:
                 old.unlink()
         except OSError:
             pass
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:120] or "unknown"
     target = state_dir / (safe + ".json")
-    try:
-        state = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {"lines": 0, "next": 21, "files": {}}
+    state = _read_state(target)
     if not isinstance(state.get("files"), dict):
         state["files"] = {}
     total = int(state.get("lines", 0)) + amount
@@ -449,12 +535,27 @@ def _update(session_id: str, amount: int, files: list[str], state_dir: Path, now
         next_at = 121 if next_at <= 21 else next_at + 100
     if isinstance(file_state, dict):
         state["files"].update(file_state)
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"lines": total, "next": next_at, "files": state["files"], "names": names,
-                               "direct_actions": state.get("direct_actions", {}),
-                               "updated": datetime.fromtimestamp(now, timezone.utc).isoformat()}, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, target)
+    _atomic_json(target, {"lines": total, "next": next_at, "files": state["files"], "names": names,
+                          "direct_actions": state.get("direct_actions", {}),
+                          "updated": datetime.fromtimestamp(now, timezone.utc).isoformat()})
     return total, alert
+
+
+def _process_hook(session_id: str, state_dir: Path, obj: dict, action: str | None) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:120] or "unknown"
+    state = _read_state(state_dir / (safe + ".json"))
+    count, files = _increment(obj, state)
+    total, alert = _update_locked(session_id, state_dir, count, files, file_state=state.get("files", {}))
+    action_output = _action_alert_locked(session_id, state_dir, action) if action else ""
+    if not alert:
+        return action_output
+    context = (f"이 대화에서 총괄이 코드를 {total}줄 직접 고쳤습니다.\n"
+               "여기서 멈추고 남은 일은 `delegate.py run --full --write --prompt-file` 로 시험·올리기·기록까지 맡기세요.\n"
+               "선생님이 직접 하라고 하셨거나 맡긴 쪽이 같은 데서 두 번 막혔으면 그대로 진행하세요.")
+    if action_output:
+        action_context = json.loads(action_output)["hookSpecificOutput"]["additionalContext"]
+        context = action_context + "\n" + context
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}, ensure_ascii=False)
 
 
 def main(raw: str | None = None, state_dir: Path | None = None) -> str:
@@ -474,23 +575,7 @@ def main(raw: str | None = None, state_dir: Path | None = None) -> str:
         action = None
         if isinstance(command, str):
             action = _direct_action(command, obj.get("cwd"))
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", sid)[:120] or "unknown"
-        try:
-            state = json.loads((target / (safe + ".json")).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            state = {"lines": 0, "next": 21, "files": {}}
-        count, files = _increment(obj, state)
-        total, alert = _update(sid, count, files, target, file_state=state.get("files", {}))
-        action_output = _action_alert(sid, action, target) if action else ""
-        if not alert:
-            return action_output
-        context = (f"이 대화에서 총괄이 코드를 {total}줄 직접 고쳤습니다.\n"
-                   "여기서 멈추고 남은 일은 `delegate.py run --full --write --prompt-file` 로 시험·올리기·기록까지 맡기세요.\n"
-                   "선생님이 직접 하라고 하셨거나 맡긴 쪽이 같은 데서 두 번 막혔으면 그대로 진행하세요.")
-        if action_output:
-            action_context = json.loads(action_output)["hookSpecificOutput"]["additionalContext"]
-            context = action_context + "\n" + context
-        return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}, ensure_ascii=False)
+        return _locked_session(sid, target, _process_hook, obj, action)
     except Exception:
         return ""
 

@@ -1,5 +1,6 @@
 """중앙 .env 가 옛 모양으로 돌아간 것 찾기 — 가짜 파일로만."""
 import os
+import json
 import sys
 from pathlib import Path
 
@@ -61,3 +62,18 @@ def test_copies_are_limited_and_keep_bytes(box, monkeypatch):
     for i in range(6):
         put(f"A={i}\n")
     assert len(W.copies(env)) == 3 and W.copies(env)[-1].read_bytes() == env.read_bytes()
+
+
+def test_broken_state_is_preserved_and_compared_with_previous_backup(box, monkeypatch):
+    env, st, _told, put, _look = box
+    put(NEW)
+    st.write_text("{half", encoding="utf-8")
+    env.write_text(OLD, encoding="utf-8")
+    clock = [0.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(W.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 0.3)))
+    result = W.watch(env, st, now=1_700_001_000)
+    assert result["lost"]
+    broken = list(st.parent.glob("state.json.broken-*"))
+    assert len(broken) == 1 and broken[0].read_text(encoding="utf-8") == "{half"
+    assert json.loads(st.read_text(encoding="utf-8"))["problem"] == result

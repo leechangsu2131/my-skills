@@ -126,6 +126,24 @@ class DirectWorkHookTests(unittest.TestCase):
         saved = json.loads((state_dir / "alert.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["lines"], 23)
 
+    def test_state_reader_retries_permission_errors_and_keeps_saved_data(self):
+        target = self.root / "state.json"
+        target.write_text('{"lines": 9, "files": {}}', encoding="utf-8")
+        original = Path.read_text
+        calls = {"n": 0}
+
+        def read(path, *args, **kwargs):
+            if path == target and calls["n"] < 2:
+                calls["n"] += 1
+                raise PermissionError("brief lock")
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read), patch.object(hook.time, "sleep", lambda _: None):
+            state = hook._read_state(target)
+        self.assertEqual(state["lines"], 9)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8"))["lines"], 9)
+
     def test_commit_resets_baseline_for_first_followup_edit(self):
         state_dir = Path(self.temp.name) / "commit-state"
         command = "cat > committed.py <<'E'\nfirst\nsecond\nthird\nfourth\nE"

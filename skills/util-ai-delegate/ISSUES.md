@@ -15,6 +15,13 @@
 - → 노하우: docs/knowhow/shared-state-files.md, SKILL.md '고칠 때'
 - **관련 파일**: `delegate.py`, `test_delegate.py`.
 
+### ISSUE-130: 세션별 훅·교사 확인 결과가 겹쳐 저장되며 이전 기록을 잃음 (2027-01-02)
+- **종류**: 동시 실행
+- **상태**: 🟢 고침 — 훅은 세션 잠금(0.5초) 안에서 읽고 고쳐 원자 저장하며 실패 때 조용히 건너뜀. 오래된 JSON·잠금·깨진 사본을 정리. 교사 확인 결과는 3초 잠금과 원자 저장, 실패해도 Runner가 멈추지 않음.
+- **시험**: 지정 시험 묶음에서 `test_direct_work_hook.py`와 `skills/util-chrome-profiles/test_teacher_check.py` 통과. HEAD 원본으로 새 회귀 항목 3개(출결·환경 감시·훅)를 확인해 3/3 실패. 잠금·원자 저장 실패를 삼켜 Runner/훅 실행을 멈추지 않음.
+- **남은 것**: 별도 네 프로세스 경합 시험은 direct_work_hook·teacher_check에는 돌리지 않음.
+- → 노하우: `docs/knowhow/shared-state-files.md`
+
 ### ISSUE-127: 로그인된 코덱스 4개가 '로그인 안 됨'으로 남아 기간이 안 시작됨 (2027-01-02, 교사 "갱신시점을 지금부터한달이 되도록")
 - **종류**: 계정 상태 표시
 - **상태**: 🟢 고침(1-2) — 2-1(월) 07:00 예약 뒤 `start.log` 에서 이 네 계정이 시작됐는지 확인

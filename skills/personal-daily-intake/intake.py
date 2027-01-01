@@ -888,10 +888,18 @@ def gemini_answer(f: Path, prompt: str, cli=None, web=None) -> str:
         return web(prompt.replace("파일 @{file} 은", "맨 아래 [글] 은") + "\n\n[글]\n" + f.read_text(encoding="utf-8"))
 
 
+def local_day(stamp: str) -> str:
+    """내보낸 시각 → 이 PC 의 날짜(북마클릿은 UTC 를 적음 — 한국 아침 9시 전이면 하루 앞, ISSUE-017). 못 읽으면 빈 글."""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone().date().isoformat()
+    except ValueError:
+        return ""
+
+
 def convert(src: Path, inbox: Path, archive: Path, ask=None) -> Path:
     """지난 Gemini 대화 json 을 제미나이 스킬과 같은 지침으로 다시 정리해 inbox 에 md 로. ask(파일, 지침) → 답."""
     data = json.loads(src.read_text(encoding="utf-8"))
-    exported = (data.get("exported") or "")[:10] or date.today().isoformat()
+    exported = local_day(data.get("exported") or "") or date.today().isoformat()
     body = archive / "convert" / (src.stem + ".md")
     body.parent.mkdir(parents=True, exist_ok=True)
     body.write_text(conversation_text(data), encoding="utf-8")

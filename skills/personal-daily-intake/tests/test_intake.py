@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -700,3 +701,22 @@ def test_gemini_rereads_chats_that_failed_even_below_read_ones(monkeypatch):
     known = {"_retry": ["z", "gone"]}
     out = g.fresh_chats([("a", "새"), ("z", "밀린 것")], lambda c: [c + " 말"], known, log=lambda m: None)
     assert [c["id"] for c in out] == ["a", "z"] and known["_retry"] == ["gone"]
+
+
+def test_convert_uses_local_day_of_bookmarklet_export(tmp_path, monkeypatch):
+    """북마클릿은 UTC 시각을 적어, 한국에서 아침 9시 전에 내보내면 하루 앞 날짜가 됐다 (ISSUE-017)."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("시험에서 시간대를 바꿀 수 없는 OS")
+    src = tmp_path / "gemini-2027-01-01-a.json"
+    src.write_text(json.dumps({"exported": "2026-12-31T23:30:00.000Z", "turns": [{"user": "아침에 말함"}]}), encoding="utf-8")
+    md = "---\ndate: 2027-01-01\n---\n## 조각\n### [생각] 가\n- 내용: 나\n"
+    prompts = []
+    try:
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "Asia/Seoul")
+            time.tzset()
+            intake.convert(src, tmp_path / "inbox", tmp_path / "gemini", ask=lambda f, p: prompts.append(p) or md)
+            assert "2027-01-01 로 두고" in prompts[0]
+            assert intake.local_day("2026-12-24") == "2026-12-24" and intake.local_day("") == ""
+    finally:
+        time.tzset()

@@ -293,6 +293,19 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T308 | **영상 정리 두 번째 확인**: 챗GPT 가 근거 앞뒤 600자만 보고 `근거가 모자람`·`틀림` 이라 한 항목을 대본 전체로 다시 묻기, 챗GPT 확인 안내면 바로 멈추기, 한도로 못 받은 영상 다시 받기 | `skills/personal-youtube-desk/cards.py`·`tests/test_cards.py`, `SKILL.md`, `ISSUES.md`(ISSUE-006) | 가짜 자료 시험: 새 근거 말이 대본에 있을 때만 `맞음` 으로 바뀜, 안내 글이면 한 번 만에 멈춤, 끊겨도 이어짐, 이미 받은 판정은 안 지워짐 | R · 완료(2027-01-02 합침 — PR #368, 변형 0/12·안 바꾼 6/6 통과) |
 | T312 | **볼트 주간 점검 자동화**: 매주 일요일 밤 `daily/주간/YYYY-Www.md` 한 장을 만들어 임시 `git worktree` 로 `origin/main` 에 올리는 `vault_weekly.py` 작성 (점검은 프로그램, 1~3번만 Gemini + 근거 링크 검증) | 새 `skills/personal-obsidansystem-main/vault_weekly.py`·`tests/test_vault_weekly.py`, `SKILL.md`·`ISSUES.md`, `docs/intents/vault-weekly.md`, `docs/TASKS.md` | 가짜 볼트 시험(링크·주간 비교·첫 주·일기 없음·해 바뀜 `2026-W53`·늦게 돈 때·AI 실패·환각 제거·기존 파일 보존·worktree·예약 XML) 통과, 진짜 볼트 `--dry-run` 대조 | P · 완료(2027-01-02 합침 — PR #380, 검토 수정 반영) |
 
+## R-2. 2027-01-02 채움 — 크롬 프로필 매니저 신고·실패 기록
+
+> 까닭: 교사 2027-01-02 「크롬프로필 이슈종합 해결 개선 발전 클로드웹 적절히 위임시켜서」. 12-28 뒤의 신고와 실패 기록에서 골랐다. 사실·할 것·합격 기준은 [지시서](plans/chrome-manager-0102/README.md) 의 그 번호 절.
+
+| 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
+|---|---|---|---|---|
+| T313 | **웹 읽기 허용 창 누르기**: 「이 웹사이트에서 항상 허용」 창에서 두 시간 멈춘 것, 권한 요청이 아닌데 센 것 빼기 (ISSUE-298) | `skills/util-chrome-profiles/` `chrome_profiles.py`(`try_allow` 둘레)·`stuck_watch.py`·시험·`ISSUES.md` | 지시서 T313 절 | R · 완료(2027-01-02 합침 — PR #390) |
+| T314 | **클로드 웹에 묻는 도구 고침**: 늘 최대로 생각함, 중간 글을 답으로 저장, 프로젝트 밖에서 엶 (ISSUE-288·294) | `skills/util-chrome-profiles/` `claude_web.py`·시험·`ISSUES.md`, `chrome_profiles.py` 294 한 자리 | 지시서 T314 절 | R · 완료(2027-01-02 합침 — PR #389) |
+| T315 | **끝난 대화는 그대로 열기 · 세로줄에서 일 멈추기** (ISSUE-299) | `skills/util-chrome-profiles/` `chrome_profiles.py`·`side_bar.py`·`done_elsewhere.py`·시험·문서 | 지시서 T315 절 | R · 완료(2027-01-02 합침 — PR #391) |
+| T316 | **맡긴 일 어디까지 · 마무리 안 된 것 보기**: PR #343 이어받기 (작업반장 ISSUE-078) | `skills/util-worker-foreman/`, `tools/claim_task.py`·시험 | 지시서 T316 절 | R · 열림 |
+| T317 | **이어서가 말없이 기다림 · 명령 묶음 마지막 줄과 결과 보내기** (ISSUE-300·301) | `skills/util-chrome-profiles/` | 지시서 T317 절 | P · 열림(이 PC 코덱스) |
+| T318 | **확인 안 된 고침 54개 정리** | `skills/util-chrome-profiles/` `ISSUES.md` | 지시서 T318 절 | P · 대기(T313~T317 합친 뒤) |
+
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 
 | 번호 | 할 일 | 등급 |

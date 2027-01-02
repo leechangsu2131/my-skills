@@ -50,6 +50,9 @@ class FakeScreen:
     def composer(self, hwnd):
         return None if self.login else self.box
 
+    def current_model(self, hwnd):
+        return self.model
+
     def choose_max(self, hwnd):
         if self.can_select_max and "최대" not in self.model:
             self.model = "모델: Sonnet · 노력: 최대"
@@ -73,7 +76,8 @@ class FakeScreen:
     def read_retry(self, hwnd, kinds=None):
         return self.controls_before
 
-    def click_send(self, hwnd):
+    def click_send(self, hwnd, on_press=lambda: None):
+        on_press()
         self.sent += 1
         if self.login_after_send:
             self.login = True
@@ -91,6 +95,109 @@ class FakeScreen:
 
     def close(self, hwnd):
         self.closed.append(hwnd)
+
+
+PROJECT_ID = "12345678-1234-1234-1234-123456789abc"
+PROJECT_URL = "https://claude.ai/project/" + PROJECT_ID
+
+
+class TimelineScreen(FakeScreen):
+    """보낸 뒤 흐른 시간에 따라 글과 멈춤 단추가 바뀐다. (초, 글, 단추) — 초가 None 이면 끝까지."""
+
+    def __init__(self, steps):
+        super().__init__()
+        self.steps = steps
+        self.began = None
+
+    def response(self, hwnd, before, prompt):
+        if self.began is None:
+            self.began = self.clock.now
+        elapsed = self.clock.now - self.began
+        for seconds, text, busy in self.steps:
+            if seconds is None or elapsed < seconds:
+                return text, [], busy
+            elapsed -= seconds
+
+
+class Node:
+    def __init__(self, name="", kind="GroupControl", children=(), offscreen=False):
+        self.Name, self.ControlTypeName, self.IsOffscreen = name, kind, offscreen
+        self.children = list(children)
+
+    def GetChildren(self):
+        return self.children
+
+
+class StreamingScreen(FakeScreen):
+    """답 읽기는 진짜 Native 코드를 쓰고 화면 나무만 가짜. until 초 뒤 스트리밍 표시가 사라지고 글이 바뀐다."""
+
+    response = cw.Native.response
+    message_articles = cw.Native.message_articles
+
+    def __init__(self, name="현재 스트리밍 중인 메시지", *, offscreen=False, until=None):
+        super().__init__()
+        self.streaming_name, self.offscreen, self.until = name, offscreen, until
+        self.began = self.clock = None
+        self.auto = SimpleNamespace(ControlFromHandle=lambda hwnd: self.tree())
+
+    def done(self):
+        if self.until is None:
+            return False
+        self.began = self.clock.now if self.began is None else self.began
+        return self.clock.now - self.began >= self.until
+
+    def tree(self):
+        done = self.done()
+        text = Node("최종 보고" if done else "중간 글", "TextControl")
+        nodes = [Node("2개 메시지 중 2번째", children=[text])]
+        if self.streaming_name and not done:
+            nodes.append(Node(self.streaming_name, offscreen=self.offscreen))
+        return Node(children=nodes)
+
+    def read_retry(self, hwnd, kinds=None):
+        return []
+
+
+class NameTimeline(StreamingScreen):
+    """흐른 시간에 따라 (초, 글, 스트리밍 이름, 멈춤 단추). 초가 None 이면 끝까지."""
+
+    def __init__(self, steps):
+        super().__init__()
+        self.steps = steps
+
+    def step(self):
+        self.began = self.clock.now if self.began is None else self.began
+        elapsed = self.clock.now - self.began
+        for seconds, text, name, stop in self.steps:
+            if seconds is None or elapsed < seconds:
+                return text, name, stop
+            elapsed -= seconds
+
+    def tree(self):
+        text, name, _ = self.step()
+        nodes = [Node("2개 메시지 중 2번째", children=[Node(text, "TextControl")])]
+        if name:
+            nodes.append(Node(self.streaming_name))
+        return Node(children=nodes)
+
+    def read_retry(self, hwnd, kinds=None):
+        return [Node("응답 중지", "ButtonControl")] if self.step()[2] else []
+
+
+class ProjectScreen(FakeScreen):
+    """프로젝트 화면을 여는 창. shown 은 실제로 뜨는 주소, chat_delay 는 보낸 뒤 주소가 바뀌기까지 읽는 횟수."""
+
+    def __init__(self, shown=PROJECT_URL, chat_delay=0):
+        super().__init__()
+        self.url = shown
+        self.start = shown
+        self.chat_delay = chat_delay
+
+    def page_url(self, hwnd):
+        if self.sent and self.chat_delay > 0:
+            self.chat_delay -= 1
+            return self.start
+        return self.url
 
 
 class Clock:
@@ -241,23 +348,234 @@ class ClaudeWebTests(unittest.TestCase):
         self.assertIn("질문은 이미 갔습니다. 다시 보내지 마세요.", result)
         self.assertEqual(screen.sent, 1)
 
-    def run_fake(self, screen, *, trial=False, timeout=20):
+    def run_fake(self, screen, *, trial=False, timeout=300, **kwargs):
         clock = Clock()
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(cw.time, "monotonic", clock.monotonic), \
                 patch.object(cw.time, "sleep", clock.sleep), \
                 patch.object(cw.web_stop, "blocked", return_value=None), \
                 patch.object(cw.web_stop, "repeat_blocked", return_value=False), \
-                patch.object(cw.web_stop, "record_failed"), \
+                patch.object(cw.web_stop, "record_failed") as self.failed, \
                 patch.object(cw.web_stop, "record_success"), \
                 patch.object(cw.web_stop, "human_check", return_value=datetime(2027, 1, 3, 14, 24, tzinfo=ZoneInfo("Asia/Seoul"))), \
                 patch.object(cw.web_stop, "account_stop", return_value=datetime(2027, 1, 3, 14, 24, tzinfo=ZoneInfo("Asia/Seoul"))):
             out = str(Path(tmp) / "answer.md")
             try:
-                result = cw.run_ask("Profile 1", "두 줄\n질문입니다", out, timeout=timeout, trial=trial, native=screen)
+                result = cw.run_ask("Profile 1", "두 줄\n질문입니다", out, timeout=timeout, trial=trial, native=screen, **kwargs)
                 return result, Path(out).read_text(encoding="utf-8") if Path(out).exists() else ""
             except cw.ClaudeWebError as exc:
                 return str(exc), Path(out).read_text(encoding="utf-8") if Path(out).exists() else ""
+
+    def test_current_model_reads_label_without_opening_menu(self):
+        native = SimpleNamespace(model_label=lambda hwnd: "모델: Sonnet · 노력: 높음")
+        self.assertEqual(cw.Native.current_model(native, 1), "모델: Sonnet · 노력: 높음")
+
+    def test_without_think_keeps_window_setting(self):
+        screen = FakeScreen(model="모델: Sonnet · 노력: 높음", can_select_max=True)
+        result, saved = self.run_fake(screen)
+        self.assertEqual(screen.sent, 1)
+        self.assertEqual(screen.model, "모델: Sonnet · 노력: 높음")
+        self.assertIn("노력: 높음", saved)
+
+    def test_cli_passes_think_and_project_only_when_written(self):
+        seen = []
+        def fake_run(*args, **kwargs):
+            seen.append((args, kwargs))
+            return ""
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cw, "run_ask", fake_run), \
+                patch("builtins.print"):
+            prompt = Path(tmp) / "q.md"
+            prompt.write_text("질문", encoding="utf-8")
+            base = ["ask", "--profile", "Profile 1", "--prompt-file", str(prompt), "--out", "a.md"]
+            cw.main(base)
+            cw.main(base + ["--think", "max", "--project", PROJECT_ID])
+        self.assertIsNone(seen[0][0][3])
+        self.assertIsNone(seen[0][1]["project"])
+        self.assertEqual(seen[1][0][3], "max")
+        self.assertEqual(seen[1][1]["project"], PROJECT_ID)
+
+    def test_pause_without_stop_button_is_not_the_end(self):
+        """조사 중간: 멈춤 단추 없이 글이 30초 그대로였다가 이어진다."""
+        screen = TimelineScreen([(30, "조사를 시작합니다", False), (10, "찾는 중", True), (None, "최종 보고", False)])
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+        self.assertNotIn("아직 끝나지 않음", saved)
+
+    def test_stop_button_coming_back_restarts_the_quiet_wait(self):
+        """잠깐 단추가 안 보였다가(두 번 읽기) 다시 나타나면, 앞에 센 것은 버린다."""
+        screen = TimelineScreen([(2, "중간 글", False), (100, "중간 글", True), (3, "중간 글", False),
+                                 (20, "중간 글", True), (None, "최종 보고", False)])
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def test_unfinished_answer_is_reported_and_saved_as_partial(self):
+        screen = FakeScreen(answer="중간 글", response_busy=True)
+        result, saved = self.run_fake(screen, timeout=100)
+        self.assertIn("아직 끝나지 않음", result)
+        self.assertIn("https://claude.ai/chat/new-id", result)
+        self.assertIn("다시 보내지 마세요", result)
+        self.assertTrue(saved.startswith("미완성\n아직 끝나지 않음 — 아래는 중간 글입니다\n"))
+        self.assertIn("중간 글", saved)
+        self.assertEqual(screen.sent, 1)
+
+    def test_quiet_shorter_than_settle_at_timeout_is_unfinished(self):
+        screen = FakeScreen(answer="중간 글")
+        result, saved = self.run_fake(screen, timeout=20)
+        self.assertIn("아직 끝나지 않음", result)
+        self.assertIn("아래는 중간 글입니다", saved)
+
+    def test_project_opens_project_page_and_sends_there(self):
+        for value in (PROJECT_ID, PROJECT_URL, PROJECT_URL + "/"):
+            screen = ProjectScreen()
+            result, saved = self.run_fake(screen, project=value)
+            self.assertEqual(screen.launched_url, PROJECT_URL)
+            self.assertEqual(screen.sent, 1, result)
+            self.assertIn("https://claude.ai/chat/new-id", saved)
+
+    def test_project_page_without_scheme_and_slow_chat_address(self):
+        screen = ProjectScreen(shown="claude.ai/project/" + PROJECT_ID, chat_delay=3)
+        result, saved = self.run_fake(screen, project=PROJECT_ID)
+        self.assertEqual(screen.sent, 1)
+        self.assertIn("claude.ai/chat/new-id", saved)
+
+    def test_project_not_reached_stops_before_send(self):
+        for shown in ("https://claude.ai/new", "https://claude.ai/projects",
+                      "https://claude.ai/project/99999999-9999-9999-9999-999999999999"):
+            screen = ProjectScreen(shown=shown)
+            result, _ = self.run_fake(screen, project=PROJECT_ID)
+            self.assertIn("프로젝트 화면", result)
+            self.assertEqual(screen.sent, 0)
+            self.assertEqual(screen.box.text, "")
+
+    def test_project_left_while_inserting_stops_before_send(self):
+        screen = ProjectScreen()
+        original = screen.set_value
+
+        def set_then_leave(box, text):
+            original(box, text)
+            screen.url = "https://claude.ai/new"
+
+        screen.set_value = set_then_leave
+        result, _ = self.run_fake(screen, project=PROJECT_ID)
+        self.assertIn("프로젝트 화면", result)
+        self.assertEqual(screen.sent, 0)
+
+    def test_project_name_is_refused_before_opening_a_window(self):
+        screen = ProjectScreen()
+        result, _ = self.run_fake(screen, project="깃허브")
+        self.assertIn("프로젝트 주소", result)
+        self.assertFalse(hasattr(screen, "launched_url"))
+
+    def assert_maybe_sent(self, result):
+        self.assertIn("다시 보내지 마세요", result)
+        self.failed.assert_called_once_with("claude", "두 줄\n질문입니다")
+
+    def test_error_returning_to_front_after_press_is_recorded(self):
+        screen = FakeScreen()
+        press = screen.click_send
+
+        def press_then_fail(hwnd, on_press=lambda: None):
+            press(hwnd, on_press)
+            raise cw.ClaudeWebError("앞 창으로 돌아오지 못했습니다.")
+
+        screen.click_send = press_then_fail
+        result, _ = self.run_fake(screen)
+        self.assertIn("앞 창으로 돌아오지 못했습니다", result)
+        self.assert_maybe_sent(result)
+        self.assertEqual(screen.sent, 1)
+
+    def test_any_error_after_press_is_recorded(self):
+        screen = FakeScreen()
+        value = screen.value
+
+        def gone_after_send(box):
+            if screen.sent:
+                raise RuntimeError("COMError")
+            return value(box)
+
+        screen.value = gone_after_send
+        result, _ = self.run_fake(screen)
+        self.assertIn("COMError", result)
+        self.assert_maybe_sent(result)
+
+    def test_error_before_press_is_not_recorded(self):
+        screen = FakeScreen()
+
+        def no_button(hwnd, on_press=lambda: None):
+            raise cw.ClaudeWebError("보내기 단추를 찾지 못했습니다. 질문은 칸에 남아 있습니다.")
+
+        screen.click_send = no_button
+        result, _ = self.run_fake(screen)
+        self.assertNotIn("다시 보내지 마세요", result)
+        self.failed.assert_not_called()
+
+    def test_click_send_marks_just_before_invoke(self):
+        order = []
+
+        def invoke():
+            order.append("누름")
+            raise RuntimeError("COMError")
+
+        button = SimpleNamespace(Name="메시지 보내기", IsEnabled=True,
+                                 GetInvokePattern=lambda: SimpleNamespace(Invoke=invoke))
+        native = SimpleNamespace(read_retry=lambda hwnd, kinds: [button],
+                                 foreground_action=lambda hwnd, action: action())
+        with self.assertRaises(RuntimeError):
+            cw.Native.click_send(native, 1, lambda: order.append("보냈을 수 있음"))
+        self.assertEqual(order, ["보냈을 수 있음", "누름"])
+
+    def test_streaming_article_counts_as_running(self):
+        for name in ("현재 스트리밍 중인 메시지", "Streaming message"):
+            screen = StreamingScreen(name)
+            self.assertTrue(screen.response(1, set(), "질문")[2])
+            screen.streaming_name = ""
+            self.assertFalse(screen.response(1, set(), "질문")[2])
+        self.assertFalse(StreamingScreen(offscreen=True).response(1, set(), "질문")[2])
+
+    def test_streaming_without_stop_button_is_not_the_end(self):
+        """멈춤 단추 없이 글이 100초 그대로여도 스트리밍 이름이 보이면 끝이 아니다."""
+        screen = StreamingScreen(until=100)
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def test_leftover_streaming_name_ends_after_ten_quiet_minutes(self):
+        screen = NameTimeline([(None, "다 된 답", True, False)])
+        result, saved = self.run_timeline(screen)
+        self.assertNotIn("아직 끝나지 않음", saved)
+        self.assertIn("다 된 답", saved)
+        self.assertGreaterEqual(screen.clock.now - screen.began, cw.STREAMING_SETTLE_SECONDS)
+        self.assertLess(screen.clock.now - screen.began, cw.STREAMING_SETTLE_SECONDS + 5)
+
+    def test_five_minute_pause_with_streaming_name_continues(self):
+        screen = NameTimeline([(300, "중간 글", True, False), (None, "최종 보고", False, False)])
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def test_name_gone_still_waits_a_minute(self):
+        """5분 멈춘 뒤 이름이 잠깐 사라져도 바로 끝내지 않는다."""
+        screen = NameTimeline([(300, "중간 글", True, False), (30, "중간 글", False, False),
+                               (None, "최종 보고", False, False)])
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def test_stop_button_is_running_however_long(self):
+        screen = NameTimeline([(900, "중간 글", True, True), (None, "최종 보고", False, False)])
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def run_timeline(self, screen):
+        clock = Clock()
+        screen.clock = clock
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(cw.time, "monotonic", clock.monotonic), \
+                patch.object(cw.time, "sleep", clock.sleep), \
+                patch.object(cw.web_stop, "blocked", return_value=None), \
+                patch.object(cw.web_stop, "repeat_blocked", return_value=False), \
+                patch.object(cw.web_stop, "record_failed"), \
+                patch.object(cw.web_stop, "record_success"):
+            out = Path(tmp) / "answer.md"
+            result = cw.run_ask("Profile 1", "두 줄\n질문입니다", str(out), native=screen)
+            return result, out.read_text(encoding="utf-8")
 
     def test_prompt_compare_ignores_whitespace_only(self):
         self.assertTrue(cw.prompt_matches("A\r\n B", "A B"))
@@ -298,9 +616,11 @@ class ClaudeWebTests(unittest.TestCase):
         self.assertEqual(cw.login_wait_state("https://claude.ai/new", since, 14), (None, False))
 
     def test_answer_stops_after_three_same_reads_without_stop_button(self):
-        self.assertFalse(cw.answer_complete(False, 2))
-        self.assertTrue(cw.answer_complete(False, 3))
-        self.assertFalse(cw.answer_complete(True, 3))
+        quiet = cw.SETTLE_SECONDS
+        self.assertFalse(cw.answer_complete(False, 2, quiet))
+        self.assertTrue(cw.answer_complete(False, 3, quiet))
+        self.assertFalse(cw.answer_complete(True, 3, quiet))
+        self.assertFalse(cw.answer_complete(False, 3, quiet - 1))
 
     def test_trial_inserts_and_clears_without_sending_then_closes_own_window(self):
         screen = FakeScreen()
@@ -354,15 +674,16 @@ class ClaudeWebTests(unittest.TestCase):
 
     def test_max_effort_must_be_confirmed_before_insert(self):
         screen = FakeScreen(model="모델: Sonnet · 노력: 높음")
-        result, _ = self.run_fake(screen)
+        result, _ = self.run_fake(screen, think="max")
         self.assertIn("노력 '최대'를 확인하지 못해", result)
         self.assertEqual(screen.sent, 0)
         self.assertEqual(screen.box.text, "")
 
     def test_max_effort_can_be_selected_and_rechecked(self):
         screen = FakeScreen(model="모델: Sonnet · 노력: 높음", can_select_max=True)
-        result, _ = self.run_fake(screen, trial=True)
+        result, _ = self.run_fake(screen, trial=True, think="max")
         self.assertIn("시험 완료", result)
+        self.assertEqual(screen.model, "모델: Sonnet · 노력: 최대")
         self.assertEqual(screen.sent, 0)
 
     def test_login_before_composer_waits_ten_seconds_then_stops(self):

@@ -71,3 +71,4 @@
 - 2026-12-18 07:43 S8 (util-worker-foreman) 그만둠 — 시험 114개 통과, 열린 이슈(053·057·058 등)는 선생님 결정이나 교사 PC 실사용 확인이 필요해 작업자가 할 수 있는 고칠 것이 없음. 다음: 교사 결정 뒤
 - 2026-12-28 11:55 S8 (personal-storybook-reader) 시작 (브랜치 task/S8-personal-storybook-reader-pending-seed-cover)
 - 2026-12-28 12:12 S8 (personal-storybook-reader) PR 올림 — ISSUE-017 고침(아이 사진을 PC 에 맡겨도 미리 넣은 표지가 남음). core 시험 123개 통과(kotlinc + 우분투 OpenCV 4.6), 앱 빌드는 자동 검사에서
+- 2027-01-02 18:35 PR #391(T315) 검토 — 멈춘 대화에 남은 길 4곳(권한 허용·방금 연 창·프로젝트 화면 이어서·작업반장 send)을 고치고 시험 더함. 합치기는 다른 사람(고친 사람과 나눔).

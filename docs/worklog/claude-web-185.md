@@ -8,3 +8,5 @@
 - 2026-12-28 T274 PR 올림 — CaptureGate 와 시험 10개, 로컬 Kotlin 컴파일로 10/10 통과(Gradle `:core:test` 는 PR 자동 검사에서)
 - 2026-12-28 08:06 T273 시작 (브랜치 task/T273-capture-inbox)
 - 2026-12-28 T273 PR 올림 — CaptureInbox·CoverStore 자동 표지, 시험 12개. 로컬은 OpenCV 가 없어 사진 비교만 가짜로 바꿔 12/12 통과, 진짜 시험은 PR 자동 검사에서
+- 2027-01-01 16:22 storybook-voice 묶음 계획 시작 (브랜치 docs/bundle-storybook-voice) — 앱 코드는 안 고침
+- 2027-01-02 07:01 storybook-voice 묶음 PR 올림 — 말로 책 고르기 계획(설계 voice.md, T291~T296 모두 교사 결정 대기, ISSUE-021). 확인: claim_task 로 묶음 6줄 읽음(못 읽음 0, 6줄 다 막힘), tests/test_claim_task.py·test_build_catalog_check.py 72개 통과, build_catalog --check 통과, check_privacy 확인. 안 본 것: 인식기 실측·앱 빌드(코드 안 고침)

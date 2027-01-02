@@ -35,6 +35,7 @@ import com.mystorybook.reader.core.PageCue
 import com.mystorybook.reader.core.PageMarks
 import com.mystorybook.reader.core.ReaderSession
 import com.mystorybook.reader.core.ReadingPlaces
+import com.mystorybook.reader.core.Skip
 import com.mystorybook.reader.core.Titles
 import com.mystorybook.reader.core.matching
 import com.mystorybook.reader.core.turned
@@ -63,6 +64,8 @@ class MainActivity : AppCompatActivity() {
     private val chime = PageChime()
     /** 읽는 중에 ⚙ 창에서 켜는 '고치며 읽기'. */
     private var fixing = false
+    /** 앞뒤로 옮길 때 지금 자리를 알리는 글. 잇달아 누르면 앞의 것을 지운다. */
+    private var skipToast: Toast? = null
     /** 이번에 고치며 읽는 동안 고치기 전 것을 이미 남긴 녹음. */
     private val backedUp = HashSet<String>()
     /** [다른 책이에요] 를 고르는 중에는 카메라가 본 것으로 바꾸지 않는다. */
@@ -109,6 +112,8 @@ class MainActivity : AppCompatActivity() {
             if (!cameraAllowed()) askCamera.launch(Manifest.permission.CAMERA) else session.onTap()?.let(::run)
             show()
         }
+        ui.fixBack.setOnClickListener { skip(-Skip.STEP_MS) }
+        ui.fixForward.setOnClickListener { skip(Skip.STEP_MS) }
         ui.fixTurn.setOnClickListener { fixTurn() }
         ui.fixNot.setOnClickListener { fixNot() }
         ui.fixBook.setOnClickListener { pickBook() }
@@ -312,6 +317,21 @@ class MainActivity : AppCompatActivity() {
         val now = narrator.spot?.positionMs ?: return null
         return hit.takeIf { now - it in 0L..10_000L }
     }
+
+    /** [◀ 5초 뒤로]·[5초 앞으로 ▶]. */
+    private fun skip(deltaMs: Long) {
+        if (reading == null) return
+        val spot = narrator.spot ?: return
+        val to = Skip.target(spot.positionMs, deltaMs, spot.durationMs)
+        narrator.seek(to)
+        // 옮긴 자리부터 다시 센다. 안 그러면 되감은 곳의 넘어감 소리가 안 난다.
+        cue?.start(to)
+        skipToast?.cancel()
+        skipToast = Toast.makeText(this, getString(R.string.fix_at, clock(to), clock(spot.durationMs)), Toast.LENGTH_SHORT).also { it.show() }
+        showFix()
+    }
+
+    private fun clock(ms: Long) = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
 
     private fun fixTurn() = fix { marks, now -> marks.turned(now) }
 

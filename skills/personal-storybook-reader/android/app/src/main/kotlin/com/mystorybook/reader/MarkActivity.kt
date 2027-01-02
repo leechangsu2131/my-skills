@@ -28,7 +28,7 @@ class MarkActivity : AppCompatActivity() {
     /** 저장돼 있는 표시. */
     private var saved: PageMarks? = null
     private var cue: PageCue? = null
-    /** 이번에 [넘김]을 누른 시각(당기기 전). */
+    /** 이번에 [넘어감]을 누른 시각(당기기 전). */
     private val taps = mutableListOf<Long>()
     private var ended = false
     private var hereUntil = 0L

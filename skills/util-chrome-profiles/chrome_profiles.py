@@ -11418,6 +11418,8 @@ class Manager(QMainWindow):
         브라우저가 꺼져 있으면 첫 창이 뜰 때까지(최대 COLD_START_WAIT 초) 같은 브라우저의 나머지는 기다린다 — 켜지는 중에
         들어온 다른 프로필 요청을 Chrome 이 버려 소진 8개 중 첫 하나만 뜬 일(ISSUE-091). 다른 브라우저 것은 먼저 띄운다."""
         if not self.launch_queue:
+            self.__dict__["_manual_resume_memory_wait"] = set()
+            self._refresh_side_bar_if_visible()
             self.schedule_project_start()
             return
         cold = self.__dict__.setdefault("_cold_until", {})   # 브라우저 exe 이름 → 첫 창을 기다리는 기한
@@ -11463,6 +11465,9 @@ class Manager(QMainWindow):
                     QTimer.singleShot(10_000, lambda: (setattr(self, "_limit_retry", False), self.launch_next()))
                 return
         key, url, new_window = self.launch_queue.pop(idx)
+        manual_wait = self.__dict__.setdefault("_manual_resume_memory_wait", set())
+        manual_wait.discard(key)
+        self._refresh_side_bar_if_visible()
         self._memory_pass = self._memory_pass - {key}
         self.solo_launch.discard(key)
         if new_window:
@@ -17492,6 +17497,10 @@ class Manager(QMainWindow):
         """소진됐다가 풀린 계정을 한꺼번에 이어 간다 — 닫힌 것은 그 대화로 열고, 열린 창은 그 자리에서(ISSUE-077).
         '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번."""
         targets, opened = self.spent_targets(), self.spent_open_targets()
+        busy_keys = {str((self.windows.get(hwnd) or {}).get("key") or "")
+                     for hwnd, reply in self.replies.items() if (reply or {}).get("status") == "답하는 중"}
+        targets = [row for row in targets if row[0] not in busy_keys]
+        opened = [row for row in opened if (self.replies.get(row[1]) or {}).get("status") != "답하는 중"]
         if only is not None:
             targets = [row for row in targets if row[0] in only]
             opened = [row for row in opened if row[0] in only]
@@ -17574,13 +17583,30 @@ class Manager(QMainWindow):
         if opened:
             self.continue_spent_open(opened, auto=auto)
         finished = [k for k, _u, r in targets if record_finished(r)]
-        going = [(k, u) for k, u, r in targets if not record_finished(r)]
+        going_records = [(k, u, r) for k, u, r in targets if not record_finished(r)]
+        going_records.sort(key=lambda row: (row[2].get("state") != "interrupted", not bool(row[2].get("resume"))))
+        going = [(k, u) for k, u, _r in going_records]
         if going:
+            if not auto and self.memory_guard.short:
+                self.__dict__["_manual_resume_memory_wait"] = {k for k, _u in going}
+                self._refresh_side_bar_if_visible()
+            else:
+                self.__dict__["_manual_resume_memory_wait"] = set()
             self.resume_accounts(going, continue_interrupted=True, force=not auto, auto=auto)
+            if not auto and self.memory_guard.short:
+                self._free_slots(min(len(going), MEMORY_CLOSE_MOST), now=time.time(), hurry=True,
+                                 on_done=lambda closed: self._manual_resume_slots_ready(going, closed), protect_asks=True)
+        else:
+            self.__dict__["_manual_resume_memory_wait"] = set()
         if finished:
             self.open_fresh_chats(finished, solo=len(rows) == 1, quiet=auto)
         self.update_pause_summary(datetime.now())
         return len(rows)
+
+    def _manual_resume_slots_ready(self, keys: list[tuple[str, str]], closed: list[int]) -> None:
+        """수동 이어서에서 실제 닫힌 창 수만큼만 메모리 제한을 한 번 통과시킨다(ISSUE-300)."""
+        self._memory_pass = set(self._memory_pass) | {key for key, _url in keys[:len(closed)]}
+        self.launch_next()
 
     def open_fresh_chats(self, keys: list[str], *, solo: bool = False, quiet: bool = False) -> None:
         """일이 끝난 채 소진됐던 계정 — 옛 대화를 잇지 않고 그룹 프로젝트(없으면 새 채팅)만 연다. 누르거나 보내지 않는다
@@ -17964,6 +17990,7 @@ class Manager(QMainWindow):
         remote = getattr(self, "remote", None)
         if remote:
             remote.woke()
+        QTimer.singleShot(0, lambda: self._run_auto_resume(time.time()))   # 창 동기화 뒤 풀린 계정도 다시 본다(ISSUE-300)
 
     def settle_awake(self) -> None:
         """다시 켜는 동안 미리 막아 둔 절전을 진짜 까닭(원격·시각 예약)대로 맞춘다(ISSUE-236)."""

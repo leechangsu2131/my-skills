@@ -11,3 +11,6 @@
 - `pythonw` 예약 실행에서 git 로그인 창이 뜨거나 멈춤 → `GCM_INTERACTIVE`·`GIT_TERMINAL_PROMPT` 미지정 → `_run_quiet` env 에 `GIT_TERMINAL_PROMPT=0`·`GCM_INTERACTIVE=never` 를 둔다 (ISSUE-015).
 - `git log --name-only` 의 한글 파일명이 팔진수(`\354...`)로 나와 날짜 매칭이 빠짐 → 기본 `core.quotepath=true` → `-c core.quotepath=false` 를 붙인다 (ISSUE-015).
 - 임시 worktree `git commit` 이 `Author identity unknown` 으로 실패 → 볼트·전역 git 에 `user.name`/`user.email` 이 없음 → 값이 비면 `-c user.name=vault-weekly -c user.email=vault-weekly@local` 을 커밋 명령에만 붙인다 (ISSUE-015).
+- 볼트 묶음을 NotebookLM 에 올린 뒤 다른 날짜 일기를 대표 일기 파일명으로 잘못 댐 → `md_merger.py` 가 대표 파일명을 묶음 이름으로 쓰고 `FILE_SEPARATOR` 를 안에 넣음 → 질문할 때 "묶음 파일 이름이 아니라 `FILE_SEPARATOR` 의 원래 노트 이름(경로)"을 적으라 하고, 답의 날짜·출처명은 원본과 대조한다 (→ ISSUE-016).
+- `nb_upload.py` 가 돌려준 `https://notebook.google.com/...` 주소를 `nlm.py nb add` 가 거부함 → `nlm.py` 가 `https://notebooklm.google.com/` 접두어만 받음 → 등록 시 `notebooklm.google.com` 으로 바꿔 넣거나 같은 ID 로 확인한다 (→ ISSUE-016).
+- `md_merger.py` `_merge_report.md` 의 원본 수 합계가 실제보다 큼 → 큰 묶음이 `part_01`·`part_02` 로 나뉠 때 파트마다 같은 원본 목록을 반복 기록함 → 고유 경로 set 으로 센다. 또 올리기 전 비밀번호·API 키 꼴을 값 없이 검사해 걸린 묶음은 빼고 올린다 (→ ISSUE-016).

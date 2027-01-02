@@ -71,6 +71,11 @@ python apply_gemini_recommendations.py "<볼트 경로>" <추천.csv> --dry-run 
 # YAML 지시서로 배치 적용 (병합·새 노트 생성 포함)
 python pkm_batch_apply.py <spec.yaml> --dry-run
 
+# 이미 올린 볼트 노트북에 물을 때 (util-notebooklm 폴더에서)
+# 묶음 파일명이 아닌 실제 출처를 받으려면 물음 끝에 "묶음 파일 이름이 아니라 원래 노트 이름을 적어 달라"를 넣는다.
+python nlm.py nb open "옵시디언 볼트" --q "찾을 내용"
+# 자동 질의: python nb_ask.py --title "<노트북 이름>" --account-env UTIL_NOTEBOOKLM__ACCOUNT --question-file <물음.txt> --out <폴더>
+
 # 주간 점검 한 장 만들기 (daily/주간/YYYY-Www.md, 임시 worktree 로 발행)
 python vault_weekly.py run --dry-run              # 볼트·저장소 안 건드리고 데이터 폴더에만 저장
 python vault_weekly.py run                        # 직전 주(일요일이면 이번 주) 점검 → origin/main 발행

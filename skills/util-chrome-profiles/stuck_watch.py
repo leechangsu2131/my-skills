@@ -47,8 +47,10 @@ _CHOICE_RE = re.compile(
     r"(?:\s+(?:once|always|all|access|anyway|for this (?:chat|session)))?", re.I)
 _REFUSE = frozenset({"거부", "거절", "취소", "건너뛰기", "나중에", "아니요", "deny", "decline", "cancel", "skip", "not now", "no"})
 _NUDGE = frozenset({"나중에", "건너뛰기", "not now", "skip"})   # 이것만 있으면 권하는 안내다 — 일을 막지 않는다(12-24 창 168)
-_WAIT_KO_WORDS = ("허용", "거부", "승인", "동의", "계속", "확인", "수락")
-_WAIT_EN_RE = re.compile(r"\b(?:allow|deny|approve|accept|continue|confirm|authorize)\b", re.I)
+# 거절 단추 옆의 '고를 것' — 단추 이름은 말로 끝나거나(한국어) 말로 시작한다(영어). 이름 가운데에 낱말이 든
+# 생각 요약 단추('Checking whether to allow it'·'… 확인함')는 아니다(ISSUE-298)
+_WAIT_KO_RE = re.compile(r"(?:허용|거부|승인|동의|계속|확인|수락)(?:하기| 안 함|하고 계속(?:하기)?)?$")
+_WAIT_EN_RE = re.compile(r"^(?:(?:always|yes,?|no,?|don.t)\s+)*(?:allow|deny|approve|accept|continue|confirm|authorize)\b", re.I)
 _EXCLUDE_SUBSTRINGS = (
     "쿠키",
     "cookie",
@@ -147,7 +149,7 @@ def strange_buttons(buttons: list[str] | tuple[str, ...]) -> list[str]:
         labels.append(clean)
     refusing = any(x.casefold() in _REFUSE for x in labels)
     found = [x for x in labels if _CHOICE_RE.fullmatch(x) or (refusing and (
-        x.casefold() in _REFUSE or any(word in x for word in _WAIT_KO_WORDS) or _WAIT_EN_RE.search(x)))]
+        x.casefold() in _REFUSE or _WAIT_KO_RE.search(x) or _WAIT_EN_RE.search(x)))]
     return [] if all(x.casefold() in _NUDGE for x in found) else found
 
 

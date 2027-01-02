@@ -9,7 +9,8 @@ _LOCK = threading.RLock()
 _ITEMS: dict[tuple[str, str], dict] = {}
 _LAST_HIT: dict[tuple[str, str, str], float] = {}
 _TTL = 12 * 60 * 60
-_ALLOW = ("항상 허용", "Always allow", "한 번 허용", "Allow once")
+# 처음 보는 이름('이 도메인에서 항상 허용')도 센다. '허용 도메인 보기' 같은 것은 아님
+_ALLOW_BUTTON = re.compile(r"허용(?:하기)?$|^(?:always\s+)?allow\b", re.I)
 
 def reset() -> None:
     with _LOCK:
@@ -70,12 +71,13 @@ def permission_failed(name: str, reason: str, detail: str = "", now: float | Non
     '문구 못 읽음' 은 실제 허용 단추가 보일 때만 센다(대화 글 속 '허용' 낱말은 실패가 아님, 12-22 20:55)."""
     if not name:
         return
-    if reason == "문구 못 읽음":
-        buttons = str(detail).rpartition("단추:")[2].casefold() if "단추:" in str(detail) else ""
-        if not any(a.casefold() in buttons for a in _ALLOW):
-            return
-    with _LOCK:
-        _hit("권한 허용", name, False, "권한 허용 실패", time.time() if now is None else float(now))
+    buttons = str(detail).rpartition("단추:")[2] if "단추:" in str(detail) else ""
+    waiting = any(_ALLOW_BUTTON.search(b.strip()) for b in buttons.split(","))
+    if reason == "문구 못 읽음" and not waiting:
+        return
+    with _LOCK:   # 허용 단추가 실제로 보이면 선생님이 누를 것이 있다는 말로(ISSUE-298)
+        _hit("권한 허용", name, False, "허용을 기다림" if waiting else "권한 허용 실패",
+             time.time() if now is None else float(now))
 
 def check_tasks(rows: list[dict], now: float | None = None) -> None:
     now = time.time() if now is None else float(now)

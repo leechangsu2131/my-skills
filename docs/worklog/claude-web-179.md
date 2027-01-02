@@ -18,3 +18,4 @@
 - 2027-01-01 09:42 fix/foreman-send-unapproved PR 올림 — ISSUE-079: send 중에 승인을 푼 칸은 안 나감. 새 시험 1개(고치기 전 실패 확인), 실제 창 확인은 안 함
 - 2027-01-02 18:09 T313 시작 (브랜치 task/T313-web-fetch-allow)
 - 2027-01-02 18:25 T313 진행 — 고치기 전 실패하는 시험 test_web_fetch_298.py(14개 중 9 실패·5 통과) / 다음: try_allow·stuck_watch·failure_watch 고치기
+- 2027-01-02 18:40 T313 진행 — 고침·기록 끝(ISSUE-298), 관련 시험 185개 중 184 통과(1개는 리눅스 대역 탓) / 다음: PR·윈도우 검사 확인

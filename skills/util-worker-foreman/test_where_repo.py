@@ -309,3 +309,13 @@ def test_unfinished_statuses_and_unknown_worker_words():
                      reviews=[], claims=[], trusted=True, teacher_flag=False)
     item = unfinished.build([pr], {}, {}, {}, [], {}, {}, "", None, now)["prs"]["fix"][0]
     assert item["next"] == "아무 창에 「PR #7 고쳐 줘」", item
+
+
+def test_running_ci_means_wait_not_fix():
+    import unfinished
+    now = datetime.now(timezone.utc)
+    pr = pr_queue.Pr(number=8, title="t", branch="docs/x", draft=False, head_sha="a", body="", files=[],
+                     authors={"w"}, mergeable=True, ci="pending", ci_note="26/26개 진행 중", head_time=now,
+                     reviews=[pr_queue.Review("b", "통과", "", now, None)], claims=[], trusted=True, teacher_flag=False)
+    item = unfinished.build([pr], {}, {}, {}, [], {}, {}, "", None, now)["prs"]["merge"][0]
+    assert item["next"] == "검사가 끝나면 b 에게 「PR #8 합쳐 줘」", item

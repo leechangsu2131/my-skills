@@ -93,7 +93,13 @@ def _pr_item(pr, logs: dict, titles: dict, tasks: str, now: datetime) -> tuple[s
         merger = boss or approver or who
         left = pr_queue.merge_blockers(pr, boss or approver, tasks, now)
         note = "; ".join(left[:2]) or ("쉬운 일" if state != "approved" else f"검토 통과 {info}")
-        nxt = f"{merger} 에게 「{ref} 합쳐 줘」" if not left else f"{merger} 가 걸린 것을 풀고 합치기"
+        say = f"{merger} 에게 「{ref} 합쳐 줘」"
+        if not left:
+            nxt = say
+        elif all(x.startswith(("CI 진행 중", "CI 결과가 아직", "GitHub 가 아직")) for x in left):
+            nxt = f"검사가 끝나면 {say}"
+        else:
+            nxt = f"{merger} 가 걸린 것을 풀고 합치기"
     else:
         group = "review"
         claimed = pr_queue.review_claimed_by(pr, None, now)

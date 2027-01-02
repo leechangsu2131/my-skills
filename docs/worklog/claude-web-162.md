@@ -111,3 +111,4 @@
 - 2027-01-02 18:11 T314 진행 — claude_web.py 고침, test_claude_web 43 통과 / 다음: SKILL·노하우·ISSUE-288·294, PR
 - 2027-01-02 18:11 T314 합칠 준비 — ISSUE-288 고침·294 닫음, test_claude_web 43 통과, build_catalog --check / 다음: PR, CI 초록 확인
 - 2027-01-02 18:15 T314 PR 올림 — PR #389, test_claude_web 43 통과. CI 는 test_group_now.py 날짜 시험 1개만 빨강(main 도 같음, 범위 밖이라 ISSUE-297 에 적음) / 01-03 09:10 뒤 다시 돌려 초록 확인 필요
+- 2027-01-02 18:22 T314 진행 — 294 합치며 지워진 ISSUE-296 을 main 글 그대로 되살림(총괄 지적), main 대비 지워진 줄은 294·288 옛 글뿐 / 다음: 다른 계정 검토

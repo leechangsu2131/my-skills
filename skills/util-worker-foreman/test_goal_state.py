@@ -105,3 +105,13 @@ def test_exhausted_card_matches_worklog_owner_without_bundle_word(monkeypatch):
         {"name": "173", "worker": "173", "kind": "stopped", "kind_note": "10:00 풀림", "work": {"doing": "unrelated"}}]})
     row = next(x for x in result["rows"] if x["id"] == "T271")
     assert row["state"] == "stopped" and row["resume_at"] == "10:00"
+
+
+def test_branch_time_with_offset_is_compared_in_local_time(monkeypatch):
+    from datetime import timezone
+    when = (NOW - timedelta(minutes=30)).astimezone()
+    other = when.astimezone(timezone(when.utcoffset() - timedelta(hours=9))).isoformat()
+    b = branch("task/T271-seven", when=other)
+    result = make(monkeypatch, [b], logs={b["name"]: log("173")})
+    row = next(x for x in result["rows"] if x["id"] == "T271")
+    assert row["state"] == "doing"

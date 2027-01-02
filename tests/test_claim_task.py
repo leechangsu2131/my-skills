@@ -707,6 +707,23 @@ def test_bundle_s8_waits_two_hours_unless_rescue(repos, monkeypatch, capsys):
     ct.bundle_files.cache_clear()
 
 
+def test_bundle_first_line_counts_s8_outside_the_table(repos, monkeypatch, capsys):
+    put_bundle(repos)
+    monkeypatch.chdir(repos["a"])
+    ct.bundle_files.cache_clear()
+    monkeypatch.setattr(ct, "same_task_branches",
+                        lambda number, skill: ["origin/task/S8-personal-storybook-reader"] if number == "S8" else [])
+    monkeypatch.setattr(ct, "is_merged", lambda b: False)
+    monkeypatch.setattr(ct, "branch_state", lambda b: {"branch": b, "hours": 5.0, "who": "w1", "kind": "진행",
+                                                       "elsewhere": None, "last": "", "lines": []})
+    monkeypatch.setattr(ct, "peer_step", lambda *a, **k: 0)
+    ns = argparse.Namespace(name="w2", grade="R", stale_hours=2.0, check=True, desc=None,
+                            no_peer=False, bundle="그림책", rescue=False)
+    ct.run_bundle(ns)
+    assert "표 밖 S8 1개(멈춤 1)" in capsys.readouterr().out.splitlines()[0]
+    ct.bundle_files.cache_clear()
+
+
 def test_bundle_rescues_a_stopped_pr_with_changes_requested(repos, peer, monkeypatch, capsys):
     state, call, now = peer
     for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):

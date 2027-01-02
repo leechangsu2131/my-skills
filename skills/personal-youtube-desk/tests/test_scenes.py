@@ -778,3 +778,142 @@ def test_all_collects_each_slide_once(talk, capsys):
 def test_all_takes_no_times(talk, capsys):
     assert yt.main(["scenes", VID, "0:10", "--all"]) == 1
     assert "시각 없이" in capsys.readouterr().out
+
+
+# ── 얌전한 발표자와 되풀이 (T309 둘째 판) ─────────────────────
+# 진짜 발표자는 앉아서 손과 얼굴만 움직인다(교사 PC: 움직임 가운데 0.38, 절반 넘게 0.45 아래).
+
+def tame_person(i: int):
+    """노트북·벽은 그대로, 앉은 사람이 움직이는 만큼이 초마다 다르다(TAME 의 단계)."""
+    frame = np.full((720, 1280, 3), (215, 220, 225), np.uint8)
+    second = i // FPS
+    level = TAME[second % len(TAME)]  # 0 = 잠깐 가만히
+    shift = 12 if second % 2 else 0
+    _checks(frame, 400, 340, 880, 720, 0, 0)
+    for left, top, right in MOVES[level]:  # 셔츠에서 움직이는 부분
+        _checks(frame, left, top, right, 720, shift, 0)
+    face = shift if level > 1 else 0
+    cv2.ellipse(frame, (640 + face, 240), (75, 100), 0, 0, 360, (130, 165, 215), -1)
+    eyes = shift if level else 0  # 1단계는 눈만
+    for x in (610, 670):
+        cv2.circle(frame, (x + eyes, 220), 9, (40, 30, 30), -1)
+    cv2.rectangle(frame, (150, 420), (370, 500), (60, 60, 60), 3)
+    for row in range(2):
+        _glyphs(frame, 165, 432 + row * 34, 5, (40, 40, 40))
+    return frame
+
+
+MOVES = {0: (), 1: (), 2: ((400, 600, 520),), 3: ((400, 520, 640),), 4: ((400, 440, 640),),
+         5: ((400, 440, 880),), 6: ((400, 440, 880), (400, 340, 520))}
+TAME = (1, 1, 2, 4, 4, 4, 4, 5, 5, 6)
+
+
+def small(scene):
+    return lambda i: cv2.resize(scene(i), (W, H), interpolation=cv2.INTER_AREA)
+
+
+def slides_small(tmp_path, parts, seconds):
+    video = make_video(tmp_path / "v.mp4", [(s, small(f)) for s, f in parts], seconds=seconds)
+    cap = cv2.VideoCapture(str(video))
+    try:
+        return scenes.find_slides(scenes.read_frames(cap, 0))[0]
+    finally:
+        cap.release()
+
+
+def kinds(slides):
+    return [[k for k in range(3) if looks_like(x["frame"], small(slide(k)))] for x in slides]
+
+
+def test_tame_person_who_keeps_coming_back_is_not_a_slide(tmp_path):
+    parts = []
+    for n in range(12):  # 발표자 20초 ↔ 슬라이드 12초
+        parts += [(n * 32, tame_person), (n * 32 + 20, slide(n % 3))]
+    assert kinds(slides_small(tmp_path, parts, 384)) == [[0], [1], [2]]
+
+
+def test_long_slide_and_slide_shown_many_times_survive(tmp_path):
+    # 한 장을 영상의 20% 넘게 띄우고, 다른 한 장은 발표자와 번갈아 여러 번
+    parts = [(0, tame_person), (20, slide(0)), (140, tame_person)]
+    for n in range(10):
+        parts += [(160 + n * 30, slide(1)), (172 + n * 30, tame_person)]
+    parts += [(460, slide(2))]
+    assert kinds(slides_small(tmp_path, parts, 480)) == [[0], [1], [2]]
+
+
+def test_video_with_hardly_any_presenter_keeps_every_slide(tmp_path):
+    parts = [(0, slide(0)), (60, slide(1)), (120, slide(2)), (180, tame_person), (186, slide(0))]
+    assert kinds(slides_small(tmp_path, parts, 240)) == [[0], [1], [2]]
+
+
+def test_presenter_posture_differs_between_visits_but_slide_is_one(tmp_path):
+    def posed(dx):
+        def scene(i):
+            frame = slide(0)(i)
+            cv2.rectangle(frame, (940, 300), (1280, 720), (70, 35, 20), -1)
+            wave = 12 if i % (2 * FPS) < FPS and i % (9 * FPS) < 2 * FPS else 0  # 가끔 손짓
+            _checks(frame, 1000 + dx, 420, 1180 + dx, 720, wave, 0)
+            cv2.ellipse(frame, (1090 + dx + wave, 340), (48, 64), 0, 0, 360, (130, 165, 215), -1)
+            return frame
+        return scene
+
+    slides = slides_small(tmp_path, [(0, posed(0)), (40, tame_person), (60, posed(60))], 100)
+    assert len(slides) == 1
+
+
+def test_single_time_uses_the_whole_video_to_spot_the_presenter(tmp_path):
+    parts = []
+    for n in range(12):
+        parts += [(n * 32, small(tame_person)), (n * 32 + 20, small(slide(n % 3)))]
+    video = make_video(tmp_path / "v.mp4", parts, seconds=384)
+    cap = cv2.VideoCapture(str(video))
+    try:
+        screens = scenes.scan_screens(scenes.read_frames(cap, 0))
+        near_slide = scenes.choose_scenes(scenes.sample_window(cap, 140), 140, screens)
+        only_person = scenes.choose_scenes(scenes.sample_window(cap, 166)[:18], 166, screens)
+    finally:
+        cap.release()
+    assert near_slide[0]["graph"] and kinds(near_slide[:1]) == [[1]]
+    assert not any(p["graph"] for p in only_person)
+
+
+def test_shot_rule_keeps_a_two_second_slide_and_a_slide_with_one_gesture():
+    def sample(at, live, tone):
+        return {"at": at, "live": live, "moved": np.zeros((6, 12), bool),
+                "coarse": np.full((20, 48), tone, np.int16)}
+
+    short = [sample(0, 0.5, 200), sample(1, 0.1, 200)]            # 2초 슬라이드, 한 장이 튐
+    gesture = [sample(10 + i, 0.5 if i == 3 else 0.1, 90) for i in range(8)]
+    sitting = [sample(40 + i, 0.4 if i >= 3 else 0.08, 30) for i in range(6)]
+    flags = scenes.Screens(short + gesture + sitting).flags(short + gesture + sitting)
+    assert flags[:2] == [True, False]
+    assert flags[2:10] == [i == 3 for i in range(8)]
+    assert all(flags[10:])
+
+
+def test_from_scans_the_whole_long_video_first(tmp_path, monkeypatch, capsys):
+    folder = tmp_path / f"긴 강의 {VID}"
+    parts = []
+    for n in range(7):  # 발표자 20초 ↔ 슬라이드 12초, 224초
+        parts += [(n * 32, small(tame_person)), (n * 32 + 20, small(slide(n % 3)))]
+    video = make_video(folder / "video" / f"{VID}.1080.mp4", parts, seconds=224)
+    asked = []
+
+    def download(*args, **kwargs):  # 훑을 360p
+        asked.append(args)
+        (folder / "video" / f"{VID}.360.mp4").write_bytes(video.read_bytes())
+
+    (folder / "info.json").write_text(json.dumps({"title": "긴 강의", "duration": 224}), encoding="utf-8")
+    monkeypatch.setattr(yt, "saved_root", lambda: tmp_path)
+    monkeypatch.setattr(yt, "maybe_reexec", lambda: None)
+    monkeypatch.setattr(yt, "yt_dlp", download)
+    monkeypatch.setattr(yt, "cmd_get", lambda *a: pytest.fail("유튜브를 부르면 안 됨"))
+
+    assert yt.main(["scenes", VID, "0:05~1:00", "2:42~2:52"]) == 0
+    said = capsys.readouterr().out
+    assert len(asked) == 1 and "height<=360" in " ".join(asked[0])
+    assert "슬라이드 없음: 2번" in said
+    out = folder / "장면"
+    first = [photo(p) for p in sorted(out.glob("01*.jpg"))]
+    assert first and all(any(looks_like(x, small(slide(k))) for k in range(3)) for x in first)
+    assert (out / "훑기.csv").read_text(encoding="utf-8").startswith("초,움직임")

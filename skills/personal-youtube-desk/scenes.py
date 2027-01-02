@@ -25,12 +25,17 @@ SAME_CHANGED = 0.08     # 달라진 화소 비율이 이 아래이고
 SAME_EDGES = 0.30       # 어긋난 윤곽 비율이 이 아래면 같은 장면
 SURE_MIN = 0.30         # 그래프지만 이 아래면 '확인 필요'
 HOLD_SEC = 3            # 물은 시각 뒤 이만큼 더 떠 있는 장면을 '말과 함께·뒤에 나온 장면'으로 본다
-LIVE_MAX = 0.45         # 글·선이 있는 칸 가운데 움직이는 칸이 이보다 많으면 사람 화면(점수·얼굴로는 안 갈린다)
+LIVE_MAX = 0.30         # 글·선이 있는 칸 가운데 움직이는 칸이 이보다 많으면 사람 화면(한 장 또는 비슷한 장들의 가운데값)
+SHOT_MIN = 4            # 이만큼 이어진 화면에서 절반 이상이 사람이면 모두 사람(짧게 뜬 슬라이드는 건드리지 않음)
+NEAR_LIVE = 0.20        # 자주 되풀이되는 화면은 이보다만 움직여도 사람 화면
+NEAR_DIFF = 12          # 작은 그림의 평균 차이가 이 아래면 '비슷한 장'
+RETURNS = 8             # 비슷한 장이 RETURN_GAP 초 넘게 떨어져 이만큼 나오면 '자주 되풀이'
+RETURN_GAP = 10
+ZONE_SHARE = 0.25       # 슬라이드 장의 이만큼에서 움직이는 칸은 발표자 자리 — 같은 장을 견줄 때 뺀다
+SCAN_SHORT = 180        # 이보다 짧은 영상은 작은 화질을 따로 안 받고 그대로 훑는다
 MOVED_PIXELS = 0.02     # 한 칸에서 달라진 화소가 이보다 많으면 '움직이는 칸'
 GRID = (12, 6)          # 움직임·같은 장을 볼 칸 수(가로, 세로)
 SAME_BLOCKS = 0.08      # 안 움직이는 칸 가운데 어긋난 칸이 이 아래면 같은 슬라이드
-PEOPLE_RUN = 3          # 이만큼 잇달아 움직여야 '되풀이되는 사람 화면'의 본보기
-FROZEN_MAX = 6          # 이보다 짧게 멈춘 장만 사람 화면 본보기와 견준다
 GAP_MIN = 30            # --all: 이보다 길게 슬라이드가 없으면 「슬라이드 없음」으로 적는다
 CROP = (0.06, 0.70)     # 점수를 볼 세로 범위 — 위 제목 띠와 아래 자막·속보 띠는 뺀다
 SCORE_WIDTH = 960       # 점수를 잴 가로 크기(더 줄이면 작은 눈금 글자가 사라진다)
@@ -442,21 +447,104 @@ def _built_on(old: dict, new: dict, skip) -> bool:
     return total > 100 and np.count_nonzero(mine & (cv2.dilate(new["edges"], kernel) == 0)) / total < 0.05
 
 
-def _is_person_screen(run: dict, people: list[tuple[dict, object]]) -> bool:
-    """잠깐 멈춘 장이, 영상에서 되풀이되는 '움직이는 사람 화면'의 배경과 같으면 사람 화면."""
+class Screens:
+    """영상 전체의 장(작은 그림·움직임). 진짜 발표자는 앉아서 조금만 움직여 장 하나로는 안 갈리므로,
+    비슷한 장들이 평소 얼마나 움직이고 얼마나 자주 다시 나오는지로 가른다.
+    """
+
+    def __init__(self, samples: list[dict]):
+        import numpy as np
+
+        self.samples = samples
+        self.times = np.array([x["at"] for x in samples], float)
+        self.live = np.array([x["live"] for x in samples], float)
+        self.coarse = np.array([x["coarse"].ravel() for x in samples], np.int16)
+        self._zone = None
+
+    def around(self, coarse) -> tuple[float, int]:
+        """비슷한 장들의 (움직임 가운데값, 떨어져 나온 횟수)."""
+        import numpy as np
+
+        if not len(self.times):
+            return 0.0, 0
+        near = np.abs(self.coarse - coarse.ravel()).mean(axis=1) < NEAR_DIFF
+        if not near.any():
+            return 0.0, 0
+        visits = 1 + int(np.count_nonzero(np.diff(self.times[near]) > RETURN_GAP))
+        return float(np.median(self.live[near])), visits
+
+    def is_person(self, coarse, live: float) -> bool:
+        if live > LIVE_MAX:
+            return True
+        usual, visits = self.around(coarse)
+        return usual > LIVE_MAX or (visits >= RETURNS and usual > NEAR_LIVE)
+
+    def flags(self, samples: list[dict]) -> list[bool]:
+        """이어진 장마다 사람 화면인지. 같은 화면이 이어지는 동안 절반 이상이 사람이면 모두 사람
+        (잠깐 가만히 있는 발표자). 몇 장만 사람이면 그대로 둬 슬라이드가 통째로 빠지지 않게 한다.
+        """
+        import numpy as np
+
+        flags = [self.is_person(x["coarse"], x["live"]) for x in samples]
+        start = 0
+        for i in range(1, len(samples) + 1):
+            if i < len(samples) and np.mean(np.abs(samples[i]["coarse"] - samples[i - 1]["coarse"])) < NEAR_DIFF:
+                continue
+            if i - start >= SHOT_MIN and sum(flags[start:i]) * 2 >= i - start:
+                flags[start:i] = [True] * (i - start)
+            start = i
+        return flags
+
+    @property
+    def zone(self):
+        """슬라이드 장들에서 자주 움직이는 칸 — 작은 발표자 자리."""
+        import numpy as np
+
+        if self._zone is None:
+            moved = [x["moved"] for x in self.samples if not self.is_person(x["coarse"], x["live"])]
+            zone = np.mean(moved, axis=0) > ZONE_SHARE if moved else np.zeros(GRID[::-1], bool)
+            self._zone = zone if np.count_nonzero(zone) <= zone.size // 3 else np.zeros_like(zone)
+        return self._zone
+
+
+def _sampled(frames, keep_picture: bool = False):
+    """(시각, 장면) 흐름 → 장마다 {at, edges, content, coarse, live, moved[, jpg]}.
+
+    긴 영상을 담을 수 있게 윤곽은 비트로 접고 회색 그림은 버린다.
+    """
+    import cv2
     import numpy as np
 
-    if run["count"] > FROZEN_MAX:
-        return False
-    hits = 0
-    for feat, moved in people:
-        if float(np.mean(np.abs(run["feat"]["coarse"] - feat["coarse"]))) >= 14:
-            continue
-        wrong, used = _differing(run["feat"], feat, moved | run["moved"])
-        hits += used >= 2 and wrong / used < SAME_BLOCKS
-        if hits >= 3:
-            return True
-    return False
+    def finish(at, frame, feat, neighbours):
+        live, moved = min((_motion(feat, other) for other in neighbours), key=lambda x: x[0],
+                          default=(0.0, np.zeros(GRID[::-1], bool)))
+        sample = {"at": at, "live": live, "moved": moved, "content": feat["content"], "coarse": feat["coarse"],
+                  "shape": feat["edges"].shape, "bits": np.packbits(feat["edges"] > 0)}
+        if keep_picture:
+            sample["jpg"] = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 97])[1]
+        return sample
+
+    waiting, before = None, None
+    for at, frame in frames:
+        feat = _features(frame)
+        if waiting:
+            yield finish(*waiting, [f for f in (before, feat) if f is not None])
+            before = waiting[2]
+        waiting = (at, frame, feat)
+    if waiting:
+        yield finish(*waiting, [before] if before is not None else [])
+
+
+def _unpack(sample: dict) -> dict:
+    import numpy as np
+
+    size = sample["shape"][0] * sample["shape"][1]
+    edges = (np.unpackbits(sample["bits"], count=size).reshape(sample["shape"]) * 255).astype(np.uint8)
+    return {"edges": edges, "content": sample["content"], "coarse": sample["coarse"]}
+
+
+def scan_screens(frames) -> Screens:
+    return Screens(list(_sampled(frames)))
 
 
 def read_frames(cap, start: float, end: float | None = None, step: float = 1):
@@ -483,68 +571,61 @@ def read_frames(cap, start: float, end: float | None = None, step: float = 1):
         yield index / fps, frame
 
 
-def find_slides(frames) -> tuple[list[dict], list[tuple[float, float]]]:
+def find_slides(frames, screens: Screens | None = None, log: list | None = None):
     """(시각, 장면) 흐름에서 서로 다른 슬라이드를 모두.
 
-    ([{at, frame, score}] 나온 순서, [(처음, 끝)] 슬라이드가 떠 있던 때). 장면은 흐름으로 받아
-    슬라이드 대표 장만 들고 있는다(긴 영상). 같은 슬라이드가 여러 번 나오면 가장 오래 떠 있던 때를 쓴다
-    — 예고편에서 스친 장은 본편과 하나가 된다.
+    ([{at, frame, score}] 나온 순서, [(처음, 끝)] 슬라이드가 떠 있던 때). screens 는 영상 전체의
+    본보기(없으면 이 흐름으로 만든다). 같은 슬라이드가 여러 번 나오면 가장 오래 떠 있던 때를 쓴다
+    — 예고편에서 스친 장은 본편과 하나가 된다. log 를 주면 장마다 잰 값을 담는다.
     """
-    runs, people, streak, run = [], [], [], None
+    import cv2
+    import numpy as np
+
+    samples = list(_sampled(frames, keep_picture=True))
+    screens = screens or Screens(samples)
+    zone = screens.zone
+    runs, run = [], None
 
     def close():
         nonlocal run
         if run and run["count"] >= 2:
+            run["frame"] = cv2.imdecode(run.pop("jpg"), cv2.IMREAD_COLOR)
             run["score"] = frame_score(run["frame"])
             if run["score"] >= GRAPH_MIN:
                 runs.append(run)
         run = None
 
-    def handle(at, frame, feat, neighbours):
-        nonlocal run, streak
-        ratio, moved = min((_motion(feat, other) for other in neighbours), key=lambda x: x[0],
-                           default=(0.0, feat["content"] & False))
-        if ratio > LIVE_MAX:  # 사람이 움직이거나 화면이 바뀌는 중
+    for sample, person in zip(samples, screens.flags(samples)):
+        if log is not None:
+            usual, visits = screens.around(sample["coarse"])
+            log.append((sample["at"], sample["live"], usual, visits, person))
+        if person:
             close()
-            streak.append((feat, moved))
-            if len(streak) == PEOPLE_RUN:
-                people.extend(streak)
-            elif len(streak) > PEOPLE_RUN and len(streak) % PEOPLE_RUN == 0 and len(people) < 400:
-                people.append((feat, moved))
-            return
-        streak = []
-        if run and _same_slide(run["feat"], feat, moved | run["moved"]):
+            continue
+        at, moved, feat = sample["at"], sample["moved"], _unpack(sample)
+        if run and _same_slide(run["feat"], feat, moved | run["moved"] | zone):
             if run["count"] == 1:  # 둘째 장이 대표(첫 장은 바뀐 직후일 수 있다)
-                run.update(at=at, frame=frame, feat=feat, moved=moved)
+                run.update(at=at, jpg=sample["jpg"], feat=feat)
+            run["moved"] = run["moved"] | moved
             run["count"] += 1
             run["end"] = at
-            return
+            continue
         close()
-        run = {"at": at, "start": at, "end": at, "frame": frame, "feat": feat, "moved": moved, "count": 1}
-
-    waiting, before = None, None
-    for at, frame in frames:
-        feat = _features(frame)
-        if waiting:
-            handle(*waiting, [f for f in (before, feat) if f is not None])
-            before = waiting[2]
-        waiting = (at, frame, feat)
-    if waiting:
-        handle(*waiting, [before] if before is not None else [])
+        run = {"at": at, "start": at, "end": at, "jpg": sample["jpg"], "feat": feat, "moved": moved, "count": 1}
     close()
 
-    runs = [r for r in runs if not _is_person_screen(r, people)]
     covered = [(r["start"], r["end"]) for r in runs]
     merged: list[dict] = []
     for r in runs:
         last = merged[-1] if merged else None
-        if last and r["start"] - last["end"] <= 2.5 and _built_on(last["feat"], r["feat"], last["moved"] | r["moved"]):
+        if last and r["start"] - last["end"] <= 2.5 and _built_on(last["feat"], r["feat"], last["moved"] | r["moved"] | zone):
             r = {**r, "start": last["start"], "count": r["count"] + last["count"]}
             merged.pop()
         merged.append(r)
     slides: list[dict] = []
     for r in merged:
-        n = next((n for n, s in enumerate(slides) if _same_slide(s["feat"], r["feat"], s["moved"] | r["moved"])), None)
+        n = next((n for n, s in enumerate(slides)
+                  if _same_slide(s["feat"], r["feat"], s["moved"] | r["moved"] | zone)), None)
         if n is None:
             slides.append(r)
         elif r["count"] > slides[n]["count"]:
@@ -593,7 +674,7 @@ def sample_window(cap, seconds: int) -> list[tuple[float, object]]:
     return samples
 
 
-def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dict]:
+def choose_scenes(samples: list[tuple[float, object]], seconds: int, screens: Screens | None = None) -> list[dict]:
     """같은 장면끼리 묶어 [1등, 다른 장면, 다른 장면]. 각 항목 {at, frame, score, graph}."""
     import cv2
     import numpy as np
@@ -609,7 +690,8 @@ def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dic
                       "stable": not near or min(near) < STABLE_DIFF})
     feats = [_features(frame) for _, frame in samples]
     for i, shot in enumerate(shots):
-        shot["live"] = _live(feats, i)[0]
+        live = _live(feats, i)[0]
+        shot["person"] = screens.is_person(feats[i]["coarse"], live) if screens else live > LIVE_MAX
     stable = [s for s in shots if s["stable"]] or shots
 
     groups: list[list[dict]] = []
@@ -627,7 +709,7 @@ def choose_scenes(samples: list[tuple[float, object]], seconds: int) -> list[dic
         best = good[len(good) // 2]  # 비슷하면 그 장면의 가운데 장
         distance = min(abs(s["at"] - seconds) for s in group)
         # 글·선이 많아도 계속 움직이는 화면은 사람이다(무늬 옷·얼굴 못 찾는 진행자)
-        graph = top >= GRAPH_MIN and float(np.median([s["live"] for s in group])) <= LIVE_MAX
+        graph = top >= GRAPH_MIN and sum(s["person"] for s in group) * 2 <= len(group)
         face = graph and face_share(_score_area(best["frame"])) > 0
         picks.append({**best, "score": top, "graph": graph, "defer": face and top < SURE_MIN,
                       "check": graph and (face or top < SURE_MIN),
@@ -1019,16 +1101,20 @@ def cmd_scenes(yt, value: str, times: list[str], source: str | None = None, clip
         number = max((item["no"] for item in state["items"]), default=0)
         cap = cv2.VideoCapture(str(video))
         try:
+            screens = _screens_of(yt, vid, folder, video, out)
             for done, want in enumerate(new, 1):
                 end = want.get("end")
                 span = clock(want["seconds"]) + (f"~{clock(end)}" if end else "")
                 print(f"{len(new)}곳 중 {done}곳: {span} {want['desc']}", flush=True)
                 shots = []  # 대표마다 후보 묶음 하나
                 if end:  # 구간: 끝까지 훑어 서로 다른 슬라이드를 모두
-                    slides, _ = find_slides(read_frames(cap, want["seconds"], end))
+                    slides, _ = find_slides(read_frames(cap, want["seconds"], end), screens)
                     shots = [[{**x, "graph": True, "check": False}] for x in slides]
                 if not shots:  # 시각 하나, 또는 구간에서 슬라이드를 못 찾음
-                    picks = choose_scenes(sample_window(cap, want["seconds"]), want["seconds"])
+                    samples = sample_window(cap, want["seconds"])
+                    if end:  # 구간 밖의 슬라이드를 끌어오지 않는다
+                        samples = [x for x in samples if want["seconds"] <= x[0] <= end]
+                    picks = choose_scenes(samples, want["seconds"], screens)
                     shots = [picks] if picks else []
                 if not shots:
                     failed.append(clock(want["seconds"]))
@@ -1085,8 +1171,36 @@ def _finish(out: Path, vid: str, info: dict, state: dict, failed: list[str]) -> 
     return 1 if failed else 0
 
 
+def _screens_of(yt, vid: str, folder: Path, video: Path, out: Path) -> Screens:
+    """사람 화면을 알아보려고 영상 전체를 한 번 훑는다."""
+    import cv2
+
+    length = _video_size(video)[1]
+    scan = video if length < SCAN_SHORT else get_scan_video(yt, vid, folder, video)
+    print(f"발표자 화면을 알아보려고 영상 전체({clock(length)})를 먼저 훑는 중…", flush=True)
+    cap = cv2.VideoCapture(str(scan))
+    try:
+        screens = scan_screens(read_frames(cap, 0))
+    finally:
+        cap.release()
+    rows = []
+    for x, person in zip(screens.samples, screens.flags(screens.samples)):
+        usual, visits = screens.around(x["coarse"])
+        rows.append((x["at"], x["live"], usual, visits, person))
+    _write_measures(out, rows)
+    return screens
+
+
+def _write_measures(out: Path, rows: list) -> None:
+    """잰 값(숫자만) — 잘못 갈랐을 때 기준을 맞추는 데 쓴다."""
+    out.mkdir(parents=True, exist_ok=True)
+    lines = ["초,움직임,비슷한장_움직임,나온횟수,사람"]
+    lines += [f"{at:.0f},{live:.2f},{usual:.2f},{visits},{int(person)}" for at, live, usual, visits, person in rows]
+    _atomic_write(out / "훑기.csv", "\n".join(lines) + "\n")
+
+
 def get_scan_video(yt, vid: str, folder: Path, full: Path) -> Path:
-    """--all 에서 훑을 작은 화질. 못 받으면 큰 것을 그대로 훑는다(느림)."""
+    """훑을 때 쓸 훑을 작은 화질. 못 받으면 큰 것을 그대로 훑는다(느림)."""
     target = folder / "video" / f"{vid}.360.mp4"
     if not (target.exists() and _video_size(target)[0]):
         print("훑을 작은 화질을 받는 중(360p)…", flush=True)
@@ -1129,13 +1243,15 @@ def cmd_all_slides(yt, value: str) -> int:
                 print(f"{clock(at)} 까지 봄", flush=True)
             yield at, frame
 
+    measures: list = []
     cap = cv2.VideoCapture(str(scan))
     try:
-        slides, covered = find_slides(with_progress(read_frames(cap, 0)))
+        slides, covered = find_slides(with_progress(read_frames(cap, 0)), log=measures)
     finally:
         cap.release()
 
     out = folder / "장면"
+    _write_measures(out, measures)
     (out / "후보").mkdir(parents=True, exist_ok=True)
     state = load_state(out)
     old = _old_items(out, state)

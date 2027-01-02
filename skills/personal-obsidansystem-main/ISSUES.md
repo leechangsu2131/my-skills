@@ -32,11 +32,12 @@ _없음_
   4. `_run_quiet` 에 `GIT_TERMINAL_PROMPT=0`·`GCM_INTERACTIVE=never` 추가(`pythonw` 무창 실행 시 로그인 창 멈춤 방지).
   5. 2주차 변화 있을 때 항목별 변경 먼저 + 마지막 `나머지(전체):` 한 줄 요약.
   6. 안 쓰는 인자(`include_empty_target`), PyYAML 수동 폴백, `_keys_for` 제거 및 `git_first_added_dates` 4회→1회 통합(`-c core.quotepath=false` 로 한글 경로 수정).
+  7. 진짜 볼트 첫 실행에서 `Author identity unknown` 발견 → `git config` 에 `user.name`/`user.email` 이 없으면 커밋 명령에만 `-c user.name=vault-weekly -c user.email=vault-weekly@local` 부여(볼트 설정 불변).
 - **겪은 일**: `gemini_ask` 의 기본 대기 `model_timeout=180` 초는 첫 모델이 느릴 때 4개 모델 체인으로 길어져 60초로 줄였다(51초 완료). 코드 블록 제거를 정규식 대신 줄 단위 상태 기계로 처리해 옵시디언과 같게 맞췄다.
 - **시험**: `tests/test_vault_weekly.py` 검토 회귀 시험 8개 추가 포함 `tests/` 전체 통과(가짜 볼트).
 - **관련 파일**: `vault_weekly.py`, `tests/test_vault_weekly.py`, `SKILL.md`, `docs/intents/vault-weekly.md`, `docs/TASKS.md`
 - **종류**: 주간 점검
-→ 노하우: KNOWHOW.md §5~10
+→ 노하우: KNOWHOW.md §5~11
 
 ### ISSUE-010: 같은 이름 노트를 흡수할 때 원본을 삭제하는 문제 (2027-01-01)
 - **상태**: 🟢 해결 (2027-01-01)

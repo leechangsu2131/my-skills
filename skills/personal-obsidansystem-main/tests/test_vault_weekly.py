@@ -629,3 +629,33 @@ def test_second_week_shows_changes_first_and_summary_line(tmp_path: Path):
     assert "3. 새로 위키 미반영 Clippings 1개" in w2
     assert "나머지(전체): 활성 3 · 깨진 링크 2 · 외톨이 2" in w2
     assert w2.index("새로 깨진 링크") < w2.index("나머지(전체):")
+
+
+def test_publish_commits_without_git_author_config(tmp_path: Path, monkeypatch):
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+    seed = tmp_path / "seed"
+    subprocess.run(["git", "clone", str(origin), str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "Test"], check=True)
+    _write(seed / "README.md", "init\n")
+    subprocess.run(["git", "-C", str(seed), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+    # user.name / user.email 이 없는 볼트·전역 환경에서도 임시 커밋이 성공해야 한다
+    vault = tmp_path / "vault"
+    subprocess.run(["git", "clone", str(origin), str(vault)], check=True, capture_output=True)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
+    monkeypatch.delenv("GIT_AUTHOR_NAME", raising=False)
+    monkeypatch.delenv("GIT_AUTHOR_EMAIL", raising=False)
+    monkeypatch.delenv("GIT_COMMITTER_NAME", raising=False)
+    monkeypatch.delenv("GIT_COMMITTER_EMAIL", raising=False)
+
+    status = vw.publish_to_vault(vault, "daily/주간/2026-W52.md", "# ok\n", "weekly: W52", retry_wait=0)
+    assert status == "pushed"
+    show = subprocess.run(["git", "-C", str(origin), "show", "main:daily/주간/2026-W52.md"], check=True, capture_output=True, text=True, encoding="utf-8")
+    assert show.stdout == "# ok\n"
+    # 볼트 로컬 설정은 건드리지 않는다
+    assert subprocess.run(["git", "-C", str(vault), "config", "--local", "--get", "user.name"], capture_output=True).returncode != 0

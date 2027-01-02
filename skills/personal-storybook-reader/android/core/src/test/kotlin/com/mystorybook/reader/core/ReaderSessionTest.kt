@@ -73,4 +73,29 @@ class ReaderSessionTest {
         assertNull(session.onSeen("가", 13_000)); assertNull(session.onSeen("가", 14_500))
         assertEquals(Action.Play("가"), session.onSeen("가", 16_000))
     }
+
+    @Test fun `말로 고른 책은 앞에 놓인 다 읽은 책에 빼앗기지 않는다`() {
+        start(); session.onFinished()
+        assertNull(session.onSeen("가", 1000))
+        assertNull(session.onSeen(null, 1200))          // 한 번 놓쳐도
+        assertEquals(Action.Play("콩"), session.choose("콩", 1300))
+        for (t in 1..10) assertNull(session.onSeen("가", 1500L + t * 1500))
+        assertEquals("콩", session.title)
+        // 치워지고 10초가 지나면 그 책도 다시 바꿔 읽을 수 있다.
+        for (t in 0..8) assertNull(session.onSeen(null, 20_000L + t * 1500))
+        assertNull(session.onSeen("가", 40_000)); assertNull(session.onSeen("가", 41_500))
+        assertEquals(Action.Play("가"), session.onSeen("가", 43_000))
+    }
+
+    @Test fun `앞에 책이 없을 때 말로 고르면 그대로 읽고 새 표지는 평소대로 바꾼다`() {
+        assertEquals(Action.Play("콩"), session.choose("콩", 0))
+        assertNull(session.onSeen("나", 1500)); assertNull(session.onSeen("나", 3000))
+        assertEquals(Action.Play("나"), session.onSeen("나", 4500))
+    }
+
+    @Test fun `말로 고른 책의 표지가 보여도 처음부터 다시 틀지 않는다`() {
+        session.choose("콩", 0)
+        for (t in 1..10) assertNull(session.onSeen("콩", t * 1500L))
+        assertEquals(ReaderSession.State.PLAYING, session.state)
+    }
 }

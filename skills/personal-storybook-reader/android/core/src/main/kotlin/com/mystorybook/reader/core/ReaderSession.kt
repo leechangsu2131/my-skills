@@ -14,6 +14,7 @@ sealed interface Action {
  * - 읽는 중에 다른 책이 [switchAfter]번 잇달아 보이면 그 책으로 바꾼다. 책장을 넘기며 '모름'이 나와도 계속 읽는다.
  * - 어른이 '다른 책'이라고 고치면([correct]) 잘못 본 이름은 [forgetMs] 동안 안 보일 때까지 모른 척한다.
  * - 다 읽은 책은 표지가 [goneMs] 동안 안 보였다가 다시 보여야 또 튼다. 표지를 내려놓은 채 끝없이 되풀이하지 않게.
+ * - 말로 고른 책([choose])은 눈앞에 놓인 다른 책에 빼앗기지 않는다. 그 책이 치워지면 평소대로다.
  */
 class ReaderSession(
     private val startAfter: Int = 2,
@@ -69,6 +70,15 @@ class ReaderSession(
         val old = title
         val action = play(book)
         wrong = old?.takeIf { it != book }
+        return action
+    }
+
+    /** 말로 [book] 을 골랐다. 지금 앞에 보이는 다른 책은 [correct] 처럼 [forgetMs] 동안 안 보일 때까지 모른 척한다. */
+    fun choose(book: String, nowMs: Long): Action {
+        // 방금까지 보인 책(한두 번 놓친 것 포함). 이미 모른 척하던 책이 있으면 그 책이 앞에 있다.
+        val inFront = seen ?: wrong ?: title?.takeIf { goneSince?.let { since -> nowMs - since < goneMs } ?: true }
+        val action = play(book)
+        wrong = inFront?.takeIf { it != book }
         return action
     }
 

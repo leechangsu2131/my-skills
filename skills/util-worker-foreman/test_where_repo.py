@@ -364,7 +364,7 @@ def test_spent_reviewer_is_not_waited_for(repo, capsys):
     spent(repo, "176", "21:00")
     row = line(where(capsys), "PR #400")
     assert "claude-web-176 소진, 21:00 풀림" in row and "기다리기" not in row, row
-    assert "다른 계정에 「PR #400 검토해 줘」" in row, row
+    assert "다른 계정에 「PR #400 검토해 줘(검토중 표시는 --force 로)」" in row, row
 
 
 def test_spent_approver_hands_merge_to_any_window(repo, capsys):
@@ -384,3 +384,20 @@ def test_spent_named_merger_is_waited_for():
     # '합치기: 이름' 은 도구가 다른 창의 합치기를 거절한다
     assert "claude-web-9 소진, 23:00 풀림" in item["note"], item
     assert item["next"] == "기다리기 — 합치기는 claude-web-9 몫(23:00 풀림)", item
+
+
+@pytest.mark.parametrize("boss", ["", "합치기: w2"])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_rule_file_pr_is_sent_to_teacher_pc_not_to_a_worker(boss, stopped):
+    """규칙 파일을 바꾼 PR 은 작업자 누구도 못 합침 — 「걸린 것 풀고 합쳐」라고 하지 않는다(PR #393 검토)."""
+    import unfinished
+    now = datetime.now(timezone.utc)
+    pr = pr_queue.Pr(
+        number=393, title="t", branch="task/T316-x", draft=False, head_sha="abc1234", body=boss,
+        files=[{"filename": "tools/claim_task.py", "status": "modified", "patch": "+x"}], authors={"w1"},
+        mergeable=True, ci="success", ci_note="", head_time=now - timedelta(hours=1),
+        reviews=[pr_queue.Review("w2", "통과", "ok", now, None)], claims=[], trusted=True, teacher_flag=False)
+    manager = {"cards": [{"worker": "w2", "kind": "stopped", "kind_note": "23:00 풀림"}]} if stopped else {}
+    item = unfinished.build([pr], {}, {}, {}, [], {}, {}, "", manager, now)["prs"]["merge"][0]
+    assert item["next"] == "교사 PC(총괄)에 「PR #393 합쳐 줘」", item
+    assert "교사 PC" in item["note"], item

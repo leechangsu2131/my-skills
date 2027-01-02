@@ -113,7 +113,10 @@ def _pr_item(pr, logs: dict, titles: dict, tasks: str, manager: dict, now: datet
         waiting_ci = bool(left) and all(x.startswith(("CI 진행 중", "CI 결과가 아직", "GitHub 가 아직")) for x in left)
         if merger_resume and merger != who:
             extra.append(f"{merger} 소진, {merger_resume} 풀림")
-        if merger_resume and boss:   # '합치기: 이름' 은 도구가 다른 창의 합치기를 거절함
+        if any("교사 PC" in x for x in left):   # 작업자는 못 푸는 걸림(규칙 파일·P) — 누구에게 시켜도 거절됨
+            note = next(x for x in left if "교사 PC" in x)
+            nxt = f"교사 PC(총괄)에 「{ref} 합쳐 줘」"
+        elif merger_resume and boss:   # '합치기: 이름' 은 도구가 다른 창의 합치기를 거절함
             nxt = f"기다리기 — 합치기는 {boss} 몫({merger_resume} 풀림)"
         elif merger_resume and state != "approved":   # 검토 없는 쉬운 일은 쓴 사람만 합침
             nxt = f"다른 계정에 「{ref} 검토해 줘」"
@@ -134,8 +137,8 @@ def _pr_item(pr, logs: dict, titles: dict, tasks: str, manager: dict, now: datet
         extra.insert(0, f"{claimed} 검토 중 표시")
         if claimed != who:
             extra.append(f"{claimed} 소진, {claimed_resume} 풀림")
-        if group == "review":
-            nxt = f"다른 계정에 「{ref} 검토해 줘」"
+        if group == "review":   # 표시가 30분 안이면 pr_queue --review 가 거절하므로 --force 까지 말함
+            nxt = f"다른 계정에 「{ref} 검토해 줘(검토중 표시는 --force 로)」"
     elif claimed:
         extra.insert(0, f"{claimed} 검토 중")
         if group != "teacher":

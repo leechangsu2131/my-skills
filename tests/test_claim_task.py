@@ -681,7 +681,7 @@ def test_bundle_pr_matches_exact_s8_skill_boundary():
     assert not ct.bundle_pr_matches("task/S8-other-personal-storybook-reader", *args)
 
 
-def test_bundle_s8_waits_two_hours_unless_rescue(repos, monkeypatch, capsys):
+def test_bundle_s8_waits_two_hours_even_with_rescue(repos, monkeypatch, capsys):
     put_bundle(repos)
     monkeypatch.chdir(repos["a"])
     ct.bundle_files.cache_clear()
@@ -702,8 +702,8 @@ def test_bundle_s8_waits_two_hours_unless_rescue(repos, monkeypatch, capsys):
     assert seen_limits == [2.0] and all(kinds != ("takeover",) for _, kinds in picked)
     ns.rescue = True
     assert ct.run_bundle(ns) == 1
-    assert seen_limits == [2.0, 0]
-    assert picked[-1][1] == ("takeover",)
+    assert seen_limits == [2.0, 2.0]  # 소진 안 된 남의 S8 까지 넘어가지 않게
+    assert all(kinds != ("takeover",) for _, kinds in picked)
     ct.bundle_files.cache_clear()
 
 

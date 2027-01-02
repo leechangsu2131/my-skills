@@ -746,8 +746,8 @@ def run_bundle(a) -> int:
                 return r
         # 묶음 스킬 S8 이 이미 있으면 표의 새 일을 주기 전에 같은 일을 이어 간다.
         skills = set(bundle_field(bundle_files()[path], "스킬"))
-        s8_limit = 0 if getattr(a, "rescue", False) else a.stale_hours
-        s8_plans = [(skill, evaluate(ISSUE_TASK, skill, a.name, s8_limit, for_next=True)) for skill in sorted(skills)]
+        # --rescue 여도 2시간 규칙 그대로 — 누가 소진됐는지 이 도구는 몰라, 0 이면 방금 올린 남의 가지까지 가져감(PR #393 검토)
+        s8_plans = [(skill, evaluate(ISSUE_TASK, skill, a.name, a.stale_hours, for_next=True)) for skill in sorted(skills)]
         for skill, ev in s8_plans:
             if ev["action"] == "mine":
                 print(f"✅ {ISSUE_TASK} ({skill}) 는 이미 {a.name} 가 잡은 일이에요(이어서 하세요): {', '.join(ev['branches'])}")
@@ -854,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--not-skill", nargs="+", default=[], metavar="스킬", help="--next 가 고르는 S8 에서 뺄 스킬(다른 사람이 고치는 중일 때)")
     ap.add_argument("--bundle", metavar="부르는 말", help="--next 를 그 묶음(docs/bundles/) 안에서만")
     ap.add_argument("--rescue", action="store_true",
-                    help="--bundle 과 함께: 고칠 것이 달린 PR 또는 묶음 스킬의 멈춘 S8 가지를 기다리지 않고 이어받음(소진 확인 때)")
+                    help="--bundle 과 함께: 고칠 것이 달린 남의 PR 을 기다리지 않고 바로 이어받음(쓴 사람이 소진된 것을 책임자가 알 때)")
     ap.add_argument("--no-peer", action="store_true", help="--next 에서 PR 검토·합치기 단계를 건너뜀")
     a = ap.parse_args(argv)
     try:  # tools/·docs/ 에서 돌려도 pathspec(skills/*, docs/worklog/)이 맞게 저장소 맨 위로(검토 2026-11-28)

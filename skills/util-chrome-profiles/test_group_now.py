@@ -1,5 +1,5 @@
 """ISSUE-232 그룹이 지금 하는 일 — 실제 답·작업표(2026-12-25 홈페이지·투자)에서 뽑은 꼴."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import group_now as gn
 import pytest
@@ -276,14 +276,16 @@ def test_todo_says_whose_turn_when_someone_took_over(tmp_path, monkeypatch, qapp
         # 실제 화면은 when 이 비고 시각은 글 끝에만 있다(12-25 — '3시간 전'으로 쓴 시험은 통과하고 실제는 안 됐다)
         said = lambda mine, text, when: {"chat": {"streaming": False, "messages": [
             {"who": "나", "text": mine, "when": ""}, {"who": "Claude", "text": f"{text} {when}", "full": text, "when": ""}]}}
-        mgr.replies = {182: said("검토해줘", "해주실 일 claude-web-1427 에게 반영해줘", "1월 2일 오후 5:30"),
-                       181: said("검토 댓글을 네가 반영해 줘", "고쳤습니다. 코드 확인은 182가 합니다", "1월 3일 오전 4:03")}
+        # 날짜를 박아 두면 그 날 전후로 해(올해·작년)가 갈려 깨진다(ISSUE-297) — 지난 날짜를 오늘에서 센다
+        day = lambda ago: f"{(d := datetime.now() - timedelta(days=ago)).month}월 {d.day}일"
+        mgr.replies = {182: said("검토해줘", "해주실 일 claude-web-1427 에게 반영해줘", f"{day(3)} 오후 5:30"),
+                       181: said("검토 댓글을 네가 반영해 줘", "고쳤습니다. 코드 확인은 182가 합니다", f"{day(2)} 오전 4:03")}
         mgr.profiles = {**mgr.profiles, "a": "181", "b": "182", "c": "1427"}
         ask = {"text": "❓ 182: 답이 필요해요", "key": "182", "hwnd": 182, "bundle": "ask", "who": "182"}
         rows = mgr.add_group_now("투자", cards, [ask])
         assert rows[0]["icon"] == "🔗" and rows[0]["passed"] == ["182"]
         assert ask["text"].startswith("🔗 181 → 182 검토 차례 · DART 키 가리기")
-        mgr.replies[182] = said("검토해줘", "더 고칠까요?", "1월 3일 오전 9:10")      # 182 가 더 늦게 물었으면 그 물음 그대로
+        mgr.replies[182] = said("검토해줘", "더 고칠까요?", f"{day(2)} 오전 9:10")      # 182 가 더 늦게 물었으면 그 물음 그대로
         ask["text"] = ""
         mgr.add_group_now("투자", cards, [ask])
         assert ask["text"].startswith("❓ 182: ")

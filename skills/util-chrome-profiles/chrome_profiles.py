@@ -2332,6 +2332,25 @@ def permission_choice(connector: str, tool: str) -> str:
     return "ask"
 
 
+# 웹 읽기 허용 창(01-02): '<AI 가 주소에 묻는 말> 거부 · 이 웹사이트에서 항상 허용 · 한 번 허용' — '사용하려고'·'승인 필요'가
+# 없어 두 시간 멈춤(ISSUE-298). 글은 대화에도 그대로 적힐 수 있어 **실제 단추 셋**으로만 알아본다
+WEB_ALWAYS_NAMES = ("이 웹사이트에서 항상 허용",)
+WEB_FETCH = ("웹", "fetch")   # (커넥터, 도구) — 웹 읽기는 읽기 도구('범위대로'에서도 늘 허용)
+# 권한 창의 단추만: 이름이 '…허용'·'…거부' 로 끝나거나 Allow·Deny 로 시작. 커넥터 설정의 '…: 모든 도구에 대한 권한',
+# 생각 요약 단추('Checking the allowed …')는 아니다(ISSUE-298)
+_PERM_BUTTON = re.compile(r"(?:허용|거부)(?:하기| 안 함)?$|^(?:always\s+)?(?:allow|deny)\b", re.I)
+
+
+def is_permission_button(name: str) -> bool:
+    return bool(_PERM_BUTTON.search((name or "").strip()))
+
+
+def is_web_fetch_dialog(buttons) -> bool:
+    names = {str(b).strip() for b in buttons or ()}
+    return (bool(names & set(WEB_ALWAYS_NAMES)) and bool(names & set(ALLOW_ONCE_NAMES))
+            and bool(names & {"거부", "Deny"}))
+
+
 STALE_PAGE_TEXTS = ("이 페이지는 최신 버전이 아닙니다", "This page is out of date")   # claude.ai 새 판 안내(ISSUE-059)
 RELOAD_NAMES = ("새로고침", "Refresh", "Reload")
 RELOAD_COOLDOWN = 120
@@ -5226,6 +5245,7 @@ class TextScanner(QObject):
         self.no_click_urls: set[str] = set()     # 멈춘 대화 주소 — 방금 연 창은 위 번호에 아직 없다(ISSUE-299)
         self.allow_level = "notify"              # 커넥터 권한 요청 — all·scope·notify(ISSUE-092·093)
         self.asked_allow: set[tuple[int, str]] = set()   # (창, 도구) — '직접 확인' 알림은 한 번만
+        self.allow_waiting: set[int] = set()     # 권한 창이 떠 있는데 못 누른 창(ISSUE-298)
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
         self.last_reload: dict[int, float] = {}  # hwnd → '최신 버전 아님' 새로고침을 누른 때(ISSUE-059)
         self.chat_projects: dict[int, tuple[str, str]] = {}  # hwnd → (대화 주소, 그 대화의 프로젝트) — 주소가 바뀔 때만 다시 읽음
@@ -5259,7 +5279,7 @@ class TextScanner(QObject):
 
     @staticmethod
     def _permission_allow_buttons(hwnd: int) -> list[str]:
-        """권한 요청의 '허용/Allow' 단추 이름만 최대 8개 읽는다."""
+        """권한 창의 허용·거부 단추 이름만 읽는다. 창은 화면 맨 아래라 많으면 뒤의 8개."""
         auto, client = _uia()
         doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
             auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
@@ -5275,18 +5295,25 @@ class TextScanner(QObject):
                     continue
                 name = str(getattr(control, "Name", "") or "").strip()
                 # '거부' 도 읽는다 — 문구를 못 읽어도 거부+허용 단추가 함께 있으면 권한 요청임(ISSUE-249)
-                if name and re.search(r"허용|allow|거부|deny", name, re.I) and name not in out:
+                if is_permission_button(name) and name not in out:
                     out.append(name)
-                    if len(out) == 8:
-                        break
             except Exception:
                 continue
-        return out
+        return out[-8:]
 
     def try_allow(self, hwnd: int, text: str | None) -> tuple[str, str, str] | None:
         """커넥터 권한 요청이 보이면 단계(allow_level)대로 누른다(ISSUE-092·093) → (선택, 커넥터, 도구) 또는 None.
         '직접 확인'은 누르지 않고 (창, 도구)마다 한 번만 알린다. 사람이 그 창을 쓰는 중(앞 창 + 30초 안 입력)이면 미룬다."""
+        getattr(self, "allow_waiting", set()).discard(hwnd)
         prompt, perm_kind = _permission_parse_kind(text)
+        web = False
+        if any(n in " ".join((text or "").split()) for n in WEB_ALWAYS_NAMES):
+            try:
+                web = is_web_fetch_dialog(self._permission_allow_buttons(hwnd))
+            except Exception:
+                web = False
+            if web:   # 앞 대화에 남은 옛 권한 문구보다 지금 떠 있는 창이 먼저(ISSUE-298)
+                prompt, perm_kind = WEB_FETCH, ""
         new_phrase = bool(perm_kind)
         forced = ""   # 문구를 못 읽어도 권한 요청이 분명하고 '모두 허용'이면 단추 이름으로 고른 것(ISSUE-249)
         if not prompt:
@@ -5318,12 +5345,15 @@ class TextScanner(QObject):
                     found = re.search(r"사용하려고|허용|Allow|wants to|권한", tail, re.I)
                     excerpt = tail[max(0, found.start() - 80):found.end() + 80][:160] if found else tail[-160:]
                     excerpt = _mask_email_short(excerpt)
+                    if deny:
+                        self.allow_waiting.add(hwnd)
                     conversation = self._allow_chat.get(hwnd) or excerpt
                     self._log_allow_diagnostic(hwnd, f"unparsed:{conversation}", "문구 못 읽음",
                                                 f"{excerpt} | 단추: {', '.join(buttons)}")
             if not forced:
                 return None
         connector, tool = prompt
+        self.allow_waiting.add(hwnd)   # 누르면 아래에서 뺀다
         choice = forced or level_choice(self.allow_level, permission_choice(connector, tool))
         if connector == REPO_ADD and choice == "always":   # 저장소 추가 창엔 '항상 허용'이 없다 — '모두 허용'이어도 한 번 허용
             choice = "once"
@@ -5339,7 +5369,8 @@ class TextScanner(QObject):
             return None
         previous = win32gui.GetForegroundWindow()
         try:
-            pressed = auto_click_once(hwnd, list(ALLOW_ALWAYS_NAMES if choice == "always" else ALLOW_ONCE_NAMES),
+            always = WEB_ALWAYS_NAMES if web else ALLOW_ALWAYS_NAMES
+            pressed = auto_click_once(hwnd, list(always if choice == "always" else ALLOW_ONCE_NAMES),
                                       skip_if_streaming=False)
             if not pressed and choice == "always":
                 pressed = auto_click_once(hwnd, list(ALLOW_ONCE_NAMES), skip_if_streaming=False)
@@ -5353,12 +5384,17 @@ class TextScanner(QObject):
             except Exception:
                 buttons = []
             buttons = [b for b in buttons if re.search(r"허용|allow", b, re.I)]
+            if not buttons:
+                self.allow_waiting.discard(hwnd)   # 글만 남고 창은 없음
             self._log_allow_diagnostic(hwnd, tool, "단추 못 찾음",
                                         f"단추: {', '.join(buttons)}" if buttons else "근처 단추 없음")
             return None
         if previous != hwnd:
             time.sleep(0.3)
             keep_foreground(previous)
+        self.allow_waiting.discard(hwnd)
+        if web:
+            confirm_signal(298, f"웹 읽기 허용: {self.window_names.get(hwnd) or hwnd}")
         if new_phrase or forced:   # 성공한 뒤에만(ISSUE-249)
             confirm_signal(249, f"새 문구 권한 허용: {connector} · {tool}")
         if perm_kind == "read_ko":
@@ -13128,7 +13164,8 @@ class Manager(QMainWindow):
             row["status"] = status
             buttons = list(result.get("buttons") or [])
             snap = stuck_watch.Snapshot(url=url, status=status, text=result.get("text"), buttons=buttons,
-                                        known_prompt=bool(permission_prompt(result.get("text"))), alive=hwnd in self.windows)
+                                        known_prompt=bool(permission_prompt(result.get("text"))) or is_web_fetch_dialog(buttons),
+                                        alive=hwnd in self.windows)
             detected = row["watch"].update(snap, now)
             if row["watch"].done:
                 self._clear_stuck(hwnd, row)
@@ -13377,7 +13414,9 @@ class Manager(QMainWindow):
         else:
             self.update_reply(hwnd, chat)
             fresh = not chat["streaming"] or (self.replies.get(hwnd) or {}).get("sig") != before
-            how = "다시 그려 읽음" if fresh else "다시 그려도 그대로 — 정말 도는 중"
+            waiting = hwnd in getattr(getattr(self, "scanner", None), "allow_waiting", ())   # 권한 창이 떠 있음(ISSUE-298)
+            how = ("다시 그려 읽음" if fresh else "권한 창이 떠 있음 — 허용을 기다림" if waiting
+                   else "다시 그려도 그대로 — 정말 도는 중")
             if still_min and fresh:
                 confirm_signal(209, f"앞으로 안 꺼내고 다시 읽음: {label}", cooldown=0)
         if not still_min:   # 못 읽던 창(ISSUE-229) — 읽힌 것이 있을 때만 성공

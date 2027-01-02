@@ -15,6 +15,9 @@ import web_stop
 LOGIN_RE = re.compile(r"/(?:login|sign[-_]in|signin|auth)(?:/|$)", re.I)
 LIMIT_RE = re.compile(r"사용량 제한에 도달")
 STOP_WORDS = ("응답 중단", "응답 중지", "중지", "Stop", "stop")
+SETTLE_SECONDS = 60   # 멈춤 단추 없이 글이 이만큼 그대로여야 끝(ISSUE-288 — 조사 중에는 잠깐씩 멈춘다)
+PROJECT_RE = re.compile(
+    r"(?:(?:https://)?claude\.ai/project/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?")
 
 
 class ClaudeWebError(RuntimeError):
@@ -78,12 +81,41 @@ def login_wait_state(url: str, since: float | None, now: float, threshold: float
     return None, False
 
 
-def answer_complete(busy: bool, same_count: int) -> bool:
-    return not busy and same_count >= 3
+def answer_complete(busy: bool, same_count: int, quiet_seconds: float) -> bool:
+    return not busy and same_count >= 3 and quiet_seconds >= SETTLE_SECONDS
+
+
+def project_id(value: str) -> str:
+    """--project 에 받은 프로젝트 주소나 ID 에서 ID 만. 이름은 받지 않는다."""
+    match = PROJECT_RE.fullmatch(value.strip())
+    if not match:
+        raise ClaudeWebError(f"--project 에는 프로젝트 주소(https://claude.ai/project/…)나 ID 를 적습니다: {value}")
+    return match.group(1)
+
+
+def on_start_page(url: str, pid: str) -> bool:
+    """새 대화를 보내도 되는 화면인가. 주소창 글은 https:// 가 빠져 있을 수 있다."""
+    if not pid:
+        return "/new" in url
+    return bool(re.search(rf"claude\.ai/project/{pid}/?(?:[?#]|$)", url))
+
+
+def wait_model_label(native, hwnd: int) -> str:
+    """입력칸이 먼저 뜨고 모델 단추는 늦게 그려진다. 새 기능 안내가 가리면 한 번 닫는다. 못 읽으면 ''."""
+    label = native.model_label(hwnd)
+    end = time.monotonic() + 25
+    dismissed = False
+    while not label and time.monotonic() < end:
+        if not dismissed and native.dismiss_announcement(hwnd):
+            dismissed = True
+            end = time.monotonic() + 25
+        time.sleep(1)
+        label = native.model_label(hwnd)
+    return label
 
 
 def write_answer(out: str, model: str, url: str, answer: str, links: list[str], *, incomplete: bool, screen_fallback: bool = False) -> str:
-    heading = ("미완성\n" if incomplete else "") + ("화면 전체\n" if screen_fallback else "")
+    heading = ("미완성\n아직 끝나지 않음 — 아래는 중간 글입니다\n" if incomplete else "") + ("화면 전체\n" if screen_fallback else "")
     result = f"{heading}모델·노력: {model}\n대화 주소: {url}\n\n{answer.strip()}\n"
     if links:
         result += "\n## 답에 붙은 주소\n" + "\n".join(links) + "\n"
@@ -234,16 +266,11 @@ class Native:
         self.foreground_action(hwnd, lambda: close.GetInvokePattern().Invoke())
         return True
 
+    def current_model(self, hwnd: int) -> str:
+        return wait_model_label(self, hwnd)
+
     def choose_max(self, hwnd: int) -> str:
-        label = self.model_label(hwnd)
-        end = time.monotonic() + 25   # 입력칸이 먼저 뜨고 모델 단추는 늦게 그려진다
-        dismissed = False
-        while not label and time.monotonic() < end:
-            if not dismissed and self.dismiss_announcement(hwnd):
-                dismissed = True
-                end = time.monotonic() + 25
-            time.sleep(1)
-            label = self.model_label(hwnd)
+        label = wait_model_label(self, hwnd)
         if "최대" in label:
             return label
         buttons = self.read_retry(hwnd, ("ButtonControl", "MenuItemControl", "RadioButtonControl"))
@@ -348,12 +375,16 @@ class Native:
         self.win32gui.PostMessage(hwnd, self.win32con.WM_CLOSE, 0, 0)
 
 
-def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: float = 3600,
-            trial: bool = False, native=None, again: bool = False) -> str:
+def run_ask(profile: str, prompt: str, out: str, think: str | None = None, timeout: float = 3600,
+            trial: bool = False, native=None, again: bool = False, project: str | None = None) -> str:
     if not prompt.strip():
         raise ClaudeWebError("질문이 비어 있습니다.")
     if not profile.strip():
         raise ClaudeWebError("Chrome 프로필을 지정해 주세요.")
+    pid = "" if project is None else project_id(project)
+    start_url = f"https://claude.ai/project/{pid}" if pid else "https://claude.ai/new"
+    wrong_page = ("프로젝트 화면으로 가지 못해 보내지 않았습니다. 프로필이 그 프로젝트를 볼 수 있는지 확인해 주세요."
+                  if pid else "새 대화 주소가 아니어서 멈췄습니다.")
     if blocked := web_stop.blocked("claude"):
         raise ClaudeWebError(blocked)
     if not again and web_stop.repeat_blocked("claude", prompt):
@@ -372,7 +403,7 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
     completed = False
     sent = False
     try:
-        hwnd, _pid = n.launch(profile, "https://claude.ai/new")
+        hwnd, _pid = n.launch(profile, start_url)
         launch_seconds = float(getattr(n, "launch_seconds", 0.0))
         returned_to_used = bool(getattr(n, "returned_to_used", False))
         deadline = time.monotonic() + min(timeout, 90)
@@ -386,19 +417,19 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
             if "/chat/" in url:
                 raise ClaudeWebError("새 대화가 아닌 기존 대화로 이동해 멈췄습니다.")
             box = n.composer(hwnd)
-            if box:
+            if box and (not pid or on_start_page(n.page_url(hwnd), pid)):
                 break
             time.sleep(.5)
         if not box:
             raise ClaudeWebError("로그인 또는 새 대화 입력칸을 확인하지 못했습니다.")
-        if "/new" not in n.page_url(hwnd):
-            raise ClaudeWebError("새 대화 주소가 아니어서 멈췄습니다.")
+        if not on_start_page(n.page_url(hwnd), pid):
+            raise ClaudeWebError(wrong_page)
         notices = n.status_lines(hwnd)
         quota = next((s for s in notices if "메시지 한도에 도달했습니다" in s), "")
         if quota:
             reset = next((m.group(0) for m in (re.search(r"(?:초기화|재설정)[^\n]{0,30}(?:\d{1,2}:\d{2}|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})", s) for s in notices) if m), "초기화 시각을 화면에서 읽지 못함")
             raise ClaudeWebError(f"메시지 한도에 도달했습니다 — {reset}")
-        model = n.choose_max(hwnd) if think == "max" else n.model_label(hwnd)
+        model = n.choose_max(hwnd) if think == "max" else n.current_model(hwnd)
         if think == "max" and "최대" not in model:
             raise ClaudeWebError("노력 '최대'를 확인하지 못해 보내지 않았습니다.")
         if n.value(box).strip():
@@ -414,6 +445,10 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
             if n.value(box).strip():
                 raise ClaudeWebError("시험 글을 지웠는지 확인하지 못했습니다.")
             return f"시험 완료: {len(prompt)}자 넣고 지움"
+        if not on_start_page(n.page_url(hwnd), pid):   # 글을 넣는 동안 다른 화면으로 넘어갔을 수 있다
+            front_seconds += n.foreground_action(hwnd, lambda: n.set_value(box, ""))
+            raise ClaudeWebError(wrong_page)
+        model = model or "읽지 못함"
         # 이 지점 뒤에는 재시도하지 않는다. 단추를 한 번만 누른다.
         front_seconds += n.click_send(hwnd)
         sent = True
@@ -426,7 +461,8 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
             post_login_since, expired = login_wait_state(url, post_login_since, time.monotonic())
             if expired:
                 raise ClaudeWebError("보내기 뒤 로그인 화면이 10초 넘게 이어졌습니다. 다시 보내지 말고 로그인 상태를 확인해 주세요.")
-            if not LOGIN_RE.search(urllib.parse.urlsplit(url).path.lower()):
+            # 프로젝트 화면에서는 보낸 뒤 대화 주소로 바뀌기까지 잠깐 걸릴 수 있다.
+            if not LOGIN_RE.search(urllib.parse.urlsplit(url).path.lower()) and (not pid or "/chat/" in url):
                 break
             time.sleep(.5)
             url = n.page_url(hwnd)
@@ -434,6 +470,7 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
             raise ClaudeWebError("보내기 뒤 대화 주소를 확인하지 못했습니다. 다시 보내지 말고 화면을 확인해 주세요.")
         end = time.monotonic() + timeout
         previous, same_count = "", 0
+        quiet_since = None
         login_since = None
         read_failed_since = None
         while time.monotonic() < end:
@@ -451,6 +488,7 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
                     raise ClaudeWebError(
                         f"답을 읽지 못했습니다. 대화 주소: {url}. 질문은 이미 갔습니다. 다시 보내지 마세요. ({exc})"
                     ) from exc
+                same_count, quiet_since = 0, None   # 못 읽은 동안은 그대로였다고 세지 않는다
                 time.sleep(.8)
                 continue
             read_failed_since = None
@@ -466,16 +504,24 @@ def run_ask(profile: str, prompt: str, out: str, think: str = "max", timeout: fl
             if any(LIMIT_RE.search(s) for s in statuses):
                 raise ClaudeWebError("사용량 제한에 도달했습니다.")
             screen_fallback = bool(getattr(n, "screen_fallback", False))
+            now = time.monotonic()
             if current and current != previous:
                 previous, same_count, answer = current, 0, current
+                quiet_since = None if busy else now
                 write_answer(out, model, url, answer, links, incomplete=True, screen_fallback=screen_fallback)
-            elif current and current == previous and not busy:
+            elif current and not busy:
                 same_count += 1
-            if answer_complete(busy, same_count):
+                quiet_since = now if quiet_since is None else quiet_since
+            else:
+                same_count, quiet_since = 0, None
+            if answer_complete(busy, same_count, 0 if quiet_since is None else now - quiet_since):
                 break
             time.sleep(.8)
         else:
-            raise ClaudeWebError("시간 초과: 답이 끝났는지 확인하지 못했습니다.")
+            saved = "저장한 글은 중간 글입니다" if answer else "답 글은 읽지 못했습니다"
+            raise ClaudeWebError(
+                f"아직 끝나지 않음(시간 초과): 정한 시간 안에 답이 끝난 것을 확인하지 못했습니다. {saved}. "
+                f"대화 주소: {url}. 질문은 이미 갔습니다. 다시 보내지 마세요.")
         if not answer:
             raise ClaudeWebError("답 글을 읽지 못했습니다.")
         result = write_answer(out, model, url, answer, links, incomplete=False, screen_fallback=screen_fallback)
@@ -501,7 +547,8 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     ask = sub.add_parser("ask")
     ask.add_argument("--profile", required=True)
-    ask.add_argument("--think", choices=("max",), default="max")
+    ask.add_argument("--think", choices=("max",), help="적을 때만 '최대'로 바꿈. 없으면 그 창의 설정 그대로")
+    ask.add_argument("--project", help="이 프로젝트 화면에서 새 대화를 엶(주소나 ID)")
     ask.add_argument("--prompt-file", required=True)
     ask.add_argument("--out", required=True)
     ask.add_argument("--timeout", type=float, default=3600)
@@ -512,7 +559,8 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     try:
         prompt = Path(args.prompt_file).read_text(encoding="utf-8-sig")
-        result = run_ask(args.profile, prompt, args.out, args.think, args.timeout, args.trial, again=args.again)
+        result = run_ask(args.profile, prompt, args.out, args.think, args.timeout, args.trial, again=args.again,
+                         project=args.project)
         print(result if args.trial else f"Claude: 결과 저장 ({args.out})")
         return 0
     except (ClaudeWebError, OSError) as exc:

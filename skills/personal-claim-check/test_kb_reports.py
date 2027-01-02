@@ -264,10 +264,6 @@ class KBReportHelpersTest(unittest.TestCase):
             self.assertFalse(target.with_name(target.name + ".part").exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class KBCommandTest(unittest.TestCase):
     """받기 명령이 빠뜨린 것을 말해 주는지 (ISSUE-014)."""
 
@@ -319,3 +315,7 @@ class KBCommandTest(unittest.TestCase):
             self.assertEqual(len(kb_reports.read_reports(1)), 60)
         self.assertIn("목록 2쪽", err.getvalue())
         self.assertIn("HTTP 503", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -342,10 +342,6 @@ class ReportToolsTest(unittest.TestCase):
             self.assertFalse((reports.OUT / "pdf").exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RepeatRunTest(unittest.TestCase):
     """받은 뒤 다시 돌릴 때 (ISSUE-013)."""
 
@@ -401,3 +397,7 @@ class RepeatRunTest(unittest.TestCase):
             rows, _ = reports.collect(60)
             self.assertEqual([r["date"] for r in rows], ["2026-11-16"])  # 45일 전 글
             self.assertEqual(reports.collect(30)[0], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

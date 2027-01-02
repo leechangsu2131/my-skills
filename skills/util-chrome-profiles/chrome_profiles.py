@@ -2487,7 +2487,9 @@ def choose_project(candidates: list[tuple[str, str]], name: str) -> tuple[tuple[
         if len(unique) > 1:
             return None, "프로젝트 이름이 비어 있고 프로젝트가 여럿: " + ", ".join(x[0] for x in unique)
         return None, "못 찾음 (프로젝트 이름이 비어 있음)"
-    exact = [candidate for candidate in unique if _project_name_key(candidate[0]) == want]
+    # 한 프로젝트에 대화 제목 같은 딴 이름이 먼저 적혀 있어도 맞는 이름을 찾는다 — unique 는 첫 이름만 남긴다(ISSUE-295)
+    exact = list({str(value): (clean_project_title(title), str(value)) for title, value in candidates
+                  if value and _project_name_key(title) == want}.values())
     if len(exact) == 1:
         return exact[0], ""
     matches = exact or [candidate for candidate in unique if want in _project_name_key(candidate[0])]
@@ -5226,7 +5228,8 @@ class TextScanner(QObject):
                 pass
         key = (hwnd, tool)
         now = time.monotonic()
-        if now - self._allow_log_last.get(key, 0.0) < 600:
+        last = self._allow_log_last.get(key)
+        if last is not None and now - last < 600:
             return
         self._allow_log_last[key] = now
         title = win32gui.GetWindowText(hwnd) or f"창 {hwnd}"
@@ -8409,7 +8412,13 @@ class Manager(QMainWindow):
             automation_log("작업 사본 매니저 — 공유 설정 읽기 전용", [str(Path(__file__).resolve())])
         self.resize(1200, 720)
         self.profile_info = load_profiles()
-        self.profile_links = config_merge.load_links(PROFILE_LINKS)   # 로그인 안 한 프로필 → 사용자가 알려 준 계정(이 PC 만)
+        self._profile_links_load_failed = False
+        try:
+            self.profile_links = config_merge.load_links(PROFILE_LINKS, seconds=.4)   # 로그인 안 한 프로필 → 사용자가 알려 준 계정(이 PC 만)
+        except OSError as exc:
+            self.profile_links = {}
+            self._profile_links_load_failed = True
+            automation_log("프로필 연결을 읽지 못함", [type(exc).__name__])
         self.profiles = {key: info["name"] for key, info in self.profile_info.items()}  # 키 → 표시 이름
         self.aumids = aumid_table(self.profile_info)
         self.config_warning = ""
@@ -9500,7 +9509,30 @@ class Manager(QMainWindow):
                 self.profile_links[key] = email
             else:
                 self.profile_links.pop(key, None)
-            config_merge.save_links(PROFILE_LINKS, self.profile_links)
+            if self._profile_links_load_failed:
+                try:
+                    disk_links = config_merge.load_links(PROFILE_LINKS, seconds=.4)
+                except OSError as exc:
+                    automation_log("프로필 연결을 저장하지 않음", [f"다시 읽지 못함: {type(exc).__name__}"])
+                else:
+                    merged_links = dict(disk_links)
+                    merged_links.update(self.profile_links)
+                    if email:
+                        merged_links[key] = email
+                    else:
+                        merged_links.pop(key, None)
+                    try:
+                        config_merge.save_links(PROFILE_LINKS, merged_links)
+                    except OSError as exc:
+                        automation_log("프로필 연결 저장 실패", [type(exc).__name__])
+                    else:
+                        self.profile_links = merged_links
+                        self._profile_links_load_failed = False
+            else:
+                try:
+                    config_merge.save_links(PROFILE_LINKS, self.profile_links)
+                except OSError as exc:
+                    automation_log("프로필 연결 저장 실패", [type(exc).__name__])
         info["sid"] = new_sid
         self.key_of_sid = {i["sid"]: k for k, i in self.profile_info.items()}
         base = self._adopt_source or self.cfg_base   # 방금 저장에 섞인 다른 PC 변경까지 든 최신 공유본
@@ -12703,26 +12735,33 @@ class Manager(QMainWindow):
         self.scanner.start(hwnds)
 
     def save_pauses(self):
+        if usage_pause.LOAD_FAILED:
+            return False
         write_json_atomic(self.pause_path, self.pauses)
         self.pause_mtime = self.pause_path.stat().st_mtime
         self.__dict__["_pause_repair_pending"] = False
+        return True
 
     def reload_pauses(self, force: bool = False):
         """다른 곳(usage_pause.py --text 등)에서 고친 것을 놓치지 않게 파일이 바뀌었으면 다시 읽는다."""
         try:
             mtime = self.pause_path.stat().st_mtime
-        except OSError:
+        except FileNotFoundError:
             mtime = None
+        except OSError:
+            return
         if force or mtime != getattr(self, "pause_mtime", None):
             if mtime is None:
                 self.pauses = {}
                 self.pause_mtime = None
+                usage_pause.LOAD_FAILED = False
                 return
             try:
                 loaded = json.loads(self.pause_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 return   # 쓰기 중 충돌 등으로 일시 읽기 실패 시 기존 pauses 유지
             if isinstance(loaded, dict):
+                usage_pause.LOAD_FAILED = False
                 self.pauses = {k: v for k, v in loaded.items() if isinstance(v, dict)}
                 repaired = False
                 for name, entry in list(self.pauses.items()):
@@ -12764,6 +12803,8 @@ class Manager(QMainWindow):
         self.reload_pauses(force=True)
         if self.__dict__.get("_pause_repair_pending"):
             self.save_pauses()  # 이번 쓰기와 함께 오래된 날짜 기록도 바로잡는다
+        if resume is None:
+            return None  # 못 읽거나 못 썼으면 다음 감지에서 다시 적는다
         handled = self.cfg.setdefault("returned_handled", [])
         if resume and sid in handled:
             handled.remove(sid)
@@ -24418,7 +24459,7 @@ class Manager(QMainWindow):
             started = time.monotonic()
             if not append_to_input(hwnd, hit[0], text):
                 return False, "입력칸에 들어간 것을 확인 못 함"
-            user_touched_during_put = user_idle_seconds() < time.monotonic() - started
+            user_touched_during_put = user_idle_seconds() <= time.monotonic() - started
             after = read_input_draft(hwnd)
             if before is None or after is None:
                 put_only = "입력칸을 읽지 못해 넣기만 했습니다 — 보고 보내세요"

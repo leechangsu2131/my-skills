@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import sys
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import re
+
+import shared_json
 
 from data_paths import data_dir
 
@@ -20,21 +24,31 @@ def path() -> Path:
 
 def _read(file: Path | None = None) -> dict:
     target = file or path()
-    try:
-        value = json.loads(target.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {"stops": [], "attempts": []}
-    except (OSError, ValueError):
-        return {"stops": [], "attempts": []}
-    if not isinstance(value, dict):
-        return {"stops": [], "attempts": []}
-    return {"stops": value.get("stops", []), "attempts": value.get("attempts", [])}
+    value, status = shared_json.read(target, {"stops": [], "attempts": []}, valid=lambda v: isinstance(v, dict) and isinstance(v.get("stops", []), list) and isinstance(v.get("attempts", []), list), quarantine=False)
+    if status == "failed":
+        raise OSError(f"웹 정지 기록을 읽지 못함: {target}")
+    result = {"stops": value.get("stops", []), "attempts": value.get("attempts", [])}
+    if status == "broken":
+        result["_broken"] = True
+    return result
+
+
+def _recover_broken(data: dict, file: Path | None, now: datetime) -> dict:
+    if not data.pop("_broken", False):
+        return data
+    target = file or path()
+    stamp = now.strftime("%Y%m%d-%H%M%S")
+    broken = target.with_name(f"{target.name}.broken-{stamp}")
+    os.replace(target, broken)
+    until = datetime.combine(now.astimezone(SEOUL).date() + timedelta(days=1), time.min, SEOUL)
+    data["stops"] = [item for item in data["stops"] if item.get("site") != "*"]
+    data["stops"].append({"site": "*", "reason": "정지 기록이 깨져 새로 시작", "until": until.isoformat(timespec="minutes")})
+    return data
 
 
 def _write(data: dict, file: Path | None = None) -> None:
     target = file or path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    shared_json.write(target, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def parse_until(text: str, *, now: datetime | None = None) -> datetime:
@@ -57,10 +71,15 @@ def parse_until(text: str, *, now: datetime | None = None) -> datetime:
 
 
 def stop_until(site: str, reason: str, until: datetime, *, file: Path | None = None) -> None:
-    data = _read(file)
-    data["stops"] = [item for item in data["stops"] if item.get("site") != site]
-    data["stops"].append({"site": site, "reason": reason, "until": until.astimezone(SEOUL).isoformat(timespec="minutes")})
-    _write(data, file)
+    try:
+        with shared_json.lock(file or path()):
+            data = _recover_broken(_read(file), file, datetime.now(SEOUL))
+            data["stops"] = [item for item in data["stops"] if item.get("site") != site]
+            data["stops"].append({"site": site, "reason": reason, "until": until.astimezone(SEOUL).isoformat(timespec="minutes")})
+            _write(data, file)
+    except OSError as exc:
+        print(f"웹 정지 기록 저장 실패({site}, {reason}): {type(exc).__name__}", file=sys.stderr)
+        return
 
 
 def human_check(site: str, *, now: datetime | None = None, file: Path | None = None) -> datetime:
@@ -72,9 +91,26 @@ def human_check(site: str, *, now: datetime | None = None, file: Path | None = N
 
 def blocked(site: str, *, now: datetime | None = None, file: Path | None = None) -> str | None:
     now = now or datetime.now(SEOUL)
-    data = _read(file)
+    try:
+        data = _read(file)
+    except OSError:
+        return f"{site}: 정지 기록을 읽지 못해 안전을 위해 멈춤 상태입니다."
+    if data.get("_broken"):
+        target = file or path()
+        broken = target.with_name(f"{target.name}.broken-{now.strftime('%Y%m%d-%H%M%S')}")
+        try:
+            with shared_json.lock(file or path()):
+                data = _recover_broken(_read(file), file, now)
+                _write(data, file)
+        except OSError:
+            if not target.exists() and broken.exists():
+                try:
+                    os.replace(broken, target)
+                except OSError:
+                    pass
+            return f"{site}: 정지 기록이 깨져 안전을 위해 멈춤 상태입니다."
     for item in data["stops"]:
-        if item.get("site") != site:
+        if item.get("site") not in ("*", site):
             continue
         try:
             until = datetime.fromisoformat(item["until"])
@@ -92,22 +128,38 @@ def prompt_hash(prompt: str) -> str:
 def repeat_blocked(site: str, prompt: str, *, now: datetime | None = None, file: Path | None = None) -> bool:
     now = now or datetime.now(SEOUL)
     digest = prompt_hash(prompt)
-    return any(item.get("site") == site and item.get("hash") == digest and item.get("at", "")[:10] == now.date().isoformat() for item in _read(file)["attempts"])
+    try:
+        data = _read(file)
+        if data.get("_broken"):
+            return True
+        return any(item.get("site") == site and item.get("hash") == digest and item.get("at", "")[:10] == now.date().isoformat() for item in data["attempts"])
+    except OSError:
+        return True
 
 
 def record_failed(site: str, prompt: str, *, now: datetime | None = None, file: Path | None = None) -> None:
     now = now or datetime.now(SEOUL)
-    data = _read(file)
-    data["attempts"] = [item for item in data["attempts"] if not (item.get("site") == site and item.get("hash") == prompt_hash(prompt) and item.get("at", "")[:10] == now.date().isoformat())]
-    data["attempts"].append({"site": site, "hash": prompt_hash(prompt), "at": now.isoformat(timespec="seconds")})
-    _write(data, file)
+    try:
+        with shared_json.lock(file or path()):
+            data = _recover_broken(_read(file), file, now)
+            data["attempts"] = [item for item in data["attempts"] if not (item.get("site") == site and item.get("hash") == prompt_hash(prompt) and item.get("at", "")[:10] == now.date().isoformat())]
+            data["attempts"].append({"site": site, "hash": prompt_hash(prompt), "at": now.isoformat(timespec="seconds")})
+            _write(data, file)
+    except OSError as exc:
+        print(f"웹 정지 기록 저장 실패({site}, 실패 기록): {type(exc).__name__}", file=sys.stderr)
+        return
 
 
 def record_success(site: str, prompt: str, *, file: Path | None = None) -> None:
-    data = _read(file)
-    digest = prompt_hash(prompt)
-    data["attempts"] = [item for item in data["attempts"] if not (item.get("site") == site and item.get("hash") == digest)]
-    _write(data, file)
+    try:
+        with shared_json.lock(file or path()):
+            data = _recover_broken(_read(file), file, datetime.now(SEOUL))
+            digest = prompt_hash(prompt)
+            data["attempts"] = [item for item in data["attempts"] if not (item.get("site") == site and item.get("hash") == digest)]
+            _write(data, file)
+    except OSError as exc:
+        print(f"웹 정지 기록 저장 실패({site}, 성공 기록): {type(exc).__name__}", file=sys.stderr)
+        return
 
 
 def account_stop(site: str, screen: str, *, now: datetime | None = None, file: Path | None = None) -> datetime:

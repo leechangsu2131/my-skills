@@ -59,6 +59,7 @@
 - Gemini(9223)·ChatGPT(9224) 웹 자동화는 [references/knowhow-web-ai.md](references/knowhow-web-ai.md) — 로그인·첨부·그림 저장·하루 한도 (→ 114·115·116·117·170)
 ## 4. 두 PC·공유 설정
 - 공유 설정 요령은 [references/knowhow-shared-config.md](references/knowhow-shared-config.md). 꼭 지킬 것: 못 읽은 것은 '비었음'이 아니라 '모름', 통째로 덮어쓰지 말고 `config_merge`, 폴더 주소를 그대로 적지 않기(`portable_shell_folder`), 새 선택 상자·숫자 칸은 `guard_wheel` (→ 033·100·189·219·220)
+- `web_stop.blocked()` 첫 호출만 막히고 다음엔 None → 읽기 함수가 깨진 파일을 옮겨 다음 읽기엔 파일 없음 → 조회는 깨진 원본을 유지하고 차단 함수가 잠금 안에서 보관·전역 정지 기록을 같이 저장한다 (→ ISSUE-296)
 - 현황판 상태(`/api/state`)는 작업반장·군영이 읽는다 — 카드·그룹 필드(그룹 `board` 작업표 요약 포함, → 089) 이름을 바꾸면 `util-worker-foreman`·`personal-samguk-camp` 도. 새 묶음은 `task_history` 한 필드로 분리(→ 119). 90% 경고(`pause_of`)는 일시 중지가 아님(`is_hard_pause` 로 구분) (→ 087) — 띠 `side_bar.is_stopped` 도 같은 뜻, 띠 표시 고르기는 소진이 맨 먼저(제목 낱말로 🔍 에 숨지 않게) (→ 166). 띠 줄 끌어 놓기는 띠 순서를 따로 두지 않고 트리 줄을 옮김(`move_profile_order` → `after_drop`), 끄는 동안 3초 다시 그리기 미룸 (→ 173).
 - 지금 하는 대화가 엉뚱함: 열기만 한 것은 작업 변경이 아님. 활동 시각 = 답하는 중·새 글이면 지금, 아니면 화면 마지막 메시지 시각('1시간 전'→넉넉히 2시간 전, `work_chats.last_activity`) — 기록보다 늦을 때만 바꿈(`is_newer`). 표시는 `viewing_other`(창이 다른 대화면 작업 대화 제목·상태 + 👁). PC별 JSON 합침 (→ 131).
 ## 5. 시험·확인

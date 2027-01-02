@@ -5,6 +5,7 @@ import argparse
 import contextlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -365,11 +366,23 @@ def _env_values():
         return {}
 
 
+def _when_unlocked(action, seconds=5):
+    """윈도우는 다른 실행이 같은 파일을 읽거나 바꿔 끼우는 순간 PermissionError 를 낸다 — 잠깐씩 기다렸다 다시(ISSUE-128)."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(random.uniform(0.005, 0.03))   # 서로 같은 박자로 부딪히지 않게
+
+
 def _state():
     _, path = _paths()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(_when_unlocked(lambda: path.read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):   # 못 읽은 것을 빈 목록으로 보면 다음 저장이 계정을 다 지운다(ISSUE-128)
         raw = {}
     state = {engine: {} for engine in ENGINES}
     for engine in ENGINES:
@@ -438,7 +451,7 @@ def _save(state):
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
             f.write("\n")
-        os.replace(tmp_name, path)
+        _when_unlocked(lambda: os.replace(tmp_name, path))
     finally:
         try:
             os.unlink(tmp_name)
@@ -723,6 +736,8 @@ def _refresh_codex(names):
                 failed.append(f"{name}({why})")
             elif entry:
                 _apply_limits("codex", entry, limits)
+                if entry.get("status") == "login":   # 읽혔으면 로그인된 것 — 두면 start·자동 선택에서 계속 빠진다(ISSUE-127)
+                    entry["status"] = "ok"
                 _save_entry("codex", name, entry)
                 done.append(entry)
     return done, failed
@@ -1729,7 +1744,7 @@ def main(argv=None):
     appacc.add_argument("--next", action="store_true")
     appacc.add_argument("--restore", action="store_true")
     acc = sub.add_parser("accounts")
-    acc.add_argument("--refresh", action="store_true", help="안티그래비티·코덱스 계정마다 남은 % 새로 읽기(사용량 안 듦)")
+    acc.add_argument("--refresh", action="store_true", help="안티그래비티·코덱스 계정마다 남은 %% 새로 읽기(사용량 안 듦)")
     start = sub.add_parser("start", help="다시 찬 계정에 한 줄을 보내 사용량 기간(Codex 30일·안티그래비티 7일)을 시작시키기")
     start.add_argument("engine", nargs="?", choices=("all", *ENGINES), default="all")
     start.add_argument("--dry-run", action="store_true", help="보내지 않고 누가 해당하는지만")

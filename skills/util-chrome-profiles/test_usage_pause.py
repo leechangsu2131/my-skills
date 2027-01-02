@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 
 import pytest
 
@@ -68,6 +69,34 @@ def test_no_time_spent_banner_recorded_as_lifted_now(tmp_path):
     assert up.record(path, "changsu", banner, NOW) == NOW.replace(second=0, microsecond=0)
     saved = up.load(path)["changsu"]
     assert saved["no_time"] is True and saved["kind"] == "pause"
+
+
+def test_record_unreadable_file_returns_none_without_changing_bytes(tmp_path, monkeypatch):
+    path = tmp_path / "pauses.json"
+    path.write_bytes(b'{"old": 1}')
+    monkeypatch.setattr(up.shared_json, "read", lambda *a, **k: ({}, "failed"))
+    assert up.record(path, "new", "무료 사용량은 오후 12:10 이후 다시 제공", NOW) is None
+    assert path.read_bytes() == b'{"old": 1}'
+
+
+def test_no_time_text_does_not_read_or_write_file(tmp_path, monkeypatch):
+    path = tmp_path / "pauses.json"
+    original = '{"old": {"resume": "2026-11-28T12:00"}}'
+    path.write_text(original, encoding="utf-8")
+    before_mtime = path.stat().st_mtime_ns
+    monkeypatch.setattr(up.shared_json, "read", lambda *a, **k: pytest.fail("unexpected read"))
+    monkeypatch.setattr(up.atomic_file, "write_text", lambda *a, **k: pytest.fail("unexpected write"))
+    assert up.record(path, "new", "No reset time is mentioned here.", NOW) is None
+    assert path.read_text(encoding="utf-8") == original
+    assert path.stat().st_mtime_ns == before_mtime
+
+
+def test_no_time_text_does_not_create_missing_file(tmp_path, monkeypatch):
+    path = tmp_path / "missing.json"
+    monkeypatch.setattr(up.shared_json, "read", lambda *a, **k: pytest.fail("unexpected read"))
+    monkeypatch.setattr(up.atomic_file, "write_text", lambda *a, **k: pytest.fail("unexpected write"))
+    assert up.record(path, "new", "No reset time is mentioned here.", NOW) is None
+    assert not path.exists()
 
 
 @pytest.mark.parametrize("text, want", [

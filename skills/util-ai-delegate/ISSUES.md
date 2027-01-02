@@ -4,6 +4,66 @@
 
 ## 🔵 진행 중
 
+### ISSUE-130: 자주 고치는 도구 셋 시험을 깃허브 자동 점검에 연결 (2027-01-02, 교사 승인 — T310)
+- **종류**: 시험 자동화
+- **상태**: 🟢 고침 (PR #372 검토·합침)
+- **증상**: `util-ai-delegate`(3개 파일)·`util-worker-foreman`(5개 파일)·`util-chrome-profiles`(129개 파일) 시험이 `.github/workflows/check.yml` 에 없어 고칠 때마다 사람이 손으로 돌려야 했다.
+- **해결**: 기존 `catalog`·`privacy`·`tests`·`node-tests`·`known` 칸은 두고 새 칸 셋을 더함. `util-ai-delegate`·`util-worker-foreman` 은 `ubuntu-latest`, `util-chrome-profiles` 는 PySide6·pywin32·uiautomation 시험이 많아 `windows-latest` 4묶음 병렬(파일 크기 기준 분배)로 돌림. `util-chrome-profiles` 는 한 pytest 프로세스로 몰아 돌리면 ~566번째 시험 부근에서 7분 넘게 멈춰 파일별 subprocess(파일당 180초 제한)로 돌림.
+- **찾아낸 시험·코드 결함**: ① `util-worker-foreman/test_job_steps.py` 의 `C:/Python313/python.exe` 고정 경로 4곳 → `sys.executable`. ② `test_worker_reply_uses_real_who_text_and_message_time` 이 오늘 `17:20` 을 `sent` 로 잡는데 `message_time("오후 5:26", now)` 는 17:26 전에는 어제로 해석해 매일 00:00~17:25 에 실패 → `reply_at - timedelta(minutes=6)` 으로 수정. ③ `util-chrome-profiles/test_web_stop.py:33` 이 `2026-12-28 00:00` 만료 정지를 넣은 뒤 `now=` 없이 `blocked()` 를 불러 12-28 이후 늘 실패 → `now=datetime(2026, 12, 27, 23, 59, tzinfo=SEOUL)` 전달. ④ `util-ai-delegate/test_direct_work_hook.py` 10회 반복 결과 2/10 실패 확인(2회차: 부하 때 `_git(timeout=1.0)` 초과로 `0` 반환 — `test_commit_resets_baseline_for_first_followup_edit`·`test_heredoc_cd_and_30_lines`, 5회차: `elapsed=1.044s` 로 `< 1` 초과). 운영 `_git` 1초 제한은 그대로 두고, 시험 `setUp` 에서만 `timeout=max(timeout, 5.0)` 과 git 실행 3개 시험의 `elapsed < 5` 로 안정화(단언 삭제 없음). ⑤ `windows-latest` 첫 CI 에서 진짜 코드 결함 2건 발견·수정: `chrome_profiles.py:5229` 가 `_allow_log_last.get(key, 0.0)` 을 써 부팅 10분 안(새 VM) 권한 진단을 모두 버림 → `last is not None` 비교; `chrome_profiles.py:24421` 가 `user_idle_seconds() < elapsed` 를 써 같은 틱(0.0초) 안에서는 입력 중(`0.0`)에도 보냄 → `<=` 비교(참고: `chrome_profiles.py:17597` `_window_touched_at.get(hwnd, 0.0)` 은 `util-chrome-profiles/ISSUES.md` `ISSUE-294` 열린 항목으로 남김). ⑥ CI 환경 맞춤: `tzdata` 설치, `tzutil /s "Korea Standard Time"`, `test_phone_wake.py` 의 `mbcs` 한글 인코딩은 영문 윈도우 코드페이지라 `UnicodeEncodeError` 일 때만 건너뜀(한국어 윈도우에서는 그대로 실행), `test_comet_web.py` 4개 시험이 실제 코멧 `Local State` 를 읽어 실패하던 것에 기존 다른 시험과 같은 `comet_profiles` 대역 추가.
+- **시험**: PR #372 CI 전체 초록(delegate 92 passed/5 skipped, foreman 233 passed, chrome-profiles 4묶음 2,198 passed/2 skipped, 최장 2m24s). 재실행에서 빠른 CI CPU 탓에 `test_ui_stall.py::test_monitor_slow_stage_name_and_thread_time_are_logged` 가 80ms 문턱 아래로 끝나 `StopIteration` → `UI_SLOW_MS + 30ms` 동안 실제 계산하도록 안정화.
+- → 노하우: `SKILL.md` '고칠 때'
+- **관련 파일**: `.github/workflows/check.yml`, `docs/TASKS.md`, `skills/util-worker-foreman/test_job_steps.py`, `skills/util-chrome-profiles/test_web_stop.py`, `skills/util-ai-delegate/test_direct_work_hook.py`.
+
+### ISSUE-129: 완료 보고 확인 한 줄·큰 일 시작 전 질문 규칙 정리 (2027-01-02, 교사 승인 — T311)
+- **종류**: 지침 정리
+- **상태**: 🟢 고침(1-2, PR #370 보완·합침)
+- **증상**: 시험 69개를 50개로 줄여 놓고 「모두 통과」로 보고한 일(`docs/knowhow/delegation.md` §3), 보고서 4쪽을 다 만든 뒤 1~2장을 원하셔서 다시 줄인 일(`docs/knowhow/school-reports.md` §3-1). 기존 사전 질문은 화면 일에만 걸려 있었다.
+- **해결**: 첫 PR 에서 200자 제한을 맞추려다 원래 문장과 선생님 말씀 인용을 줄인 것을 되살리고, 글자 수 제한 없이 온전한 문장으로 두 규칙을 더함. ① 완료라고 쓸 때는 `확인:` 한 줄에 무엇을 무엇과 견주었는지(명령과 개수)와 못 본 것을 적고, 보지 않은 것은 '확인 안 함'으로, 시험 수가 앞보다 줄었으면 줄어든 수와 까닭도 적음. ② 화면이 아닌 큰 일(보고서·자동화·여러 단계로 나뉘는 일)도 시작하기 전에 저장소와 기록에서 알 수 있는 것을 먼저 찾고, 틀리면 다시 만들게 되는 것(분량, 받는 사람, 올해도 하는 일인지)만 추천을 붙여 3개까지 한 번에 여쭙기(작은 일과 이미 승인받은 일은 묻지 않음).
+- **배운 것**: 글자 수를 묶자 선생님 말씀 인용이 지워짐 → 규칙 글을 고칠 때는 원래 문장은 두고 더한다.
+- **남은 것**: `skills/util-worker-foreman/foreman.py` `scene_note` 경고와 `docs/worker/review-merge.md` PR 검토 표 요구는 화면 일 한정(글만 고치는 일이라 건드리지 않음). `delegate.py` 빈 답 실패 처리는 ISSUE-008 에서 이미 완료.
+- → 노하우: `docs/knowhow/delegation.md` §1 (`SHARED_AGENTS.md`·`docs/CHIEF.md`·`docs/WORKER_GUIDE.md`·`docs/templates/INTENT.md`·`WORKER_START.md`·`docs/worker/review-merge.md` 함께 반영; 「원래 문장은 두고 더한다」는 여러 스킬이 함께 쓰는 문서 후보라 여기 기록만 하고 마지막 보고에 제안)
+- **관련 파일**: `docs/TASKS.md`, 위 문서 7개.
+
+### ISSUE-128: 여러 실행이 겹치면 계정 상태 저장이 죽거나 계정 목록을 빈 것으로 읽음 (2027-01-02, 교사 "가끔 실패하는 시험도 고쳐줘")
+- **종류**: 동시 실행
+- **상태**: 🟢 고침(1-2)
+- **증상**: `test_refresh_keeps_changes_made_while_reading` 이 가끔 `_save` 의 `os.replace` 에서 `PermissionError`(12번 중 4번).
+- **원인**: 시험이 아니라 도구 문제. 윈도우는 다른 실행이 `state.json` 을 읽거나 바꿔 끼우는 순간 읽기·바꾸기를 거절한다. `_save` 는 한 번 거절되면 죽었고, `_state` 는 거절된 것을 `{}`(계정 없음)로 보아 그 뒤 저장하면 계정 목록이 지워질 수 있었다. 프로세스 4개로 8초 읽고 쓰게 하니 예외 1847번, 빈 목록 809번. 실제로 목록이 지워진 일이 있었는지는 확인하지 않음.
+- **해결**: `_when_unlocked` — `PermissionError` 면 5~30ms 쉬고 다시(5초까지). 끝내 못 읽으면 빈 목록 대신 오류로 멈춤. 파일이 아예 없을 때만 빈 목록.
+- **시험**: 같은 경합에서 예외 0·빈 목록 0. 그 시험은 셋씩 동시에 45번 모두 통과. `test_state_waits_when_file_is_briefly_locked` 추가(고치기 전 코드에서 실패 확인).
+- **남은 것**: 두 실행이 같은 순간에 '읽고 고쳐 저장'하면 한쪽 고침이 덮일 수 있는 것은 그대로(`_save_entry` 가 한 줄만 바꿔 틈을 줄여 둠, ISSUE-005·017).
+- → 노하우: docs/knowhow/shared-state-files.md, SKILL.md '고칠 때'
+- **관련 파일**: `delegate.py`, `test_delegate.py`.
+
+### ISSUE-130: 자주 고치는 도구 셋 시험을 깃허브 자동 점검에 연결 (2027-01-02, 교사 승인 — T310)
+- **종류**: 시험 자동화
+- **상태**: 🟢 고침 (PR #372 검토·합침)
+- **증상**: `util-ai-delegate`(3개 파일)·`util-worker-foreman`(5개 파일)·`util-chrome-profiles`(129개 파일) 시험이 `.github/workflows/check.yml` 에 없어 고칠 때마다 사람이 손으로 돌려야 했다.
+- **해결**: 기존 `catalog`·`privacy`·`tests`·`node-tests`·`known` 칸은 두고 새 칸 셋을 더함. `util-ai-delegate`·`util-worker-foreman` 은 `ubuntu-latest`, `util-chrome-profiles` 는 PySide6·pywin32·uiautomation 시험이 많아 `windows-latest` 4묶음 병렬(파일 크기 기준 분배)로 돌림. `util-chrome-profiles` 는 한 pytest 프로세스로 몰아 돌리면 ~566번째 시험 부근에서 7분 넘게 멈춰 파일별 subprocess(파일당 180초 제한)로 돌림.
+- **찾아낸 시험·코드 결함**: ① `util-worker-foreman/test_job_steps.py` 의 `C:/Python313/python.exe` 고정 경로 4곳 → `sys.executable`. ② `test_worker_reply_uses_real_who_text_and_message_time` 이 오늘 `17:20` 을 `sent` 로 잡는데 `message_time("오후 5:26", now)` 는 17:26 전에는 어제로 해석해 매일 00:00~17:25 에 실패 → `reply_at - timedelta(minutes=6)` 으로 수정. ③ `util-chrome-profiles/test_web_stop.py:33` 이 `2026-12-28 00:00` 만료 정지를 넣은 뒤 `now=` 없이 `blocked()` 를 불러 12-28 이후 늘 실패 → `now=datetime(2026, 12, 27, 23, 59, tzinfo=SEOUL)` 전달. ④ `util-ai-delegate/test_direct_work_hook.py` 10회 반복 결과 2/10 실패 확인(2회차: 부하 때 `_git(timeout=1.0)` 초과로 `0` 반환 — `test_commit_resets_baseline_for_first_followup_edit`·`test_heredoc_cd_and_30_lines`, 5회차: `elapsed=1.044s` 로 `< 1` 초과). 운영 `_git` 1초 제한은 그대로 두고, 시험 `setUp` 에서만 `timeout=max(timeout, 5.0)` 과 git 실행 3개 시험의 `elapsed < 5` 로 안정화(단언 삭제 없음). ⑤ `windows-latest` 첫 CI 에서 진짜 코드 결함 2건 발견·수정: `chrome_profiles.py:5229` 가 `_allow_log_last.get(key, 0.0)` 을 써 부팅 10분 안(새 VM) 권한 진단을 모두 버림 → `last is not None` 비교; `chrome_profiles.py:24421` 가 `user_idle_seconds() < elapsed` 를 써 같은 틱(0.0초) 안에서는 입력 중(`0.0`)에도 보냄 → `<=` 비교(참고: `chrome_profiles.py:17597` `_window_touched_at.get(hwnd, 0.0)` 은 `util-chrome-profiles/ISSUES.md` `ISSUE-294` 열린 항목으로 남김). ⑥ CI 환경 맞춤: `tzdata` 설치, `tzutil /s "Korea Standard Time"`, `test_phone_wake.py` 의 `mbcs` 한글 인코딩은 영문 윈도우 코드페이지라 `UnicodeEncodeError` 일 때만 건너뜀(한국어 윈도우에서는 그대로 실행), `test_comet_web.py` 4개 시험이 실제 코멧 `Local State` 를 읽어 실패하던 것에 기존 다른 시험과 같은 `comet_profiles` 대역 추가.
+- **시험**: PR #372 CI 전체 초록(delegate 92 passed/5 skipped, foreman 233 passed, chrome-profiles 4묶음 2,198 passed/2 skipped, 최장 2m24s). 재실행에서 빠른 CI CPU 탓에 `test_ui_stall.py::test_monitor_slow_stage_name_and_thread_time_are_logged` 가 80ms 문턱 아래로 끝나 `StopIteration` → `UI_SLOW_MS + 30ms` 동안 실제 계산하도록 안정화.
+- → 노하우: `SKILL.md` '고칠 때'
+- **관련 파일**: `.github/workflows/check.yml`, `docs/TASKS.md`, `skills/util-worker-foreman/test_job_steps.py`, `skills/util-chrome-profiles/test_web_stop.py`, `skills/util-ai-delegate/test_direct_work_hook.py`.
+
+### ISSUE-131: 세션별 훅·교사 확인 결과가 겹쳐 저장되며 이전 기록을 잃음 (2027-01-02)
+- **종류**: 동시 실행
+- **상태**: 🟢 고침 — 훅 세션 잠금을 2초까지 기다리고, 합치기 알림은 잠금 실패 때도 횟수 없이 보냄. 잠금 파일 첫 바이트 쓰기도 재시도 안으로 이동. 교사 확인 저장 실패는 시험 결과에 영향을 주지 않으며 CLI 에 경고.
+- **시험**: `C:\Python313\python.exe -m pytest -q skills/util-ai-delegate/test_direct_work_hook.py` 21개 통과(21개 하위 사례 포함). 4개 실제 훅 프로세스 동시 실행과 잠금 시간 초과 합치기 알림도 따로 다시 통과. `teacher_check` 관련 시험 59개 통과; 저장 실패 뒤 통과 결과 유지 시험 포함.
+- **남은 것**: 없음.
+- → 노하우: `docs/knowhow/shared-state-files.md`
+
+### ISSUE-127: 로그인된 코덱스 4개가 '로그인 안 됨'으로 남아 기간이 안 시작됨 (2027-01-02, 교사 "갱신시점을 지금부터한달이 되도록")
+- **종류**: 계정 상태 표시
+- **상태**: 🟢 고침(1-2) — 2-1(월) 07:00 예약 뒤 `start.log` 에서 이 네 계정이 시작됐는지 확인
+- **증상**: 262a160·161·162·164 가 100% 인데 `start codex` 는 "기간을 시작시킬 계정 0개: 없음". 표에는 '로그인 안 됨 · 남은 100%' 가 함께 보임. 1-1 07:00 예약 실행도 `start.log` 에 이 넷이 같은 모양으로 찍히고 대상 0개 — 하루 늦게 선생님이 보고 아심.
+- **원인**: `status: login` 은 실제로 한 줄을 보내 성공해야만 풀렸는데, 자동 선택과 `start` 는 그 표시가 있는 계정에 보내지 않음 → 한 번 붙으면 저절로 풀릴 길이 없음. 12-24 에 262a171·172 도 같은 모양이었으나 손으로 한 줄 보내 풀고 코드는 그대로 두었음(ISSUE-118). 그 표시가 처음 왜 붙었는지는 확인 못 함.
+- **해결**: 네 계정에 `run --account … --once` 로 한 줄씩 보내 시작(다시 참 2-1 06:03, 다시 읽어도 시각이 안 밀림). `_refresh_codex` 가 사용량을 실제로 읽은 계정은 표시를 `ok` 로 풂. 못 읽은 계정(401 등)은 그대로 둠. 안티그래비티 쪽은 바꾸지 않음.
+- **함께 고침**: `accounts --help` 가 `ValueError: unsupported format character` 로 죽던 것 — 도움말 글의 `%` 를 `%%` 로.
+- **시험**: `test_refresh_codex_clears_false_login_mark`, `test_help_texts_print`(모든 명령의 도움말). 전체 59 passed, 5 skipped(3번 거듭).
+- **남은 것**: 가끔 실패하던 `test_refresh_keeps_changes_made_while_reading` 은 ISSUE-128 에서 고침.
+- → 노하우: SKILL.md '고칠 때'
+- **관련 파일**: `delegate.py`, `test_delegate.py`.
+
 ### ISSUE-126: 총괄의 직접 브라우저 시험·합치기를 알림 (2026-12-30, 교사 결정)
 - **종류**: 안전 장치
 - **상태**: ✅ 해결됨 — 기존 `PostToolUse` 훅에서 실제 실행된 Playwright JavaScript 시험과 합치기 명령을 감지하고 세션별 빈도를 관리한다. 시험은 첫 회와 이후 5회마다, 합치기는 매번 알린다.

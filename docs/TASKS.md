@@ -269,6 +269,9 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
 |---|---|---|---|---|
 | T303 | **영상 장면 캡처**: AI 답을 통째로 받아 시각·설명을 뽑고, 시각마다 앞뒤를 훑어 그래프·표가 잘 나온 장면을 골라 이름 붙여 저장하고, 모아 보기 화면을 만든다(`yt.py scenes`) | 새 `skills/personal-youtube-desk/scenes.py`·`tests/test_scenes.py`, `yt.py`(명령 등록만), 그 스킬 `SKILL.md`·`ISSUES.md` | 쪽지 3번 표의 줄마다 시험이 있음. 시험은 코드로 만든 가짜 영상(얼굴 대신 단색·그래프 장면)으로 하고, 그래프가 말보다 6초 늦게 나와도 그래프를 고름. `shots` 의 기존 시험 그대로 통과 | R · 완료(2027-01-01 합침 — PR #362) |
+| T309 | **영상 장면 캡처 고침 — 슬라이드와 발표자가 번갈아 나오는 영상**: 사람만 나온 장보다 슬라이드를 먼저 고르고, `03:10~04:10` 처럼 구간으로 준 곳은 끝까지 훑어 그 안의 서로 다른 슬라이드를 모두 남기고, 영상에 나온 슬라이드를 전부 모으는 `--all` 을 더한다 | `skills/personal-youtube-desk/scenes.py`·`tests/test_scenes.py`, `yt.py`(선택지만), 그 스킬 `SKILL.md`·`ISSUES.md`, `docs/intents/youtube-scenes.md` 6절 | 가짜 영상 시험: 무늬 옷 발표자와 슬라이드가 번갈아 나올 때 슬라이드가 1등, 구간 안 슬라이드 여러 장이 모두 나옴, `--all` 이 겹침 없이 모음, 진행자와 차트가 한 화면인 것·사람만 나온 것의 지금 시험 그대로 통과 | 완료(2027-01-02 합침 — PR #371) |
+| T311 | **보고 확인·사전 질문** — 완료 보고 확인 한 줄, 큰 일 시작 전 정할 것 3개까지 | `SHARED_AGENTS`·`WORKER_GUIDE`·`delegation`·`CHIEF`·`INTENT`·`WORKER_START`·`review-merge` | 원래 글을 지우지 않고 더함, catalog·pytest 통과 | R · 완료(2027-01-02 합침 — PR #370) |
+| T310 | **자주 고치는 도구 셋의 시험을 깃허브에서 저절로 돌리기**: `util-ai-delegate`·`util-worker-foreman`·`util-chrome-profiles` 시험을 `check.yml` 에 넣고(기존 칸 유지, 한 칸 10분 안), 시험용 가지에서 일부러 깨 빨간불을 확인 | `.github/workflows/check.yml`, `skills/util-worker-foreman/test_job_steps.py`(파이썬 경로·시각 계산), `skills/util-chrome-profiles/test_web_stop.py`(고정 시각), `docs/TASKS.md`, `skills/util-ai-delegate/ISSUES.md` | 세 칸 모두 10분 안에 초록, 일부러 깬 시험용 가지에서 세 칸 모두 빨간불, `build_catalog.py --check` 통과 | R · 완료(2027-01-02 합침 — PR #372) |
 
 ## Q. 2027-01-01 채움 — 클로드 웹 주간 사용량
 
@@ -285,9 +288,9 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
 |---|---|---|---|---|
 | T305 | **영상 한 장 정리 도구** `cards.py`: 대본 → 제미나이 웹 정리 → 대본과 견주기 → 챗GPT 웹으로 내용·근거 확인 → 정리본. 끊기면 이어서 | 새 `skills/personal-youtube-desk/cards.py`·`tests/test_cards.py`, `skills/util-chrome-profiles/gemini_web.py`(파일 추가 단추 기다리기만)·시험, 두 스킬 `ISSUES.md`, `SKILL.md` | 가짜 자료 시험: 펼친 JSON 읽기, 없는 인용·틀린 시각 잡기, 한도·사람 확인이면 멈추고 다음에 이어서, 이미 받은 것은 다시 안 물음 | P · 완료(2027-01-01 합침 — PR #364, 실제 2편·변형 6/6 통과) |
-| T306 | **남은 영상 정리 돌리기**(투자·AI·코딩, 챗GPT 확인까지). T305 가 합쳐진 뒤 | 코드 안 고침, 결과는 `data_dir()`, 그 스킬 `ISSUES.md` | 영상마다 정리·견주기·확인 결과가 있고, 못 한 것은 까닭이 적힘 | P · 진행 중(투자 72/74 확인·AI·코딩 97/97 정리·75/97 확인 후 챗GPT 확인 안내 중단, ISSUE-006) |
+| T306 | **남은 영상 정리 돌리기**(투자·AI·코딩, 챗GPT 확인까지). T305 가 합쳐진 뒤 | 코드 안 고침, 결과는 `data_dir()`, 그 스킬 `ISSUES.md` | 영상마다 정리·견주기·확인 결과가 있고, 못 한 것은 까닭이 적힘 | P · 완료(2027-01-02 — 투자 74/74·AI·코딩 97/97 정리·1·2차 확인 완료, ISSUE-006) |
 | T307 | **노트·지식관리 재생목록 노트북**: 주제 나누기 → 대본 → 올리기 → 묻기 | `skills/personal-youtube-desk/notebook.py`(주제 낱말)·시험, `ISSUES.md`, `docs/intents/youtube-notebooks.md` 8절 | 읽은 편수와 노트북 소스가 맞고, AI·코딩·투자 묶음은 그대로 | P · 완료(2027-01-01 합침 — PR #365) |
-| T308 | **영상 정리 두 번째 확인**: 챗GPT 가 근거 앞뒤 600자만 보고 `근거가 모자람`·`틀림` 이라 한 항목을 대본 전체로 다시 묻기, 챗GPT 확인 안내면 바로 멈추기, 한도로 못 받은 영상 다시 받기 | `skills/personal-youtube-desk/cards.py`·`tests/test_cards.py`, `SKILL.md`, `ISSUES.md`(ISSUE-006) | 가짜 자료 시험: 새 근거 말이 대본에 있을 때만 `맞음` 으로 바뀜, 안내 글이면 한 번 만에 멈춤, 끊겨도 이어짐, 이미 받은 판정은 안 지워짐 | R · 열림 |
+| T308 | **영상 정리 두 번째 확인**: 챗GPT 가 근거 앞뒤 600자만 보고 `근거가 모자람`·`틀림` 이라 한 항목을 대본 전체로 다시 묻기, 챗GPT 확인 안내면 바로 멈추기, 한도로 못 받은 영상 다시 받기 | `skills/personal-youtube-desk/cards.py`·`tests/test_cards.py`, `SKILL.md`, `ISSUES.md`(ISSUE-006) | 가짜 자료 시험: 새 근거 말이 대본에 있을 때만 `맞음` 으로 바뀜, 안내 글이면 한 번 만에 멈춤, 끊겨도 이어짐, 이미 받은 판정은 안 지워짐 | R · 완료(2027-01-02 합침 — PR #368, 변형 0/12·안 바꾼 6/6 통과) |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

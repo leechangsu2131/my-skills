@@ -441,6 +441,39 @@ def test_real_cli_errors_at_end_are_still_detected():
     assert kind("agy", "You are not logged in") == "login"
 
 
+def test_state_waits_when_file_is_briefly_locked(monkeypatch, tmp_path):
+    """ISSUE-128: 다른 실행이 같은 순간에 쓰면 윈도우가 잠깐 거절한다 — 기다렸다 다시 하고, 끝내 못 읽으면 빈 목록으로 넘어가지 않는다."""
+    import pytest
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    state = d._state()
+    state["codex"]["keep"] = {"email": "k@x"}
+    d._save(state)
+    path, real_read, real_replace, left = d._paths()[1], Path.read_text, d.os.replace, {"read": 2, "replace": 2}
+
+    def locked(kind, real):
+        def call(*args, **kw):
+            if left[kind] > 0:
+                left[kind] -= 1
+                raise PermissionError(13, "잠깐 잠김")
+            return real(*args, **kw)
+        return call
+
+    monkeypatch.setattr(Path, "read_text", locked("read", real_read))
+    monkeypatch.setattr(d.os, "replace", locked("replace", real_replace))
+    state = d._state()
+    assert "keep" in state["codex"]
+    state["codex"]["more"] = {"email": "m@x"}
+    d._save(state)
+    assert {"keep", "more"} <= set(d._state()["codex"]) and left == {"read": 0, "replace": 0}
+    left["read"] = float("inf")
+    clock = iter(range(10 ** 6))
+    monkeypatch.setattr(d.time, "monotonic", lambda: next(clock))   # 진짜로 5초 기다리지 않게
+    with pytest.raises(PermissionError):
+        d._state()
+    assert "keep" in real_read(path, encoding="utf-8")
+
+
 def test_refresh_keeps_changes_made_while_reading(monkeypatch, tmp_path):
     """ISSUE-017: 남은 %를 읽는 동안 다른 실행이 고친 상태(계정 빼기·더하기·마지막 사용)를 덮어쓰지 않는다."""
     use_tmp_data(monkeypatch, tmp_path)
@@ -864,6 +897,33 @@ def test_refresh_codex_fixes_manager_cells(monkeypatch, tmp_path, capsys):
     assert saved["quota_read"]["codex"]["edge:acct:e@x"]
     assert rows["out"]["used_percent"] == 40.0
     assert "코덱스 남은 양을 못 읽어 옛 값 그대로인 계정 1개: out(다시 로그인 필요)" in capsys.readouterr().out
+
+
+def test_refresh_codex_clears_false_login_mark(monkeypatch, tmp_path, capsys):
+    """ISSUE-127: 사용량이 읽히면 로그인된 것 — 묵은 '로그인 안 됨'을 풀어 start 가 빠뜨리지 않게. 못 읽으면 그대로."""
+    use_tmp_data(monkeypatch, tmp_path)
+    monkeypatch.setattr(d, "_exe", lambda engine, env: "codex")
+    config = tmp_path / "chrome-config.json"
+    config.write_text("{}", encoding="utf-8")
+    row = lambda mail: {"email": mail, "status": "login", "paused_until": None, "last_used": None}
+    d._save({"codex": {"alive": row("a@x"), "dead": row("d@x")}, "agy": {}})
+    reads = {"alive": {"used_percent": 0.0, "resets_at": None, "reached": False}}
+    monkeypatch.setattr(d, "_read_codex_live", lambda n, exe: (reads.get(n), "다시 로그인 필요"))
+    assert d.main(["start", "codex", "--dry-run"]) == 0
+    rows = d._state()["codex"]
+    assert rows["alive"]["status"] == "ok" and rows["dead"]["status"] == "login"
+    target = capsys.readouterr().out.split("기간을 시작시킬 계정")[1]   # default 줄은 도구가 스스로 만들어 함께 나온다
+    assert "codex/alive" in target and "codex/dead" not in target
+
+
+def test_help_texts_print(capsys):
+    """ISSUE-127: 도움말 글의 % 는 %% 로 — 아니면 그 명령의 --help 가 오류로 죽는다."""
+    import pytest
+    for command in ("run", "continue", "app-account", "accounts", "start", "add", "add-all", "relogin", "pause", "resume", "pin-pc", "remove"):
+        with pytest.raises(SystemExit) as stop:
+            d.main([command, "--help"])
+        assert stop.value.code == 0
+    capsys.readouterr()
 
 
 def test_codex_live_talks_to_app_server(monkeypatch, tmp_path):

@@ -169,6 +169,7 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 로그인·메일 창은 `quiet_window` 로 안 보이게 다룬다. 진짜 마우스 클릭 전에는 꼭 `reveal`(잘린 창은 그 자리의 다른 창이 눌린다), 읽기 전에는 `keep`(매니저가 처음 본 창의 모양을 되돌린다), 클리커는 `terminate` 대신 표준 입력을 닫아 끝낸다 (→ ISSUE-120).
 - 창의 앱 ID 는 크롬 프로필 매니저가 `MySkills.*` 로 바꿔 둔다 — `login_clicker._aumid` 로만 읽는다(원래 값을 돌려줌) (→ ISSUE-119).
 - 코덱스 지금 사용량은 `codex app-server` 의 `account/rateLimits/read` 로 읽는다(`_read_codex_live`). 첫 대화 전 계정은 '다시 참'이 늘 지금+30일로 나오므로 `resets_at` 을 비워 둔다 — 적으면 `start` 가 건너뛴다. 매니저 칸은 엣지에만 있는 계정이면 `edge:acct:<메일>` (→ ISSUE-118).
+- '로그인 안 됨'인데 남은 %가 보이면 묵은 표시다 — `accounts --refresh` 가 사용량을 읽은 코덱스 계정은 표시를 푼다. 그래도 남으면 진짜로 풀린 것이니 `relogin` (→ ISSUE-127).
 - CLI 호출은 `_run_process`로 모으고 시험에서는 이 함수를 흉내 내 실제 CLI를 부르지 않는다 (→ ISSUE-001).
 - 입력이 없을 때 자식 프로세스의 stdin 은 꼭 닫는다(DEVNULL) — 열려 있으면 `codex exec` 가 표준 입력을 기다리며 멈춘다 (→ ISSUE-002).
 - Codex 실행 파일은 `WindowsApps` 목록 보기로 못 찾는다(일반 권한 거부) — `Get-AppxPackage OpenAI.Codex` 설치 위치 → 실행 중 프로세스 순 (→ ISSUE-002).
@@ -183,6 +184,8 @@ python skills/util-ai-delegate/delegate.py run --engine codex --full --cd C:\Use
 - 클리커는 uiautomation 이 든 Python 으로 돈다 — PC 마다 위치가 달라 `_uia_python()` 이 찾는다(.env `UIA_PYTHON` → C:\Python313 → `%LOCALAPPDATA%\Programs\Python\Python3*`). 로그인 창이 안 눌리면 출력에 '클리커를 못 띄움' 이 있나 먼저 본다 (→ ISSUE-012).
 - 로그인 링크는 **새 창**(`--new-window`)으로 연다. 기존 창의 뒤 탭으로 열리면 클리커가 못 본다(UI 자동화는 창마다 보이는 탭만 읽음). 작업자 탭도 건드리지 않는다. 클리커는 화면이 바뀌는 중 COM 오류가 나도 죽지 않고 다음 번에 다시 본다. 로그인 안 된 계정(status login)은 자동 선택에서 뺀다 (→ ISSUE-005).
 - 안티그래비티 `default`는 안티그래비티 앱(IDE)에 지금 로그인된 계정이다. 앱과 CLI가 같은 로그인을 쓴다. 앱에서 로그아웃했다가 다른 계정으로 로그인하면 default가 바뀐다(12-12: 168 → 176). 그러면 state의 default 이메일을 고치고, 원래 계정은 `add agy`로 따로 등록한다.
+- `state.json` 읽기·바꿔 끼우기는 `_when_unlocked` 로 감싼다 — 윈도우는 다른 실행과 겹치는 순간 `PermissionError` 를 낸다. 못 읽은 것을 빈 목록으로 넘기지 않는다(다음 저장이 계정을 다 지운다) (→ ISSUE-128, [함께 쓰는 파일 요령](../../docs/knowhow/shared-state-files.md)).
+- `test_direct_work_hook.py` 가 윈도우 부하 때 `0` 반환·시간 초과로 실패 → `direct_work_hook._git` 1초 제한 초과(10회 중 2회 재현) → 시험 `setUp` 에서만 `timeout=5.0`·`elapsed < 5` 로 두고 운영 1초 제한은 유지, 깃허브 자동 점검(`check.yml`)의 세 도구 칸으로 회귀를 본다 (→ ISSUE-130).
 - 실행 결과는 `_save_entry`로 **그 계정 한 줄만** 새로 읽은 상태에 넣어 저장한다. 처음 읽은 상태를 통째로 저장하면 동시에 돌던 add·remove 결과를 지운다 (→ ISSUE-005).
 - 계정이 **하다가** 사용량이 막히면 그때까지의 출력(끝 4000자)을 다음 계정 프롬프트에 붙여 이어서 하게 한다. 처음부터 다시 하면 작업반장이 같은 지시를 또 보낸다(12-12: 안티그래비티 6계정이 차례로 다시 돌아 169에 15번 발송). 안티그래비티 무료 계정은 '99% 남음'이어도 작업반장 한 바퀴를 15분쯤 돌면 그 주 사용량을 다 쓴다 — 큰 일은 계정 여럿을 거쳐 이어진다고 보고 맡긴다.
 - 안티그래비티 로그인 끝에 `Select a plan … Enter plan number`가 **줄바꿈 없이** 뜬다 — 줄 단위로 읽으면 못 봐서 멈춘다. 콜백 코드 뒤에 `1`(무료 Starter Quota)을 미리 넣는다(12-12 161). 마지막 '코드 붙여넣기' 화면은 정상 단계라 로그인 뒤 닫아도 된다.

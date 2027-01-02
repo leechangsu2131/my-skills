@@ -251,6 +251,21 @@ class ChatGPTWebPureTests(unittest.TestCase):
             with self.assertRaises(chatgpt_web.GenerationFailedError):
                 chatgpt_web.validate_downloaded_image(valid_png, "https://cdn.example/2.png", history_path=hist)
 
+    def test_read_only_history_failures_keep_download_and_quota_flow_running(self):
+        from PIL import Image
+        import io
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), "white").save(buf, format="PNG")
+        old_min_bytes, old_min_dim = chatgpt_web.MIN_GENERATED_BYTES, chatgpt_web.MIN_GENERATED_DIM
+        chatgpt_web.MIN_GENERATED_BYTES, chatgpt_web.MIN_GENERATED_DIM = 1, 1
+        try:
+            with mock.patch.object(chatgpt_web.shared_json, "read", side_effect=PermissionError("locked")):
+                result = chatgpt_web.validate_downloaded_image(buf.getvalue(), "", history_path=Path("unreadable.json"))
+                self.assertEqual(result[0:3], ("PNG", 8, 8))
+                self.assertIsNone(chatgpt_web.quota_reset_for("a@example.com", quota_path=Path("unreadable.json")))
+        finally:
+            chatgpt_web.MIN_GENERATED_BYTES, chatgpt_web.MIN_GENERATED_DIM = old_min_bytes, old_min_dim
+
     def test_account_order_skipping_and_quota_persistence(self):
         import json
         import tempfile

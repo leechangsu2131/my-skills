@@ -1,5 +1,6 @@
 """중앙 .env 가 옛 모양으로 돌아간 것 찾기 — 가짜 파일로만."""
 import os
+import json
 import sys
 from pathlib import Path
 
@@ -61,3 +62,83 @@ def test_copies_are_limited_and_keep_bytes(box, monkeypatch):
     for i in range(6):
         put(f"A={i}\n")
     assert len(W.copies(env)) == 3 and W.copies(env)[-1].read_bytes() == env.read_bytes()
+
+
+def test_broken_state_is_preserved_and_compared_with_previous_backup(box, monkeypatch):
+    env, st, _told, put, _look = box
+    put(NEW)
+    st.write_text("{half", encoding="utf-8")
+    env.write_text(OLD, encoding="utf-8")
+    clock = [0.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(W.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 0.3)))
+    result = W.watch(env, st, now=1_700_001_000)
+    assert result["lost"]
+    broken = list(st.parent.glob("state.json.broken-*"))
+    assert len(broken) == 1 and broken[0].read_text(encoding="utf-8") == "{half"
+    assert json.loads(st.read_text(encoding="utf-8"))["problem"] == result
+
+
+def test_broken_state_keeps_missing_names_until_env_is_restored(box, monkeypatch):
+    env, st, _told, put, _look = box
+    put(NEW)
+    st.write_text("{half", encoding="utf-8")
+    env.write_text(OLD, encoding="utf-8")
+    clock = [0.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(W.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 0.3)))
+    first = W.watch(env, st, now=1_700_001_000)
+    assert "NAVER_1_PW" in first["lost"]
+    saved = json.loads(st.read_text(encoding="utf-8"))
+    assert "__broken__" not in saved and "NAVER_1_PW" in saved["names"]
+
+    env.write_text(OLD.replace("DRY_RUN=1", "DRY_RUN=0"), encoding="utf-8")
+    second = W.watch(env, st, now=1_700_001_100)
+    assert "NAVER_1_PW" in second["lost"]
+    assert W.load(st)["names"] and "__broken__" not in W.load(st)
+
+    env.write_text(NEW, encoding="utf-8")
+    assert W.watch(env, st, now=1_700_001_200) == {}
+
+
+def test_read_only_pending_does_not_move_broken_state_before_watch(box, monkeypatch):
+    env, st, _told, put, _look = box
+    put(NEW)
+    st.write_text("{half", encoding="utf-8")
+    env.write_text(OLD, encoding="utf-8")
+    monkeypatch.setattr(W, "state_file", lambda: st)
+    clock = [0.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(W.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 0.3)))
+
+    assert W.load(st) == {"__broken__": True}
+    assert W.pending() == ""
+    assert st.read_text(encoding="utf-8") == "{half"
+    result = W.watch(env, st, now=1_700_001_000)
+    assert "NAVER_1_PW" in result["lost"]
+    assert len(list(st.parent.glob("state.json.broken-*"))) == 1
+
+
+def test_accept_broken_state_archives_and_sets_current_baseline(box, monkeypatch):
+    env, st, _told, put, _look = box
+    put(NEW)
+    st.write_text("{half", encoding="utf-8")
+    env.write_text(OLD, encoding="utf-8")
+    clock = [0.0]
+    monkeypatch.setattr(W.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(W.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + max(delay, 0.3)))
+
+    W.accept(env, st)
+    saved = W.load(st)
+    assert saved["names"] == ["A", "DRY_RUN", "MAIL_PW"]
+    assert len(list(st.parent.glob("state.json.broken-*"))) == 1
+    assert W.watch(env, st, now=1_700_001_000) == {}
+
+
+def test_pending_and_main_survive_unreadable_state(box, monkeypatch, capsys):
+    _env, st, _told, _put, _look = box
+    monkeypatch.setattr(W, "state_file", lambda: st)
+    monkeypatch.setattr(W, "load", lambda _path: (_ for _ in ()).throw(OSError("busy")))
+    assert W.pending() == ""
+    assert W.main() == 0
+    assert "상태 파일을 읽지 못했어요" in capsys.readouterr().out

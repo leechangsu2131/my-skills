@@ -78,3 +78,6 @@
 
 ## 10. 투자 확인 (personal-claim-check)
 - [ ] 👀 PR #379 가 합쳐진 뒤: ① 책장 — `shelves.py build` → `shelves.py changed` 에 "뺄 것"이 나오면 NotebookLM 에서 그 소스를 빼고 `mark-uploaded` 에 함께 ② `open_reports.py get` 한 번(전에 지워진 "받음" 기록 채움) ③ 월마트 숫자를 이 도구로 뽑아 노트에 쓴 적 있으면 다시 뽑기(총매출로 바로잡음, 약 1% 차이)
+
+## 11. 크롬 프로필 매니저 (util-chrome-profiles)
+- [ ] 🤖 T315(ISSUE-299): 따로 시험하지 않으셔도 됩니다 — 평소 쓰신 기록을 `python skills/util-chrome-profiles/confirm_check.py --issue 299` 로 봅니다(됨: `끝난 대화 그대로 엶`·`일 멈춤` · 안 됨: `일 멈춤 — 응답 중지 못 누름`)

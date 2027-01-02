@@ -3102,6 +3102,23 @@ def is_streaming(hwnd: int) -> bool:
     return bool(doc and _has_visible_button(doc, auto, client, STOP_NAMES))
 
 
+def press_stop(hwnd: int) -> bool:
+    """대화의 '응답 중지'를 누른다. 단추가 없으면 False(ISSUE-299)."""
+    auto, client = _uia()
+    doc = auto.ControlFromHandle(hwnd).Element.FindFirst(4, client.CreatePropertyCondition(
+        auto.PropertyId.ControlTypeProperty, auto.ControlType.DocumentControl))
+    if not doc:
+        return False
+    button = client.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl)
+    for name in STOP_NAMES:
+        found = doc.FindFirst(4, client.CreateAndCondition(
+            button, client.CreatePropertyCondition(auto.PropertyId.NameProperty, name)))
+        if found:
+            auto.Control.CreateControlFromElement(found).GetInvokePattern().Invoke()
+            return True
+    return False
+
+
 def set_clipboard_files(paths: list[str]) -> None:
     """탐색기 '복사'처럼 파일 목록(CF_HDROP)을 클립보드에 — 입력칸에 Ctrl+V 하면 claude.ai 가 첨부한다(ISSUE-105)."""
     import struct
@@ -5224,6 +5241,8 @@ class TextScanner(QObject):
         self.peek_bg_claude = False
         self.skip_peek: set[int] = set()        # 이미 일시 중지 시각이 잡혀 백그라운드 탭 전환이 불필요한 창
         self.auto_click: list[str] = []          # 비어 있으면 끔
+        self.no_click: set[int] = set()          # 선생님이 멈춘 대화의 창 — 단추를 자동으로 안 누름(ISSUE-299)
+        self.no_click_urls: set[str] = set()     # 멈춘 대화 주소 — 방금 연 창은 위 번호에 아직 없다(ISSUE-299)
         self.allow_level = "notify"              # 커넥터 권한 요청 — all·scope·notify(ISSUE-092·093)
         self.asked_allow: set[tuple[int, str]] = set()   # (창, 도구) — '직접 확인' 알림은 한 번만
         self.allow_waiting: set[int] = set()     # 권한 창이 떠 있는데 못 누른 창(ISSUE-298)
@@ -5440,6 +5459,7 @@ class TextScanner(QObject):
                                               phase="replies", error_type=type(exc).__name__)
                     claude_tab = find_claude_tab(hwnd) if self.read_replies else None
                     clicked = None
+                    halted = hwnd in self.no_click or (extract_chat_url(url) or "") in self.no_click_urls
                     foreground = is_foreground_window(hwnd)
                     if foreground or page_kind == "claude" or hwnd in _touched_windows:
                         _touched_windows.discard(hwnd)   # 쓰는 창·앞 탭이 Claude 인 창은 뒤 탭 기억을 새로
@@ -5455,7 +5475,8 @@ class TextScanner(QObject):
                                                   page_kind=page_kind)
                         else:
                             bg_text, bg_chat, bg_name, bg_clicked = _read_bg_claude_tab(
-                                hwnd, read_replies=self.read_replies, auto_click_names=self.auto_click,
+                                hwnd, read_replies=self.read_replies,
+                                auto_click_names=[] if hwnd in self.no_click else self.auto_click,
                                 settled=self.peek_settled)
                             if bg_name:
                                 claude_tab = bg_name
@@ -5484,6 +5505,9 @@ class TextScanner(QObject):
                         elif hwnd in self.skip_peek:
                             diag_log.record_event("auto_click_skipped", component="text_scanner",
                                                   reason="pause_wait")
+                        elif halted:
+                            diag_log.record_event("auto_click_skipped", component="text_scanner",
+                                                  reason="teacher_stopped")
                         elif page_kind == "claude" and user_idle_seconds() < TYPING_IDLE:
                             diag_log.record_event("auto_click_skipped", component="text_scanner", reason="user_typing")
                         elif page_kind == "claude":
@@ -5497,7 +5521,7 @@ class TextScanner(QObject):
                                 time.sleep(0.3)
                                 keep_foreground(previous)
                     self._allow_chat[hwnd] = extract_chat_url(url) or url
-                    allowed = self.try_allow(hwnd, text) if page_kind == "claude" else None
+                    allowed = self.try_allow(hwnd, text) if page_kind == "claude" and not halted else None
                     reloaded = False
                     if (page_kind == "claude" and is_stale_page(text) and user_idle_seconds() >= TYPING_IDLE
                             and time.time() - self.last_reload.get(hwnd, 0) >= RELOAD_COOLDOWN):
@@ -12752,6 +12776,7 @@ class Manager(QMainWindow):
         self.scanner.peek_bg_claude = self.peek_bg_box.isChecked()
         self.scanner.auto_click = list(self.cfg["auto_click_names"]) if self.click_box.isChecked() else []
         self.scanner.allow_level = self.allow_level()
+        self._tell_scanner_stopped()
         if (self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked()
                 or self.allow_level() != "notify" or self.peek_bg_box.isChecked()):
             hwnds = [h for h, st in self.windows.items() if not self.is_claude_excluded(st["key"])]
@@ -14810,6 +14835,9 @@ class Manager(QMainWindow):
             fresh, mark = can_resume and record_finished(closed) and bool(closed.get("ready")), reply_mark((closed or {}).get("last", ""))
         fresh = bool(fresh and not queued and not blocked and not self.is_memo(key) and not self.is_claude_excluded(key)
                      and (self.cfg.get("not_fresh") or {}).get(sid) != mark)
+        work_url = (chat_url if hwnd else self.resume_url(key, closed)) or ""
+        halted = bool(extract_chat_url(work_url)) and self.teacher_stopped(key, work_url)
+        fresh = fresh and not halted
         left_chat = self.unfinished_top(key, "") if hwnd and kind == "idle" and not chat_url and self.is_claude_window(hwnd) else None
         start = (self.start_page(key, hwnd) if hwnd and kind == "idle" and status == "메시지 없음" and not chat_url and not left_chat
                  and not queued and not blocked and not self.is_memo(key) and not self.is_claude_excluded(key) else "")
@@ -14820,6 +14848,8 @@ class Manager(QMainWindow):
         work_no, work_closed = self._card_work_closed(key, chat_url)
         return {
             "work_no": work_no, "work_closed": work_closed,
+            "halted": halted, "work_url": extract_chat_url(work_url) or "",
+            "can_new_chat": not self.is_memo(key) and not self.is_claude_excluded(key),
             "kind": kind, "kind_note": kind_note, "fresh": fresh, "old": old, "settled": settled, "left_chat": left_chat, "start_page": start, "blocked": blocked, "viewing": other["viewing"] if other else "",
             "chat_url": chat_url, "can_reply": bool(chat_url) and status != "답하는 중" and not other,
             "arrived": bool(chat_url and not other and status != "답하는 중" and chat_url in self.__dict__.get("_reply_arrived", ())),
@@ -15385,6 +15415,8 @@ class Manager(QMainWindow):
             elif action == "resume" and key in self.profile_info and not self.is_memo(key):
                 if self.spent_waiting(key):
                     self.notify(f"⏸ {self.work_label(key)}", f"아직 대기시간이 안 돌아와({self.spent_waiting(key):%H:%M} 풀림) 열지 않았습니다.")
+                elif self.teacher_stopped(key, self.resume_url(key, self.closed_state(key))):
+                    self.dashboard_note(0, f"⏹ {self.work_label(key)}: 선생님이 멈춘 일이라 이어서 하지 않았습니다")
                 elif record_finished(self.closed_state(key)) and not any(st["key"] == key for st in self.windows.values()):
                     self.open_fresh_chats([key], solo=True)
                     self.dashboard_note(0, f"↗ {self.work_label(key)}: 끝난 일이라 새 대화로 엽니다")
@@ -17313,7 +17345,7 @@ class Manager(QMainWindow):
             if not key or not isinstance(w, dict) or not w.get("url") or key in self.pending_continue:
                 continue
             lift = self.watch_lift(key, now_dt)
-            if not chat_watch.watch_due(lift, str(w.get("fired") or ""), now_dt):
+            if not chat_watch.watch_due(lift, str(w.get("fired") or ""), now_dt) or self.teacher_stopped(key, w["url"]):
                 continue
             hwnds = [h for h, st in self.windows.items() if st["key"] == key]
             label = self.work_label(key)
@@ -17421,6 +17453,8 @@ class Manager(QMainWindow):
             seen.add(sid)
             url = ((record.get("top") or {}).get("url") or record.get("url")
                    or self.cfg["last_chat_urls"].get(sid, "") or DEFAULT_GOTO_URL)
+            if self.teacher_stopped(key, url):   # 선생님이 멈춘 일 — 세지도 열지도 않고 기록은 그대로(ISSUE-299)
+                continue
             out.append((key, url, record))
         out.sort(key=lambda t: CLOSE_STATE_ORDER.index(t[2]["state"]))
         return out
@@ -17441,7 +17475,10 @@ class Manager(QMainWindow):
                     or self.spent_waiting(key, now_dt) or self.recently_tried(record, now_dt)):
                 continue
             seen.add(sid)
-            out.append((key, prioritize_claude_hwnds(hwnds)[0], record.get("url") or "", record))
+            hwnd = prioritize_claude_hwnds(hwnds)[0]
+            if self.teacher_stopped(key, record.get("url") or self.windows[hwnd].get("chat_url") or ""):   # ISSUE-299
+                continue
+            out.append((key, hwnd, record.get("url") or "", record))
         out.sort(key=lambda t: CLOSE_STATE_ORDER.index(t[3]["state"]))
         return out
 
@@ -17847,6 +17884,9 @@ class Manager(QMainWindow):
         state["closing"] &= set(self.windows)
         for key, info in list(state["active"].items()):
             hwnds = [h for h, st in self.windows.items() if st.get("key") == key and h not in state["closing"]]
+            if self.teacher_stopped(key, info.get("url") or ""):   # 도중에 멈춘 일 — 창은 닫지 않고 넘어간다(ISSUE-299)
+                self._finish_one_by_one(key, "일 멈춤")
+                continue
             if info.get("hwnd") and info["hwnd"] not in self.windows:
                 self._finish_one_by_one(key, "창 닫힘")
                 continue
@@ -17919,6 +17959,10 @@ class Manager(QMainWindow):
             if self.is_hard_pause(key):
                 state["done"] += 1
                 automation_log("하나씩 이어서 — 건너뜀", [f"{self.work_label(key)} — 아직 일시 중지 중"])
+                continue
+            if self.teacher_stopped(key, url):
+                state["done"] += 1
+                automation_log("하나씩 이어서 — 건너뜀", [f"{self.work_label(key)} — 선생님이 멈춘 일"])
                 continue
             existing = [h for h, st in self.windows.items() if st.get("key") == key and h not in state["closing"]]
             self._last_continue_result.pop(key, None)
@@ -19660,6 +19704,12 @@ class Manager(QMainWindow):
         label = item["label"]
         before_count = item["before_count"]
         in_session = bool(self.resume_session and key in self.resume_session.get("active", ()))
+        if hwnd in self.stopped_windows():
+            automation_log("이어서 — 글 안 보냄", [f"{label} — 선생님이 멈춘 일 (ISSUE-299)"])
+            self._last_continue_result[key] = ("none", time.time())
+            if in_session:
+                self._resume_finish(key, "이어 갈 것 없음", label=label)
+            return
         settled = self._resume_already_settled(key, hwnd)
         if settled:
             self._resume_mark_acted(key)
@@ -19674,6 +19724,11 @@ class Manager(QMainWindow):
                                              interrupted_typing={hwnd})
                         or ([], []))
         self._resume_mark_acted(key)
+        if any("선생님이 멈춘" in f for f in failed):
+            self._last_continue_result[key] = ("none", time.time())
+            if in_session:
+                self._resume_finish(key, "이어 갈 것 없음", label=label)
+            return
         if done:
             self.spent_handled(hwnd)
             self.clear_manual_continue(hwnd)
@@ -19743,6 +19798,16 @@ class Manager(QMainWindow):
             label = self.label(hwnd)
             session_active = bool(key and self.resume_session and key in self.resume_session.get("active", ()))
             one_by_one_active = bool(self.one_by_one and key and key in self.one_by_one["active"])
+            if hwnd in self.stopped_windows():   # 줄 선 뒤에 멈춘 일 — 단추도 글도 안 씀(ISSUE-299)
+                automation_log("이어서 — 글 안 보냄", [f"{label} — 선생님이 멈춘 일 (ISSUE-299)"])
+                if key:
+                    self._resume_mark_acted(key)
+                    self._last_continue_result[key] = ("none", time.time())
+                if session_active:
+                    self._resume_finish(key, "이어 갈 것 없음", label=label)
+                if one_by_one_active:
+                    QTimer.singleShot(0, self.step_one_by_one)
+                return
             if send and one_by_one_active and (settled := self._resume_already_settled(key, hwnd)):
                 automation_log("이어서 — 글 안 보냄", [f"{label} — {settled} (ISSUE-188)"])   # '하나씩'에도(ISSUE-213)
                 send = False
@@ -19810,6 +19875,15 @@ class Manager(QMainWindow):
                                                  buttons_only=one_by_one_active,
                                                  interrupted_typing={hwnd} if force_interrupted_typing else None)
                             or ([], []))
+            if any("선생님이 멈춘" in f for f in failed):   # 다시 시도·실패로 세지 않는다(ISSUE-299)
+                if key:
+                    self._resume_mark_acted(key)
+                    self._last_continue_result[key] = ("none", time.time())
+                if session_active:
+                    self._resume_finish(key, "이어 갈 것 없음", label=label)
+                if one_by_one_active:
+                    QTimer.singleShot(0, self.step_one_by_one)
+                return
             if done:   # 못 보냈으면 기록을 남겨 다음 '이어서'에 다시(ISSUE-077)
                 self.spent_handled(hwnd)
                 self.clear_manual_continue(hwnd)
@@ -21558,25 +21632,135 @@ class Manager(QMainWindow):
         confirm_signal(145, f"작업마다 대화 찾음: 줄 {value[0]}개 중 {value[1]}개", cooldown=0)
 
     def side_bar_activate(self, item: dict) -> None:
-        """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다."""
+        """띠 클릭은 현황판과 같은 focus/open 처리를 쓴다. 끝난 줄·멈춘 줄도 늘 그 대화가 그대로 열린다 — 새 대화는
+        오른쪽 메뉴에서만(ISSUE-299, 선생님 "억지로 새탭을 열어 … 보다는 세로줄에 잘 알리는 것이")."""
         hwnd, key = int(item.get("hwnd") or 0), item.get("key") or ""
-        if item.get("fresh") and not item.get("arrived") and key in self.profile_info and not self.is_memo(key):   # 온 답은 먼저 읽게(ISSUE-250)
-            if hwnd and hwnd in self.windows:
-                activate(hwnd)
-                self.open_fresh_in_existing(hwnd, key)
-            else:
-                self.open_fresh_chats([key], solo=True)
-                confirm_signal(229, f"끝난 줄에서 새 대화 열기: {self.short_name(self.sid(key))}", cooldown=0)
-        elif hwnd and hwnd in self.windows:
+        account = key in self.profile_info and not self.is_memo(key)
+        last_title = (item.get("closed") or {}).get("title") or (item.get("recent") or {}).get("title") or ""
+        ended = account and bool(item.get("fresh") or item.get("finished") or item.get("halted")
+                                 or str(last_title).rstrip().endswith("✅"))   # 세로줄이 ✅ 제목도 끝난 줄로 보인다(160)
+        if hwnd and hwnd in self.windows:
             activate(hwnd)
-        elif key in self.profile_info and not self.is_memo(key):
+        elif ended and extract_chat_url(self.resume_url(key, self.closed_state(key))):
+            url = extract_chat_url(self.resume_url(key, self.closed_state(key)))
+            self.__dict__.get("quiet_launch", set()).discard(key)
+            just = time.time() - self.__dict__.get("_launched_key_at", {}).get(key, 0) < 20
+            if not just and not any(q[0] == key for q in self.launch_queue):   # 여러 번 눌러도 창 하나(ISSUE-103)
+                self.launch_queue.append((key, url, True))
+            if any(q[0] == key for q in self.launch_queue):
+                self.solo_launch.add(key)
+            self.launch_next()
+        elif account:
             self.open_profiles([key])
         else:
             self.open_dashboard()
+        if ended:
+            confirm_signal(299, f"끝난 대화 그대로 엶: {self.short_name(self.sid(key))}", cooldown=0)
+
+    def open_new_chat(self, key: str, hwnd: int = 0) -> None:
+        """오른쪽 메뉴 '새 대화로 열기' — 선생님이 고를 때만 새 대화를 연다(ISSUE-299)."""
+        if key not in self.profile_info or self.is_memo(key):
+            return
+        if hwnd and hwnd in self.windows:
+            activate(hwnd)
+            self.open_fresh_in_existing(hwnd, key)
+        else:
+            self.open_fresh_chats([key], solo=True)
+            confirm_signal(229, f"끝난 줄에서 새 대화 열기: {self.short_name(self.sid(key))}", cooldown=0)
+
+    # ───── 이 일 멈추기 (ISSUE-299) ─────
+    def resume_url(self, key: str, record: dict | None = None) -> str:
+        """이어서 하면 가게 될 대화 주소 — spent_targets 와 같은 차례."""
+        record = record or {}
+        return str((record.get("top") or {}).get("url") or record.get("url")
+                   or (self.cfg.get("last_chat_urls") or {}).get(self.sid(key), "") or "")
+
+    def teacher_stopped(self, key: str, url: str) -> bool:
+        import closed_work
+        url = extract_chat_url(str(url or ""))
+        return bool(url) and closed_work.is_stopped(self.cfg.get("work_closed"), self.sid(key), url)
+
+    def stopped_windows(self) -> set[int]:
+        """지금 멈춘 대화를 띄운 창."""
+        return {h for h, st in self.windows.items()
+                if st.get("key") and self.teacher_stopped(st["key"], st.get("chat_url") or "")}
+
+    def _tell_scanner_stopped(self) -> None:
+        """창 훑기가 멈춘 대화의 단추(계속·권한 허용)를 누르지 않게 알린다."""
+        import closed_work
+        self.scanner.no_click = self.stopped_windows()
+        self.scanner.no_click_urls = closed_work.stopped_urls(self.cfg.get("work_closed"))
+
+    def _set_halt(self, key: str, hwnd: int, active: bool) -> str:
+        """멈춤 표시를 켜거나 끄고 그 대화 주소를 돌려준다. 손뗌(161)·총괄이 끝냄(286)과 같은 work_closed 에 적는다."""
+        import closed_work
+        if hwnd in self.windows:
+            url = self.windows[hwnd].get("chat_url") or ""
+        else:
+            url = self.resume_url(key, self.closed_state(key))
+        url = extract_chat_url(url)
+        if not url:
+            self.popup.show_text(f"{self.short_name(self.sid(key))}: 대화 주소를 몰라 못 했습니다", 5)
+            return ""
+        store = self.cfg.get("work_closed")
+        if not isinstance(store, dict):
+            store = self.cfg["work_closed"] = {}
+        closed_work.set_stop(store, self.sid(key), url, active, datetime.now().isoformat(timespec="microseconds"))
+        self.save()
+        self._dashboard_at = 0.0
+        self._tell_scanner_stopped()
+        word = "일 멈춤" if active else "일 다시 하기"
+        name = self.short_name(self.sid(key))
+        automation_log(f"{word} (ISSUE-299)", [name])
+        confirm_signal(299, f"{word}: {name}", cooldown=0)
+        return url
+
+    def unhalt_chat(self, key: str, hwnd: int = 0) -> None:
+        self._set_halt(key, hwnd, False)
+
+    def halt_chat(self, key: str, hwnd: int = 0) -> None:
+        """이 대화의 일을 멈춘다. 답하는 중이면 '응답 중지'를 누른다. 저절로·모두·하나씩 이어서와 다음 차례가 건너뛴다."""
+        answering = (self.replies.get(hwnd) or {}).get("status") == "답하는 중"
+        url = self._set_halt(key, hwnd, True)
+        if not url or hwnd not in self.windows:
+            return
+        name = self.short_name(self.sid(key))
+
+        def press() -> str:
+            """못 누른 까닭('' = 눌렀거나 누를 것이 없음)."""
+            if extract_chat_url(page_url(hwnd) or "") != url:
+                return "창이 다른 화면을 보고 있음" if answering else ""
+            pressed = quiet_view.read(hwnd, lambda: press_stop(hwnd), bool, seconds=2.0)
+            return "" if pressed or not answering else "'응답 중지' 단추를 못 찾음"
+
+        def work() -> str:
+            try:
+                import uiautomation as auto
+            except ImportError:
+                return press()
+            with auto.UIAutomationInitializerInThread():
+                return press()
+
+        job = BackgroundCall(work)
+        jobs = self.__dict__.setdefault("_halt_jobs", set())
+        jobs.add(job)
+        previous = win32gui.GetForegroundWindow()
+
+        def finished(payload: tuple) -> None:
+            jobs.discard(job)
+            ok, why, error, _ms = payload
+            why = why if ok else type(error).__name__
+            keep_foreground(previous)   # 단추 Invoke 는 Chrome 이 그 창을 앞으로 가져온다
+            if why:
+                automation_log("일 멈춤 — 응답 중지 못 누름 (ISSUE-299)", [f"{name} — {why}"])
+                self.popup.show_text(f"{name}: 이어서는 멈췄지만 답은 못 멈췄습니다 — {why}. 창에서 '응답 중지'를 눌러 주세요", 8)
+
+        job.signals.finished.connect(finished)
+        QThreadPool.globalInstance().start(job)
 
     def open_fresh_in_existing(self, hwnd: int, key: str) -> None:
-        """끝난 대화가 뜬 창을 같은 탭에서 그룹 프로젝트(없으면 새 채팅)로 옮긴다(ISSUE-229). 옮기기 직전에 뒤 스레드에서
-        다시 읽어 아직 끝난 대화이고 입력칸이 비었을 때만 — 아니면 창만 앞에 두고 까닭을 알린다."""
+        """창을 같은 탭에서 그룹 프로젝트(없으면 새 채팅)로 옮긴다(ISSUE-229·299 — 오른쪽 메뉴에서만). 옮기기 직전에 뒤
+        스레드에서 다시 읽어 답하는 중이 아니고 입력칸이 비었을 때만 — 아니면 창만 앞에 두고 까닭을 알린다."""
         url = (self.windows.get(hwnd) or {}).get("chat_url") or ""
         if not url:
             return
@@ -21589,8 +21773,10 @@ class Manager(QMainWindow):
             if extract_chat_url(page_url(hwnd) or "") != url:
                 return "창이 다른 화면을 보고 있음"
             chat = quiet_view.read(hwnd, lambda: read_messages(hwnd), lambda c: bool(c and c["messages"] and not c["streaming"]))
-            if not chat_ready(chat):
-                return "다시 읽으니 아직 끝난 대화가 아님"
+            if not chat or not chat.get("messages"):
+                return "대화를 못 읽음"
+            if chat.get("streaming"):
+                return "답하는 중 — 먼저 '이 일 멈추기'"
             draft = read_input_draft(hwnd)
             return "" if draft == "" else "입력칸에 쓰던 글이 있음" if draft else "입력칸을 못 읽음"
 
@@ -21622,7 +21808,7 @@ class Manager(QMainWindow):
                         set_clipboard(old_clip)
                 why = "" if sent else "주소를 넣지 못함"
             if why:
-                automation_log("끝난 줄 — 새 대화로 안 옮김 (ISSUE-229)", [f"{name} — {why}"])
+                automation_log("새 대화로 안 옮김 (ISSUE-229)", [f"{name} — {why}"])
                 self.popup.show_text(f"{name}: 새 대화로 안 옮겼습니다 — {why}", 5)
             else:
                 confirm_signal(229, f"끝난 줄에서 새 대화 열기: {name}", cooldown=0)
@@ -23090,7 +23276,7 @@ class Manager(QMainWindow):
             live_hwnd = hwnds[0]
             raw_url = str((windows.get(live_hwnd) or {}).get("chat_url") or "").strip()
             url = extract_chat_url(raw_url) or raw_url
-            if not url:
+            if not url or self.teacher_stopped(key, url):   # 멈춘 대화 — 차례는 남겨 두고 '다시 하기' 뒤에(ISSUE-299)
                 watch.reset(sid)
                 continue
             state, sig = self._reply_line_up_state(replies.get(live_hwnd))
@@ -23449,7 +23635,7 @@ class Manager(QMainWindow):
             reply = replies.get(live_hwnd)
             url, sig, running = self._chain_look(live_hwnd, reply)
             seen = float((reply or {}).get("seen") or 0.0)
-            if not url or not seen:
+            if not url or not seen or self.teacher_stopped(key, url):   # 멈춘 답을 '끝남'으로 보고 잇지 않게(ISSUE-299)
                 watch.reset(tid)
                 continue
             if (ts - seen) > self.CHAIN_FRESH_SECONDS:
@@ -25657,6 +25843,9 @@ class Manager(QMainWindow):
         windows = [h for h in windows if self.windows[h]["folder"]
                    and not self.is_hard_pause(self.windows[h]["key"])
                    and not self.is_claude_excluded(self.windows[h]["key"])]
+        if mode in ("continue", "recommend"):   # 멈춘 대화에는 더 시키지 않는다 — 새 대화는 막지 않음(ISSUE-299)
+            stopped = self.stopped_windows()
+            windows = [h for h in windows if h not in stopped]
         closed_to_close = []
         if mode == "continue" and len(windows) > 1:
             keep = []
@@ -25679,7 +25868,7 @@ class Manager(QMainWindow):
         if not windows:
             if quiet:
                 return [], []
-            QMessageBox.information(self, "일괄 진행", "진행할 대상 창이 없습니다(일시 중지·제외 창은 건너뜁니다).")
+            QMessageBox.information(self, "일괄 진행", "진행할 대상 창이 없습니다(일시 중지·제외·멈춘 창은 건너뜁니다).")
             return
         prompts = self.cfg.get("group_prompts", {})
         group_of = {h: self.group_of(self.windows[h]["key"]) or UNGROUPED for h in windows}
@@ -25830,6 +26019,9 @@ class Manager(QMainWindow):
                     chat = pick_project_chat(hwnd, "top")   # 프로젝트 대화 목록 맨 위 = 가장 최근
                     if not chat:
                         failed.append(f"{label} — 프로젝트에 대화가 없음(새로 진행 모드를 쓰세요)")
+                        continue
+                    if mode in ("continue", "recommend") and self.teacher_stopped(self.windows[hwnd]["key"], chat[0]):
+                        failed.append(f"{label} — 선생님이 멈춘 대화라 안 씀")   # 프로젝트 화면 창의 맨 위 대화(ISSUE-299)
                         continue
                     if chat[0].rstrip("/") != (page_url(hwnd) or "").rstrip("/"):
                         if not navigate(hwnd, chat[0], ready=lambda h=hwnd: find_input(h) is not None):

@@ -34,6 +34,7 @@ KIND = {
     "run": ("✍", "답하는 중", "#5e9de6"), "done": ("✅", "끝남", "#63b883"),
     "idle": ("💤", "빈 창·닫힘", "#76808b"), "unread": ("…", "상태 읽는 중", "#89939e"),
     "fresh": ("🆕", "새 일 받기", "#77c9c5"),
+    "halt": ("⏹", "멈춤", "#b0707a"),
 }
 _EDGE_PREFIX_RE = re.compile(r"^edge[\s·:|\-(]*", re.I)
 _AI_PREFIX_RE = re.compile(r"^(?:claude|codex|gemini|chatgpt)(?:[-_ ]*web)?[-_ ]+", re.I)   # 'claude-web-171' → '171'(ISSUE-165)
@@ -83,7 +84,8 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         last_title = (card.get("closed") or {}).get("title") or (card.get("recent") or {}).get("title") or card.get("chat_title")
         if str(last_title or "").rstrip().endswith("✅"):
             card = {**card, "finished": True}
-    if card.get("fresh"): key = "fresh"
+    if card.get("halted"): key = "halt"   # 선생님이 멈춘 일이 맨 먼저(ISSUE-299)
+    elif card.get("fresh"): key = "fresh"
     elif is_stopped(card): key = "stopped"   # 소진이 먼저 — 제목에 MR·검토가 있어도 🔍 로 숨지 않게(ISSUE-166)
     elif kind == "ask": key = "ask"
     elif card.get("start_page") and not card.get("task_now"): key = "fresh"   # 새 일을 적는 화면이 이미 떠 있음(ISSUE-243)
@@ -140,6 +142,10 @@ def card_line(card: dict, todos: list[dict] | None = None, queue_rows: list[dict
         header += "\n번호: " + " ".join(card["job"]["nos"])
     if note and note not in header:
         header += f" — {note}"
+    if card.get("halted"):
+        header += "\n이어서가 이 대화를 건너뜁니다 · 오른쪽 클릭 → 다시 하기"
+    elif card.get("fresh"):
+        header += "\n누르면 끝난 대화를 그대로 엽니다 · 새 일은 오른쪽 클릭 → 새 대화로 열기"
     tip_lines = [header]
     ask_text = str(card.get("ask_text") or "").strip()
     if ask_text:
@@ -1703,12 +1709,21 @@ class SideBar(QWidget):
             hasattr(self.manager, "line_up_remove") or hasattr(self.manager, "line_up_move")
         )
         card = next((c for g in state.get("groups", []) for c in g.get("cards", []) if c.get("key") == key), {})
-        if not can_drag and not has_q_actions and not card.get("fresh"):
+        hwnd = int(card.get("hwnd") or 0)
+        new_chat = bool(card.get("can_new_chat")) and hasattr(self.manager, "open_new_chat")
+        can_halt = bool(card.get("work_url")) and hasattr(self.manager, "halt_chat")
+        if not can_drag and not has_q_actions and not card.get("fresh") and not new_chat and not can_halt:
             return
         menu = QMenu(self)
+        if new_chat:   # 누르기는 늘 그 대화, 새 대화는 여기서만(ISSUE-299)
+            menu.addAction("새 대화로 열기", lambda: self.manager.open_new_chat(key, hwnd))
+        if can_halt and card.get("halted"):
+            menu.addAction("다시 하기", lambda: (self.manager.unhalt_chat(key, hwnd), self.refresh()))
+        elif can_halt:
+            menu.addAction("이 일 멈추기", lambda: (self.manager.halt_chat(key, hwnd), self.refresh()))
         if card.get("fresh"):
-            menu.addAction("지난 대화 열기", lambda: self.manager.side_bar_activate({"key": key, "hwnd": int(card.get("hwnd") or 0)}))
             menu.addAction("이 대화는 아직 안 끝남", lambda: self.manager.mark_not_fresh(key))
+        if new_chat or can_halt or card.get("fresh"):
             menu.addSeparator()
         if has_q_actions:
             peers = self._same_group_accounts(key, group_name, state)
@@ -1918,7 +1933,8 @@ class SideBar(QWidget):
                                       self.collapsed, key=key, group_name=g_name, side_bar=self,
                                       is_open=bool(card.get("open")))
                         has_q_menu = bool(info.get("queue_count")) and has_q_menu_mgr
-                        if key and (can_drag or has_q_menu or card.get("fresh")):   # 끌기를 몰라도 메뉴로 가능
+                        if key and (can_drag or has_q_menu or card.get("fresh") or card.get("can_new_chat")
+                                    or card.get("work_url")):   # 끌기를 몰라도 메뉴로 가능
                             row.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                             row.customContextMenuRequested.connect(
                                 lambda pos, r=row: self._show_card_menu(r, pos))

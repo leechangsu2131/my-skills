@@ -212,8 +212,8 @@ def test_fresh_line_hides_old_title_and_counts_group():
 
 @pytest.mark.parametrize("draft,text,front,moves", [
     ("", DONE, 42, True), ("쓰던 글", DONE, 42, False), (None, DONE, 42, False),
-    ("", "이어서 하겠습니다.", 42, False), ("", DONE, 7, False)])
-def test_click_on_open_window_rechecks_then_moves_same_tab(mgr, monkeypatch, draft, text, front, moves):
+    ("", "이어서 하겠습니다.", 42, True), ("", "", 42, False), ("", DONE, 7, False)])
+def test_new_chat_menu_rechecks_then_moves_same_tab(mgr, monkeypatch, draft, text, front, moves):
     class Signal:
         def connect(self, callback): self.callback = callback
 
@@ -235,12 +235,12 @@ def test_click_on_open_window_rechecks_then_moves_same_tab(mgr, monkeypatch, dra
     monkeypatch.setattr(cp, "QThreadPool", Pool)
     monkeypatch.setattr(cp.quiet_view, "read", lambda _hwnd, reader, _done: reader())
     monkeypatch.setattr(cp, "page_url", lambda _hwnd: OLD)
-    monkeypatch.setattr(cp, "read_messages", lambda _hwnd: chat(text))
+    monkeypatch.setattr(cp, "read_messages", lambda _hwnd: chat(text, streaming=not text))   # 글 ""  = 답하는 중
     monkeypatch.setattr(cp, "read_input_draft", lambda _hwnd: draft)
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: front)
     monkeypatch.setattr(cp, "get_clipboard", lambda: None)
     monkeypatch.setattr(cp, "navigate", lambda hwnd, url, timeout, sent: moved.append((hwnd, url)) or sent.append(True))
-    mgr.side_bar_activate({"fresh": True, "key": "P1", "hwnd": 42})
+    mgr.open_new_chat("P1", 42)                                  # 누르기가 아니라 오른쪽 메뉴에서만(ISSUE-299)
     assert moved == ([(42, cp.NEW_CHAT_URL)] if moves else [])
     assert bool(told) is not moves                               # 안 옮기면 까닭을 알린다
 
@@ -254,7 +254,7 @@ def test_closed_fresh_account_uses_fresh_chat_path(tmp_path, monkeypatch, qapp):
         monkeypatch.setattr(mgr, "is_memo", lambda _key: False)
         monkeypatch.setattr(mgr, "open_fresh_chats", lambda keys, **kw: calls.append((keys, kw)))
         monkeypatch.setattr(cp, "confirm_signal", lambda *_a, **_kw: None)
-        mgr.side_bar_activate({"fresh": True, "key": "P1", "hwnd": 0})
+        mgr.open_new_chat("P1", 0)
         assert calls == [(["P1"], {"solo": True})]
     finally:
         mgr.close()

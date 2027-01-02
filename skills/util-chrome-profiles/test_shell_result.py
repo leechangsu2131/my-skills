@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtTest import QTest
 
 import chrome_profiles as cp
+import confirm_check as cc
 import shell_result as sr
 from test_auto_resume_slots import CHAT_1, CHAT_2, _setup_mgr
 from test_chrome_profiles_ui import qapp  # noqa: F401
@@ -304,10 +305,12 @@ def test_at_prompt(before, want):
 @pytest.fixture
 def mgr(qapp, tmp_path, monkeypatch):  # noqa: F811
     m = _setup_mgr(tmp_path, monkeypatch, qapp)
+    monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
     m.put, m.said, m.clip = [], [], []
     m.windows[5] = {"key": "Profile 1", "folder": "Profile 1", "chat_url": CHAT_1}
     m.windows[6] = {"key": "Profile 2", "folder": "Profile 2", "chat_url": CHAT_2}
-    monkeypatch.setattr(m, "_put_shell_results", lambda h, u, g: m.put.append((h, u, [r.text for r in g])) or m.ok)
+    monkeypatch.setattr(cp, "page_url", lambda h: m.windows.get(h, {}).get("chat_url", ""))
+    monkeypatch.setattr(m, "_put_shell_results", lambda h, u, g, **_kw: m.put.append((h, u, [r.text for r in g])) or m.ok)
     monkeypatch.setattr(m.popup, "show_text", lambda t, *_a: m.said.append(t))
     monkeypatch.setattr(m, "notify", lambda *a, **k: m.said.append(a[1]))
     monkeypatch.setattr(m, "_read_shells", lambda then: None)
@@ -362,7 +365,7 @@ def test_hotkey_front_claude_gets_it_and_terminal_goes_to_origin(mgr):
     mgr._shell_results = [_result(text=PS + "python a.py\n끝")]
     mgr._shell_hotkey_ready(6, done)
     mgr._shell_hotkey_ready(77, done)
-    assert [(h, u) for h, u, _ in mgr.put] == [(6, ""), (5, CHAT_1)]
+    assert [(h, u) for h, u, _ in mgr.put] == [(6, CHAT_2), (5, CHAT_1)]
 
 
 def test_hotkey_hand_typed_command_and_nowhere_to_put(mgr):
@@ -384,7 +387,7 @@ def test_hotkey_leftover_letter_is_not_a_running_command(mgr):
     mgr.put.clear()
     mgr._shell_results = []            # 지켜보던 결과가 없어도 바로 앞 명령의 결과를
     mgr._shell_hotkey_ready(6, rows)
-    assert mgr.put == [(6, "", [PS + "node site.test.js\nOK\n실패 2건"])]
+    assert mgr.put == [(6, CHAT_2, [PS + "node site.test.js\nOK\n실패 2건"])]
     mgr._shell_hotkey_ready(6, {T: E(PS + "dir", "a", PS + "python slow.py")})   # 출력이 아직 없는 진짜 명령은 기다린다
     assert len(mgr.put) == 1 and "끝나면" in mgr.said[-1]
 
@@ -459,6 +462,7 @@ def test_window_showing_another_chat_counts_as_closed(mgr):
 
 def _prepare_real_put(mgr, monkeypatch, state, guard=""):
     monkeypatch.setattr(cp, "page_url", lambda _h: CHAT_1)
+    monkeypatch.setattr(cp, "read_messages", lambda _h: {"messages": [{"who": "나", "text": "이전 질문"}]})
     monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 5)
     monkeypatch.setattr(cp, "dismiss_popups", lambda _h: None)
     monkeypatch.setattr(cp, "find_input", lambda _h: (object(), None))
@@ -699,6 +703,8 @@ def test_put_checks_chat_and_restores_clipboard(qapp, tmp_path, monkeypatch, now
         monkeypatch.setattr(cp, "append_to_input", append)
         monkeypatch.setattr(cp, "press_keys", lambda *_a, **_kw: None)
         monkeypatch.setattr(cp, "confirm_sent", lambda h: True)
+        monkeypatch.setattr(cp, "read_messages", lambda _h: {"messages": [{"who": "나", "text": "이전 질문"}]})
+        monkeypatch.setattr(cp.off_ui, "run", lambda go: go())
         monkeypatch.setattr(cp, "get_clipboard", lambda: "복사해 둔 글")
         monkeypatch.setattr(cp, "set_clipboard", clip.append)
         monkeypatch.setattr(cp, "keep_foreground", back.append)
@@ -710,3 +716,136 @@ def test_put_checks_chat_and_restores_clipboard(qapp, tmp_path, monkeypatch, now
         assert clip == ["복사해 둔 글"] and len(back) == 1
     finally:
         m.close()
+
+
+def test_issue_301_direct_hotkey_keeps_a_safe_send_wait_when_reply_is_streaming(mgr, monkeypatch):
+    r = _result(text="python a.py\n?")
+    state = {"draft": "", "sent": 0, "puts": 0}
+    _prepare_real_put(mgr, monkeypatch, state, "streaming")
+    mgr._shell_results = [r]
+
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, [r])
+    assert state["puts"] == 1 and state["sent"] == 0
+    assert mgr._shell_send_waits[0]["expected"] == state["draft"]
+    assert mgr._shell_results == []
+
+
+def test_issue_301_sends_waiting_result_after_reply_finishes_and_hands_are_idle(mgr, monkeypatch):
+    r = _result(text="python a.py\n?")
+    state = {"draft": "result", "sent": 0}
+    monkeypatch.setattr(cp, "read_input_draft", lambda _h: state["draft"])
+    monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 3.1)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 5)
+    monkeypatch.setattr(cp, "page_url", lambda _h: CHAT_1)
+    monkeypatch.setattr(cp, "press_keys", lambda *_a, **_k: state.update(sent=state["sent"] + 1))
+    monkeypatch.setattr(cp, "confirm_sent", lambda _h: True)
+    monkeypatch.setattr(cp, "read_messages", lambda _h: {"messages": [{"who": "나", "text": "이전 질문"}]})
+    monkeypatch.setattr(mgr, "_in_claude_tab_off_ui", lambda _h, go: go())
+    mgr._shell_send_waits = [{"hwnd": 5, "url": CHAT_1, "expected": "result", "group": [r], "until": 9999999999}]
+
+    mgr._retry_shell_send_waits()
+    assert state["sent"] == 1 and mgr._shell_send_waits == []
+
+
+def test_issue_301_requires_more_than_three_idle_seconds(mgr, monkeypatch):
+    r = _result(text="python a.py\n끝")
+    monkeypatch.setattr(cp, "read_input_draft", lambda _h: "result")
+    monkeypatch.setattr(cp, "read_messages", lambda _h: {"messages": [{"who": "나", "text": "이전 질문"}]})
+    monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 3.0)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: 5)
+    monkeypatch.setattr(cp, "page_url", lambda _h: CHAT_1)
+    sent = []
+    monkeypatch.setattr(cp, "press_keys", lambda *_a, **_k: sent.append(1))
+    mgr._shell_send_waits = [{"hwnd": 5, "url": CHAT_1, "expected": "result", "group": [r],
+                              "until": 9999999999}]
+
+    mgr._retry_shell_send_waits()
+    assert sent == [] and len(mgr._shell_send_waits) == 1
+
+
+@pytest.mark.parametrize("change", ["already_sent", "edited", "other_chat", "other_window"])
+def test_issue_301_never_sends_after_user_change_or_navigation(mgr, monkeypatch, change):
+    r = _result(text="python a.py\n끝")
+    expected = sr.message([r])
+    state = {"draft": expected, "sent": 0, "url": CHAT_1, "front": 5}
+    if change == "already_sent":
+        last_mine = expected
+    else:
+        last_mine = "이전 질문"
+    if change == "edited":
+        state["draft"] = expected + "선생님이 고친 글"
+    elif change == "other_chat":
+        state["url"] = CHAT_2
+    elif change == "other_window":
+        state["front"] = 6
+    monkeypatch.setattr(cp, "read_input_draft", lambda _h: state["draft"])
+    monkeypatch.setattr(cp, "read_messages", lambda _h: {"messages": [{"who": "나", "text": last_mine}]})
+    monkeypatch.setattr(cp, "is_streaming", lambda _h: False)
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 3.1)
+    monkeypatch.setattr(cp.win32gui, "GetForegroundWindow", lambda: state["front"])
+    monkeypatch.setattr(cp, "page_url", lambda _h: state["url"])
+    monkeypatch.setattr(cp, "press_keys", lambda *_a, **_k: state.update(sent=state["sent"] + 1))
+    monkeypatch.setattr(cp, "confirm_sent", lambda _h: True)
+    mgr._shell_send_waits = [{"hwnd": 5, "url": CHAT_1, "expected": expected, "group": [r],
+                              "until": 9999999999}]
+
+    mgr._retry_shell_send_waits()
+    assert state["sent"] == 0
+    assert len(mgr._shell_send_waits) == (1 if change == "other_window" else 0)
+
+
+def test_issue_301_auto_waits_before_putting_into_streaming_chat(mgr, monkeypatch):
+    mgr._shell_results = [_result(text="python a.py\n끝")]
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 10.0)
+    monkeypatch.setattr(cp, "is_streaming", lambda _h: True)
+
+    mgr._deliver_shell_results()
+
+    assert mgr.put == [] and mgr._shell_results[0].tried is False
+
+
+def test_issue_301_duplicate_result_is_not_put_again(mgr, monkeypatch):
+    r = _result(text="python a.py\n끝")
+    text = sr.message([r])
+    state = {"draft": "", "puts": 0, "sent": 0}
+    _prepare_real_put(mgr, monkeypatch, state)
+    monkeypatch.setattr(cp, "read_messages", lambda _h: {"messages": [{"who": "나", "text": "답 앞 " + text + " 답 뒤"}]})
+    monkeypatch.setattr(cp, "append_to_input", lambda *_a: state.update(puts=state["puts"] + 1) or True)
+
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, [r])
+    assert state["puts"] == state["sent"] == 0
+
+
+def test_issue_301_unread_last_message_puts_without_sending(mgr, monkeypatch):
+    r = _result(text="python a.py\n끝")
+    state = {"draft": "", "sent": 0, "puts": 0}
+    _prepare_real_put(mgr, monkeypatch, state)
+    monkeypatch.setattr(cp, "read_messages", lambda _h: None)
+    mgr._shell_results = [r]
+
+    assert cp.Manager._put_shell_results(mgr, 5, CHAT_1, [r])
+    assert state["puts"] == 1 and state["sent"] == 0 and mgr._shell_send_waits == []
+
+
+def test_issue_301_last_pending_line_waits_then_expires_to_put_only(mgr, monkeypatch):
+    r = _result(text="python a.py\n앞줄 결과")
+    r.pending = "python b.py"
+    mgr._shell_results = [r]
+    clock = {"now": 100.0}
+    monkeypatch.setattr(cp.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 10.0)
+    mgr._deliver_shell_results()
+    assert mgr.put == [] and mgr._shell_results == [r]
+
+    clock["now"] = 601.0
+    mgr._deliver_shell_results()
+    assert mgr.put == [(5, CHAT_1, [r.text])]
+
+
+def test_issue_301_confirm_check_recognizes_both_signals():
+    assert cc.SIGNALS[301]["ok"] == [
+        r"확인 신호 — 기다렸다가 결과 보냄: .+ \(ISSUE-301\)",
+        r"확인 신호 — 이미 보내셔서 결과 안 넣음: .+ \(ISSUE-301\)",
+    ]

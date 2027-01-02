@@ -68,6 +68,12 @@ def is_stopped(store, sid: str, url: str) -> bool:
     return bool(isinstance(row, dict) and row.get("active"))
 
 
+def stopped_urls(store) -> set:
+    """멈춘 대화 주소 — 계정을 모르고 주소만 읽은 곳(창 훑기)에서 견준다."""
+    rows = store.items() if isinstance(store, dict) else ()
+    return {str(r.get("url") or "") for k, r in rows if str(k).endswith("\n멈춤") and isinstance(r, dict) and r.get("active")}
+
+
 def merge(*sources) -> dict:
     out = {}
     for source in sources:

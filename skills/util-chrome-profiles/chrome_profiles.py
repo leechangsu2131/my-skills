@@ -5223,6 +5223,7 @@ class TextScanner(QObject):
         self.skip_peek: set[int] = set()        # 이미 일시 중지 시각이 잡혀 백그라운드 탭 전환이 불필요한 창
         self.auto_click: list[str] = []          # 비어 있으면 끔
         self.no_click: set[int] = set()          # 선생님이 멈춘 대화의 창 — 단추를 자동으로 안 누름(ISSUE-299)
+        self.no_click_urls: set[str] = set()     # 멈춘 대화 주소 — 방금 연 창은 위 번호에 아직 없다(ISSUE-299)
         self.allow_level = "notify"              # 커넥터 권한 요청 — all·scope·notify(ISSUE-092·093)
         self.asked_allow: set[tuple[int, str]] = set()   # (창, 도구) — '직접 확인' 알림은 한 번만
         self.last_click: dict[int, float] = {}   # hwnd → 마지막으로 누른 때
@@ -5422,6 +5423,7 @@ class TextScanner(QObject):
                                               phase="replies", error_type=type(exc).__name__)
                     claude_tab = find_claude_tab(hwnd) if self.read_replies else None
                     clicked = None
+                    halted = hwnd in self.no_click or (extract_chat_url(url) or "") in self.no_click_urls
                     foreground = is_foreground_window(hwnd)
                     if foreground or page_kind == "claude" or hwnd in _touched_windows:
                         _touched_windows.discard(hwnd)   # 쓰는 창·앞 탭이 Claude 인 창은 뒤 탭 기억을 새로
@@ -5467,7 +5469,7 @@ class TextScanner(QObject):
                         elif hwnd in self.skip_peek:
                             diag_log.record_event("auto_click_skipped", component="text_scanner",
                                                   reason="pause_wait")
-                        elif hwnd in self.no_click:
+                        elif halted:
                             diag_log.record_event("auto_click_skipped", component="text_scanner",
                                                   reason="teacher_stopped")
                         elif page_kind == "claude" and user_idle_seconds() < TYPING_IDLE:
@@ -5483,7 +5485,7 @@ class TextScanner(QObject):
                                 time.sleep(0.3)
                                 keep_foreground(previous)
                     self._allow_chat[hwnd] = extract_chat_url(url) or url
-                    allowed = self.try_allow(hwnd, text) if page_kind == "claude" else None
+                    allowed = self.try_allow(hwnd, text) if page_kind == "claude" and not halted else None
                     reloaded = False
                     if (page_kind == "claude" and is_stale_page(text) and user_idle_seconds() >= TYPING_IDLE
                             and time.time() - self.last_reload.get(hwnd, 0) >= RELOAD_COOLDOWN):
@@ -12733,7 +12735,7 @@ class Manager(QMainWindow):
         self.scanner.peek_bg_claude = self.peek_bg_box.isChecked()
         self.scanner.auto_click = list(self.cfg["auto_click_names"]) if self.click_box.isChecked() else []
         self.scanner.allow_level = self.allow_level()
-        self.scanner.no_click = self.stopped_windows()
+        self._tell_scanner_stopped()
         if (self.pause_box.isChecked() or self.reply_box.isChecked() or self.click_box.isChecked()
                 or self.allow_level() != "notify" or self.peek_bg_box.isChecked()):
             hwnds = [h for h, st in self.windows.items() if not self.is_claude_excluded(st["key"])]
@@ -19656,6 +19658,11 @@ class Manager(QMainWindow):
                                              interrupted_typing={hwnd})
                         or ([], []))
         self._resume_mark_acted(key)
+        if any("선생님이 멈춘" in f for f in failed):
+            self._last_continue_result[key] = ("none", time.time())
+            if in_session:
+                self._resume_finish(key, "이어 갈 것 없음", label=label)
+            return
         if done:
             self.spent_handled(hwnd)
             self.clear_manual_continue(hwnd)
@@ -19802,6 +19809,15 @@ class Manager(QMainWindow):
                                                  buttons_only=one_by_one_active,
                                                  interrupted_typing={hwnd} if force_interrupted_typing else None)
                             or ([], []))
+            if any("선생님이 멈춘" in f for f in failed):   # 다시 시도·실패로 세지 않는다(ISSUE-299)
+                if key:
+                    self._resume_mark_acted(key)
+                    self._last_continue_result[key] = ("none", time.time())
+                if session_active:
+                    self._resume_finish(key, "이어 갈 것 없음", label=label)
+                if one_by_one_active:
+                    QTimer.singleShot(0, self.step_one_by_one)
+                return
             if done:   # 못 보냈으면 기록을 남겨 다음 '이어서'에 다시(ISSUE-077)
                 self.spent_handled(hwnd)
                 self.clear_manual_continue(hwnd)
@@ -21603,6 +21619,12 @@ class Manager(QMainWindow):
         return {h for h, st in self.windows.items()
                 if st.get("key") and self.teacher_stopped(st["key"], st.get("chat_url") or "")}
 
+    def _tell_scanner_stopped(self) -> None:
+        """창 훑기가 멈춘 대화의 단추(계속·권한 허용)를 누르지 않게 알린다."""
+        import closed_work
+        self.scanner.no_click = self.stopped_windows()
+        self.scanner.no_click_urls = closed_work.stopped_urls(self.cfg.get("work_closed"))
+
     def _set_halt(self, key: str, hwnd: int, active: bool) -> str:
         """멈춤 표시를 켜거나 끄고 그 대화 주소를 돌려준다. 손뗌(161)·총괄이 끝냄(286)과 같은 work_closed 에 적는다."""
         import closed_work
@@ -21620,7 +21642,7 @@ class Manager(QMainWindow):
         closed_work.set_stop(store, self.sid(key), url, active, datetime.now().isoformat(timespec="microseconds"))
         self.save()
         self._dashboard_at = 0.0
-        self.scanner.no_click = self.stopped_windows()
+        self._tell_scanner_stopped()
         word = "일 멈춤" if active else "일 다시 하기"
         name = self.short_name(self.sid(key))
         automation_log(f"{word} (ISSUE-299)", [name])
@@ -25931,6 +25953,9 @@ class Manager(QMainWindow):
                     chat = pick_project_chat(hwnd, "top")   # 프로젝트 대화 목록 맨 위 = 가장 최근
                     if not chat:
                         failed.append(f"{label} — 프로젝트에 대화가 없음(새로 진행 모드를 쓰세요)")
+                        continue
+                    if mode in ("continue", "recommend") and self.teacher_stopped(self.windows[hwnd]["key"], chat[0]):
+                        failed.append(f"{label} — 선생님이 멈춘 대화라 안 씀")   # 프로젝트 화면 창의 맨 위 대화(ISSUE-299)
                         continue
                     if chat[0].rstrip("/") != (page_url(hwnd) or "").rstrip("/"):
                         if not navigate(hwnd, chat[0], ready=lambda h=hwnd: find_input(h) is not None):

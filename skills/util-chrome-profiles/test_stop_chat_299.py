@@ -277,3 +277,55 @@ def test_stop_survives_restart_and_other_pc(mgr, desk, monkeypatch):
     after = json.loads(cp.CONFIG.read_text(encoding="utf-8"))
     merged = config_merge.merge_config(saved, saved, after)      # '다시 하기'가 옛 '멈춤'에 되살아나지 않음
     assert not closed_work.is_stopped(merged["work_closed"], sid_of(ME), url_of(ME))
+
+
+# ───── 검토에서 찾은 틈 (PR #391) ─────
+@pytest.mark.parametrize("by", ["창", "주소", "안 멈춤"])
+def test_scanner_presses_nothing_in_a_stopped_chat(mgr, desk, monkeypatch, by):
+    """권한 '허용'·'계속' 자동 누름. '주소' = 방금 연 창이라 매니저가 아직 대화 주소를 모를 때."""
+    pressed = []
+    scanner = mgr.scanner
+    monkeypatch.setattr(cp, "page_url", lambda _hwnd: url_of(ME))
+    for name in ("page_text", "read_messages", "find_claude_tab", "current_project", "find_pause_line"):
+        monkeypatch.setattr(cp, name, lambda *a, **k: None)
+    monkeypatch.setattr(cp, "recent_chats", lambda _hwnd: [])
+    monkeypatch.setattr(cp, "user_idle_seconds", lambda: 999)
+    monkeypatch.setattr(cp, "auto_click_once", lambda hwnd, names, **kw: pressed.append("계속"))
+    monkeypatch.setattr(scanner, "try_allow", lambda hwnd, text: pressed.append("허용"))
+    open_window(mgr, monkeypatch)
+    if by != "안 멈춤":
+        mgr.halt_chat(key_of(ME), 42)
+    if by == "주소":
+        scanner.no_click = set()
+    scanner.auto_click, scanner.read_replies, scanner.peek_bg_claude = ["계속"], False, False
+    scanner._run([42])
+    assert pressed == (["계속", "허용"] if by == "안 멈춤" else [])
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_continue_from_project_page_does_not_write_into_a_stopped_top_chat(mgr, desk, monkeypatch, stopped):
+    sent, here = [], {"url": "https://claude.ai/project/p"}
+    open_window(mgr, monkeypatch)
+    if stopped:
+        mgr.halt_chat(key_of(ME), 42)
+    unlock(mgr, ME)
+    before = dict(mgr.cfg["closed_states"][sid_of(ME)])
+    mgr.windows[42]["chat_url"] = ""
+    mgr.replies = {}                                             # 끝난 답이 읽혀 있으면 그 앞에서 멈춘다(188)
+    monkeypatch.setattr(cp, "page_url", lambda _hwnd: here["url"])
+    monkeypatch.setattr(mgr, "reach_project", lambda *a, **k: (here["url"], ""))
+    monkeypatch.setattr(cp, "pick_project_chat", lambda *a, **k: (url_of(ME), "끝난 일"))
+    monkeypatch.setattr(cp, "navigate", lambda hwnd, url, *a, **k: here.update(url=url) or True)
+    for name in ("dismiss_popups", "auto_click_once"):
+        monkeypatch.setattr(cp, name, lambda *a, **k: None)
+    monkeypatch.setattr(cp, "is_streaming", lambda _hwnd: False)
+    monkeypatch.setattr(cp, "find_input", lambda _hwnd: (object(), None))
+    monkeypatch.setattr(cp, "send_text", lambda hwnd, control, text: sent.append(text) or True)
+    monkeypatch.setattr(cp.off_ui, "run", lambda work: work())
+    monkeypatch.setattr(cp.time, "sleep", lambda _s: None)
+    for name in ("_watch_resume_reply", "_check_resume_reply_watch"):   # 답 시작 지켜보기는 이 시험 밖
+        monkeypatch.setattr(mgr, name, lambda *a, **k: None)
+    mgr._run_resume_typing({"key": key_of(ME), "hwnd": 42, "label": ME, "before_count": 2})
+    assert bool(sent) is not stopped
+    if stopped:
+        assert mgr.cfg["closed_states"][sid_of(ME)] == before

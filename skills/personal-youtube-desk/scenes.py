@@ -1081,7 +1081,10 @@ def cmd_scenes(yt, value: str, times: list[str], source: str | None = None, clip
                     slides, _ = find_slides(read_frames(cap, want["seconds"], end), backdrop)
                     shots = [[{**x, "graph": True, "check": False}] for x in slides]
                 if not shots:  # 시각 하나, 또는 구간에서 슬라이드를 못 찾음
-                    picks = choose_scenes(sample_window(cap, want["seconds"]), want["seconds"], backdrop)
+                    samples = sample_window(cap, want["seconds"])
+                    if end:  # 구간 밖의 슬라이드를 끌어오지 않는다
+                        samples = [x for x in samples if want["seconds"] <= x[0] <= end]
+                    picks = choose_scenes(samples, want["seconds"], backdrop)
                     shots = [picks] if picks else []
                 if not shots:
                     failed.append(clock(want["seconds"]))

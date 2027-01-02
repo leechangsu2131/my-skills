@@ -903,3 +903,12 @@ def test_all_drops_the_calm_presenter(calm_talk, monkeypatch, capsys):
     assert yt.main(["scenes", VID, "--all"]) == 0
     names = sorted((p.name for p in out.glob("*.jpg")), key=lambda n: n.split("_")[0])
     assert [which(photo(out / n)) for n in names] == [[0], [1]]
+
+
+def test_range_without_slide_does_not_borrow_one_from_after_it(talk, capsys):
+    # 1:40 에 끝나는 구간. 그 뒤 1:55 의 슬라이드는 5초 앞~25초 뒤 창에 들지만 구간 밖이다
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, "1:35~1:50"]) == 0
+    assert "슬라이드 없음: 1번" in capsys.readouterr().out
+    item = json.loads((out / "장면.json").read_text(encoding="utf-8"))["items"][0]
+    assert all(95 <= c["at"] <= 110 for c in item["cands"])

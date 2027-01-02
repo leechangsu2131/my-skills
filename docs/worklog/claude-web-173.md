@@ -109,3 +109,4 @@
 - 2027-01-02 10:16 S8 (personal-claim-check) PR 올림 — #379 투자 확인 도구 6가지(ISSUE-010~015)·이슈 정리, 스킬 시험 63 통과(main 은 53 중 1 실패). 실제 사이트·NotebookLM 은 안 돌림 / 그만둠 아님 — 검토 지적이 오면 이어서
 - 2027-01-02 15:19 #374 말로 책 고르기 계획 검토(그새 claude-web-178 이 통과·합침). 읽으며 찾은 만들 때 챙길 것 3가지를 storybook ISSUE-021 에 적음(브랜치 docs/storybook-voice-notes)
 - 2027-01-02 15:37 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake-2)
+- 2027-01-02 15:38 S8 (personal-daily-intake) 그만둠 — 열린 002·005·010·011 은 교사 PC 실제 실행, 003·007 은 교사 결정 필요. 코드로 할 것은 어제(#360) 훑어 고침. 이번엔 다른 스킬로

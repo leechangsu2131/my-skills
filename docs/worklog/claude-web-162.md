@@ -106,3 +106,4 @@
 - 2026-12-29 20:14 T284 합칠 준비 — 출결부 읽기와 가짜 화면 시험, node --test 129 통과, build_catalog --check 통과 / 다음: PR
 - 2026-12-29 20:14 T284 PR 올림 — 출결부 읽기, node --test 129 통과·build_catalog --check 통과
 - 2027-01-01 22:41 T308 시작 (브랜치 task/T308-cards-wide)
+- 2027-01-02 18:09 T314 시작 (브랜치 task/T314-claude-web-ask)

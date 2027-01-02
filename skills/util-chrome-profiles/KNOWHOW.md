@@ -14,7 +14,7 @@
 ## 0. 시작 전에
 - 이슈에 `- **종류**:` 줄을 달고(이름은 `python tools/fix_context.py --kinds util-chrome-profiles`), 세 번째부터는 그 자리만 말고 뿌리를 고친다. **답 판정(끝남·물음·진행 중·새 일)을 고치면 `python reply_cases.py check`** — 전에 잘못 읽은 진짜 답을 모두 다시 돌린다. 새로 잘못 읽은 답은 고치기 전에 `add` 부터 (→ 231)
 - 고치는 일 지시서엔 `확인 신호:`(실제로 돌면 남는 automation.log 한 줄) 필수 — 새 기능은 `confirm_signal(issue, text)`(같은 글·10분 거름)로 신호를 남기고 판정은 `confirm_check.py`, 선생님 👀 는 기록·총괄 캡처로 안 되는 것만 (→ 150). `ok` 정규식엔 **성공한 뒤에만 남는 줄만** — 실패 길 줄('누를 단추 없음')을 넣어 125 가 실제론 늘 실패인데 ✅ 였다 (→ 156). 새 `automation_log` 문구 끝에는 `(ISSUE-N)` (→ 151)
-- 로컬 PC 작업자만 고친다(`claim_task.py` `LOCAL_ONLY_SKILLS`, 클로드 웹 안 됨). 교사가 매니저를 켜 둔 채 쓰므로 20초마다 모든 창을 읽는다 — 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
+- 클로드 웹은 총괄이 번호를 붙여 준 일만(윈도우 시험은 PR 의 `tools (util-chrome-profiles)` 네 칸이 돌림 → T310·T313), 진짜 창이 필요한 일과 S8 은 로컬 PC 작업자만(`claim_task.py` `LOCAL_ONLY_SKILLS`). 교사가 매니저를 켜 둔 채 쓰므로 20초마다 모든 창을 읽는다 — 시험 페이지에 '…이후 다시 제공' 문구를 띄우지 말 것, 교사 창은 읽기만.
 - 코드: `chrome_profiles.py`(위 도우미 함수, 아래 `Manager`) · `usage_pause`·`dashboard`·`config_merge`·`config_path`·`code_update`·`state_log`·`window_slots`.
 - 고친 뒤 켜진 매니저는 30초 손 안 쓰면 새 판으로 다시 켜짐, 바로는 `🔄 다시 켜기` (→ ISSUE-084·086). 작업표시줄 단추 = 앱 ID: `taskbar_id.use_own_button()` 은 QApplication 전, `mark_window` 는 창 띄운 뒤(ID 를 마지막에). 빼면 스킬 실행기와 한 Python 단추로 묶임 (→ 127)
 ## 1. 문제 보고를 받으면 — 캡처 부탁 전에 기록부터 (교사 결정 12-04)

@@ -147,9 +147,10 @@ def repo(tmp_path, monkeypatch):
                          "head": {"ref": "task/T406-old", "sha": "1" * 40, "repo": full}}]
             n = int(path.split("/")[1])
             if path.endswith("/files"):
-                return [{"filename": f"docs/worklog/w{n}.md", "additions": 1, "deletions": 0, "status": "modified"}]
-            return [{"author_association": "OWNER", "created_at": ago(hours=1), "body": body}
-                    for body in open_prs[n][1]]
+                return [{"filename": f"docs/worklog/w{n}.md", "additions": 1, "deletions": 0, "status": "modified", "patch": "@@ -0,0 +1 @@\n+- 일지 한 줄"}]
+            # 댓글은 글만 주면 1시간 전, (글, 몇 분 전) 으로 주면 그때
+            return [{"author_association": "OWNER", "body": body, "created_at": ago(minutes=minutes)}
+                    for body, minutes in (c if isinstance(c, tuple) else (c, 60) for c in open_prs[n][1])]
 
         def get(self, path):
             if "check-runs" in path:
@@ -169,7 +170,8 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.chdir(clone)
     for f in (claim_task.bundle_files, claim_task.remote_task_heads, claim_task.merged_numbers):
         f.cache_clear()
-    yield {"clone": clone, "api": FakeApi, "cards": cards, "tmp": tmp_path}
+    yield {"clone": clone, "api": FakeApi, "cards": cards, "tmp": tmp_path,
+           "comments": {n: c for n, (_, c) in open_prs.items()}}
     for f in (claim_task.bundle_files, claim_task.remote_task_heads, claim_task.merged_numbers):
         f.cache_clear()
 
@@ -319,3 +321,66 @@ def test_running_ci_means_wait_not_fix():
                      reviews=[pr_queue.Review("b", "통과", "", now, None)], claims=[], trusted=True, teacher_flag=False)
     item = unfinished.build([pr], {}, {}, {}, [], {}, {}, "", None, now)["prs"]["merge"][0]
     assert item["next"] == "검사가 끝나면 b 에게 「PR #8 합쳐 줘」", item
+
+
+# ───────── 열린 PR 줄: 맡은 계정의 소진 · 검토 중 (총괄이 교사 PC 에서 본 것, 2027-01-02) ─────────
+
+def spent(repo, name: str, at: str = "23:00") -> None:
+    repo["cards"].append({"name": name, "kind": "stopped", "kind_note": f"{at} 풀림 · 작업 중 멈춤"})
+
+
+def test_spent_writer_is_not_asked_to_fix(repo, capsys):
+    spent(repo, "w401")
+    row = line(where(capsys), "PR #401")
+    assert "소진, 23:00 풀림" in row, row
+    assert row.endswith("→ 아무 창에 「PR #401 이어받아 고쳐 줘」"), row
+
+
+def test_spent_time_is_shown_on_every_open_pr_line(repo, capsys):
+    spent(repo, "w400", "내일 10:00")
+    row = line(where(capsys), "PR #400")
+    assert "소진, 내일 10:00 풀림" in row and "다른 계정에 「PR #400 검토해 줘」" in row, row
+
+
+def test_started_review_shows_and_says_wait(repo, capsys):
+    for n in (400, 401):
+        repo["comments"][n].append(("[검토중:claude-web-176] 검토를 시작했어요", 5))
+    out = where(capsys)
+    for ref in ("PR #400", "PR #401"):
+        row = line(out, ref)
+        assert "claude-web-176 검토 중" in row and row.endswith("→ 기다리기"), row
+
+
+def test_review_mark_ends_with_verdict_or_after_half_hour(repo, capsys):
+    repo["comments"][400].append(("[검토중:b] 검토를 시작했어요", 45))
+    repo["comments"][401][:] = [("[검토중:b] 검토를 시작했어요", 20), ("[검토:b] 고칠 것 — 시험 빠짐", 5)]
+    out = where(capsys)
+    assert "검토 중" not in out, out
+    assert "「PR #401 고쳐 줘」" in line(out, "PR #401")
+
+
+def test_spent_reviewer_is_not_waited_for(repo, capsys):
+    repo["comments"][400].append(("[검토중:claude-web-176] 검토를 시작했어요", 5))
+    spent(repo, "176", "21:00")
+    row = line(where(capsys), "PR #400")
+    assert "claude-web-176 소진, 21:00 풀림" in row and "기다리기" not in row, row
+    assert "다른 계정에 「PR #400 검토해 줘」" in row, row
+
+
+def test_spent_approver_hands_merge_to_any_window(repo, capsys):
+    spent(repo, "b")
+    row = line(where(capsys), "PR #402")
+    assert "b 소진, 23:00 풀림" in row and row.endswith("→ 아무 창에 「PR #402 이어받아 합쳐 줘」"), row
+
+
+def test_spent_named_merger_is_waited_for():
+    import unfinished
+    now = datetime.now(timezone.utc)
+    pr = pr_queue.Pr(number=8, title="t", branch="docs/x", draft=False, head_sha="a", body="합치기: claude-web-9",
+                     files=[], authors={"w"}, mergeable=True, ci="success", ci_note="", head_time=now,
+                     reviews=[pr_queue.Review("b", "통과", "", now, None)], claims=[], trusted=True, teacher_flag=False)
+    manager = {"cards": [{"name": "9", "kind": "stopped", "kind_note": "23:00 풀림"}]}
+    item = unfinished.build([pr], {}, {}, {}, [], {}, {}, "", manager, now)["prs"]["merge"][0]
+    # '합치기: 이름' 은 도구가 다른 창의 합치기를 거절한다
+    assert "claude-web-9 소진, 23:00 풀림" in item["note"], item
+    assert item["next"] == "기다리기 — 합치기는 claude-web-9 몫(23:00 풀림)", item

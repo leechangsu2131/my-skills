@@ -10,7 +10,7 @@ python job_steps.py status <작업 폴더>                      # T번호마다 
 cd skills\util-worker-foreman
 python foreman.py brief --group 투자  # 그 그룹만(여러 번 가능). 빼면 모든 그룹
 python foreman.py brief             # 그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(❓→⏸→✅→👁→⏳), 닫힌 계정은 한 줄(멈춘 대화·최근 대화)
-python foreman.py where             # 마무리 안 된 것만: 열린 PR(검토 없음·고칠 것·합치기만) · PR 없이 멈춘 가지 · 합쳐졌는데 TASKS 미완료. 줄마다 누가·무슨 일·다음 한마디 (git fetch·gh 로그인 필요, 매니저는 소진 시각에만)
+python foreman.py where             # 마무리 안 된 것만: 열린 PR(검토 없음·고칠 것·합치기만) · PR 없이 멈춘 가지 · 합쳐졌는데 TASKS 미완료. 줄마다 누가·무슨 일·다음 한마디. 열린 PR 줄에는 소진·풀림 시각과 검토 중(`[검토중:<이름>]`, 30분)도 붙고, 소진이면 다른 창에 이어받게 함 (git fetch·gh 로그인 필요, 매니저는 소진 시각에만)
 python foreman.py where 그림책 [--json] # 그 묶음 어디까지: 진행·남음·다음 한마디 — 읽기 전용
 python foreman.py chat 165          # 한 작업자의 대화 글(최근 6개, --last N) — 열린 창만
 python foreman.py open 160          # 닫힌 계정을 열고 마지막 대화로 옮김(읽으려고, 글은 안 보냄). 사용량 대기 중이면 안 엶(--force)

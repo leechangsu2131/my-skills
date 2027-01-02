@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -64,7 +65,14 @@ def _age(hours: float) -> str:
     return f"{hours:.0f}시간" if hours < 48 else f"{hours / 24:.0f}일"
 
 
-def _pr_item(pr, logs: dict, titles: dict, tasks: str, now: datetime) -> tuple[str, dict]:
+def reviewing(pr, now: datetime) -> str | None:
+    """지금 검토 중인 사람. '검토중' 표시 뒤에 그 사람의 판정이 올라왔으면 끝난 검토라 뺀다."""
+    open_claims = [(who, when) for who, when in pr.claims
+                   if not any(r.time >= when and pr_queue.same_name(r.reviewer, who) for r in pr.reviews)]
+    return pr_queue.review_claimed_by(replace(pr, claims=open_claims), None, now)
+
+
+def _pr_item(pr, logs: dict, titles: dict, tasks: str, manager: dict, now: datetime) -> tuple[str, dict]:
     who = holder(logs.get(pr.branch, []), pr.authors)
     state, info = pr_queue.review_state(pr)
     problems = [] if state != "changes" else [info]
@@ -74,17 +82,25 @@ def _pr_item(pr, logs: dict, titles: dict, tasks: str, now: datetime) -> tuple[s
         problems.append(f"CI 실패({pr.ci_note})")
     ref = f"PR #{pr.number}"
     note = ""
+    resume = exhausted_until(who, manager)
+    claimed = reviewing(pr, now)
+    claimed_resume = exhausted_until(claimed, manager)
+    extra = []  # 덧말 뒤에 붙일 검토 중·소진 표시
     if state == "teacher":
         group, nxt = "teacher", f"선생님이 {ref} 를 보고 정하기"
     elif problems or pr.draft:
         group = "fix"
         note = "; ".join(problems) or "초안"
         known = who != UNKNOWN_WHO
-        nxt = (f"{who} 에게 " if known else "아무 창에 ") + f"「{ref} {'고쳐' if problems else '마저 해'} 줘」"
-        last = max([pr.head_time] + [r.time for r in pr.reviews])
-        ident = branch_id(pr.branch)
-        if known and problems and ident and now - last >= timedelta(hours=ct.STALE_HOURS):
-            nxt += f" (그 창이 안 되면 아무 창에 「{ident} 이어받아」)"
+        verb = "고쳐" if problems else "마저 해"
+        if resume:
+            nxt = f"아무 창에 「{ref} 이어받아 {verb} 줘」"
+        else:
+            nxt = (f"{who} 에게 " if known else "아무 창에 ") + f"「{ref} {verb} 줘」"
+            last = max([pr.head_time] + [r.time for r in pr.reviews])
+            ident = branch_id(pr.branch)
+            if known and problems and ident and now - last >= timedelta(hours=ct.STALE_HOURS):
+                nxt += f" (그 창이 안 되면 아무 창에 「{ident} 이어받아」)"
     elif state == "approved" or (pr_queue.easy_claimed(pr) and not pr_queue.easy_blockers(pr)):
         group = "merge"
         boss = pr_queue.named_merger(pr)
@@ -93,18 +109,40 @@ def _pr_item(pr, logs: dict, titles: dict, tasks: str, now: datetime) -> tuple[s
         merger = boss or approver or who
         left = pr_queue.merge_blockers(pr, boss or approver, tasks, now)
         note = "; ".join(left[:2]) or ("쉬운 일" if state != "approved" else f"검토 통과 {info}")
-        say = f"{merger} 에게 「{ref} 합쳐 줘」"
-        if not left:
-            nxt = say
-        elif all(x.startswith(("CI 진행 중", "CI 결과가 아직", "GitHub 가 아직")) for x in left):
-            nxt = f"검사가 끝나면 {say}"
+        merger_resume = exhausted_until(merger, manager)
+        waiting_ci = bool(left) and all(x.startswith(("CI 진행 중", "CI 결과가 아직", "GitHub 가 아직")) for x in left)
+        if merger_resume and merger != who:
+            extra.append(f"{merger} 소진, {merger_resume} 풀림")
+        if merger_resume and boss:   # '합치기: 이름' 은 도구가 다른 창의 합치기를 거절함
+            nxt = f"기다리기 — 합치기는 {boss} 몫({merger_resume} 풀림)"
+        elif merger_resume and state != "approved":   # 검토 없는 쉬운 일은 쓴 사람만 합침
+            nxt = f"다른 계정에 「{ref} 검토해 줘」"
         else:
-            nxt = f"{merger} 가 걸린 것을 풀고 합치기"
+            say = (f"아무 창에 「{ref} 이어받아 {'' if not left or waiting_ci else '걸린 것 풀고 '}합쳐 줘」"
+                   if merger_resume else f"{merger} 에게 「{ref} 합쳐 줘」")
+            if not left:
+                nxt = say
+            elif waiting_ci:
+                nxt = f"검사가 끝나면 {say}"
+            else:
+                nxt = say if merger_resume else f"{merger} 가 걸린 것을 풀고 합치기"
     else:
         group = "review"
-        claimed = pr_queue.review_claimed_by(pr, None, now)
         note = "" if info == "검토 없음" else info
-        nxt = f"{claimed} 가 보는 중 — 기다리기" if claimed else f"다른 계정에 「{ref} 검토해 줘」"
+        nxt = f"다른 계정에 「{ref} 검토해 줘」"
+    if claimed and claimed_resume:   # 검토하다 소진된 창은 기다리지 않음
+        extra.insert(0, f"{claimed} 검토 중 표시")
+        if claimed != who:
+            extra.append(f"{claimed} 소진, {claimed_resume} 풀림")
+        if group == "review":
+            nxt = f"다른 계정에 「{ref} 검토해 줘」"
+    elif claimed:
+        extra.insert(0, f"{claimed} 검토 중")
+        if group != "teacher":
+            nxt = "기다리기"
+    if resume:
+        extra.append(f"소진, {resume} 풀림")
+    note = " · ".join(x for x in (note, *extra) if x)
     return group, {"who": who, "what": what(pr.branch, titles, pr.title), "pr": pr.number, "note": note, "next": nxt}
 
 
@@ -117,7 +155,7 @@ def build(prs: list | None, branches: dict | None, logs: dict, closed: dict | No
     if prs is not None:
         result["prs"] = {key: [] for key, _ in PR_GROUPS}
         for pr in sorted(prs, key=lambda p: p.number):
-            group, item = _pr_item(pr, logs, titles, tasks, now)
+            group, item = _pr_item(pr, logs, titles, tasks, manager or {}, now)
             result["prs"][group].append(item)
 
     open_heads = {p.branch for p in prs or []}

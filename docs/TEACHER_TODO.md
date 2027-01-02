@@ -25,6 +25,7 @@
 - [ ] `.env` 에 학교·교육청 코드·좌표를 적고 켜서 **진짜 급식·날씨**가 나오는지(PR #181).
 - [ ] 일정DB 시트 연결 + '빠른입력' 탭이 있을 때 한 줄이 실제로 들어가고, 다음 sync 뒤 일정에 나오는지, 화면을 가리지 않는지(PR #183·#206).
 - [ ] 명단 표 찾기(ISSUE-038 ①): 수업 비서 폴더에서 `python supabase_schema_peek.py`(명단 표가 안 보이면 `--all`) → 표·열 **이름만** 나오면 정상. 그 이름만 작업자에게 알려 주기(행 데이터는 붙이지 않기). (PR #249)
+- [ ] 👀 회의판: HomePage `meeting/` 에 `skills/admin-meeting-board/web/` 을 올린 뒤, 말로 고쳐 '되돌리기'가 뜬 상태에서 새로 고침 → 카드가 남아 있으면 정상(ISSUE-013).
 
 ## 3. 지도서
 - [ ] 실제 지도서 한 단원으로 `python auto_split.py <PDF> --subject … --unit … ` 를 돌려 새로 생기는 `page_ranges.json` 의 시작·끝 쪽이 맞는지(Gemini 필요, PR #237).

@@ -216,7 +216,8 @@ async function liveKey() {
 }
 
 async function join(m) {
-  me = m; version = 0; mem.set('mt_me', me); fixes = []; drawFixes();
+  me = m; version = 0; mem.set('mt_me', me);
+  const kept = mem.get('mt_fix'); fixes = kept?.id === m.id ? kept.list : []; drawFixes();
   wasOn = false; $('tvHelp').open = true;
   live?.stop(); sentSaying = ''; live = MTLive.create({ getKey: liveKey, onText: onSaying });
   recorder = MTRecorder.create({
@@ -261,6 +262,7 @@ function drawRec() {
 /* 말로 고친 것. 잘못 알아들었으면 되돌린다 */
 let fixes = [];
 function drawFixes() {
+  mem.set('mt_fix', { id: me?.id, list: fixes }); // 새로 고쳐도 되돌릴 수 있게
   $('fixed').replaceChildren(...fixes.slice(0, 3).map((f) => {
     const c = el('div', 'card'), row = el('div', 'row'), b = (t, fn) => { const x = el('button', '', t); x.onclick = fn; row.append(x); }, gone = () => { fixes = fixes.filter((x) => x !== f); drawFixes(); };
     const say = (t) => t.replace(LATER, '');

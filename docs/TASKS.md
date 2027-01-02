@@ -291,6 +291,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 | T306 | **남은 영상 정리 돌리기**(투자·AI·코딩, 챗GPT 확인까지). T305 가 합쳐진 뒤 | 코드 안 고침, 결과는 `data_dir()`, 그 스킬 `ISSUES.md` | 영상마다 정리·견주기·확인 결과가 있고, 못 한 것은 까닭이 적힘 | P · 완료(2027-01-02 — 투자 74/74·AI·코딩 97/97 정리·1·2차 확인 완료, ISSUE-006) |
 | T307 | **노트·지식관리 재생목록 노트북**: 주제 나누기 → 대본 → 올리기 → 묻기 | `skills/personal-youtube-desk/notebook.py`(주제 낱말)·시험, `ISSUES.md`, `docs/intents/youtube-notebooks.md` 8절 | 읽은 편수와 노트북 소스가 맞고, AI·코딩·투자 묶음은 그대로 | P · 완료(2027-01-01 합침 — PR #365) |
 | T308 | **영상 정리 두 번째 확인**: 챗GPT 가 근거 앞뒤 600자만 보고 `근거가 모자람`·`틀림` 이라 한 항목을 대본 전체로 다시 묻기, 챗GPT 확인 안내면 바로 멈추기, 한도로 못 받은 영상 다시 받기 | `skills/personal-youtube-desk/cards.py`·`tests/test_cards.py`, `SKILL.md`, `ISSUES.md`(ISSUE-006) | 가짜 자료 시험: 새 근거 말이 대본에 있을 때만 `맞음` 으로 바뀜, 안내 글이면 한 번 만에 멈춤, 끊겨도 이어짐, 이미 받은 판정은 안 지워짐 | R · 완료(2027-01-02 합침 — PR #368, 변형 0/12·안 바꾼 6/6 통과) |
+| T312 | **볼트 주간 점검 자동화**: 매주 일요일 밤 `daily/주간/YYYY-Www.md` 한 장을 만들어 임시 `git worktree` 로 `origin/main` 에 올리는 `vault_weekly.py` 작성 (점검은 프로그램, 1~3번만 Gemini + 근거 링크 검증) | 새 `skills/personal-obsidansystem-main/vault_weekly.py`·`tests/test_vault_weekly.py`, `SKILL.md`·`ISSUES.md`, `docs/intents/vault-weekly.md`, `docs/TASKS.md` | 가짜 볼트 시험(링크·주간 비교·첫 주·일기 없음·해 바뀜 `2026-W53`·늦게 돈 때·AI 실패·환각 제거·기존 파일 보존·worktree·예약 XML) 통과, 진짜 볼트 `--dry-run` 대조 | P · 진행 중(task/T312-vault-weekly) |
 
 ## S. 상시 일 — 고를 일이 없을 때 (번호를 브랜치에 넣고, 대상 스킬은 `--skill` 로. S8 은 `--next` 가 스킬까지 골라 줌)
 

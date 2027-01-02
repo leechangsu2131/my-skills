@@ -18,6 +18,19 @@ _없음_
 
 ## 🟢 해결됨
 
+### ISSUE-015: 볼트 주간 점검 자동화 도구(`vault_weekly.py`) 추가 (2027-01-02, T312)
+- **상태**: 🟢 해결 (PR 올림 대기 — 검토·실제 볼트 실행·예약 등록·합치기는 다른 작업자)
+- **내용**: 매주 일요일 밤 `daily/주간/YYYY-Www.md` 한 장을 만들어 임시 `git worktree` 에서 `origin/main` 에 올리는 `vault_weekly.py` 를 만들었다.
+  - 볼트 점검(깨진 링크·외톨이·Clippings 미반영·미연결 `knowledge/sources`·규칙 문서 옛 판 번호·`00_Inbox` 14일 초과)은 프로그램이 센다.
+  - 1~3번만 `util-notebooklm/nlm.py` 의 `gemini_ask` 로 정리하되, 보내기 전 비밀값 가림(`scrub_secrets`), 돌아온 날짜·노트 링크 검증, `민감: true` 일기 표시 승계·3번 후보 제외·90일 재노출 금지를 적용했다.
+  - `run --dry-run` 으로 진짜 볼트(2026-W53) 대조: 활성 388개, 외톨이 49개(코드 블록 안 링크 1건 제외 기준), 깨진 링크 5개(11곳), Clippings 미반영 2개, 미연결 source 0개, 옛 판 번호 2개, `00_Inbox` 2주 초과 2개. AI 오류 0·제외 0·51초 완료.
+  - 볼트는 `obsidian-git` 설정(`autoPullOnBoot: true`, `pullBeforePush: true`, `autoSaveInterval: 10`, `syncMethod: merge`)으로 새 파일을 받는다.
+- **겪은 일**: `gemini_ask` 의 기본 대기 `model_timeout=180` 초는 첫 모델이 느릴 때 4개 모델 체인으로 길어져 60초로 줄였다(51초 완료). 코드 블록 제거를 정규식 대신 줄 단위 상태 기계로 처리해 옵시디언과 같게 맞췄다.
+- **시험**: `tests/test_vault_weekly.py` 포함 `tests/` 전체 통과(가짜 볼트). 합치기 직전 다른 작업자의 새 ISSUE 번호와 겹치는지 다시 확인 필요.
+- **관련 파일**: `vault_weekly.py`, `tests/test_vault_weekly.py`, `SKILL.md`, `docs/intents/vault-weekly.md`, `docs/TASKS.md`
+- **종류**: 주간 점검
+→ 노하우: KNOWHOW.md §5~6
+
 ### ISSUE-010: 같은 이름 노트를 흡수할 때 원본을 삭제하는 문제 (2027-01-01)
 - **상태**: 🟢 해결 (2027-01-01)
 - **증상**: `00_Inbox/compound.md` 흡수 결과는 `absorbed`인데 대상 노트에 inbox 본문이 없고 원본이 삭제됨. 이름 같은 대상이 둘이어도 첫 항목으로 진행함.

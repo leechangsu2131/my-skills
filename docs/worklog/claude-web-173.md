@@ -108,3 +108,4 @@
 - 2027-01-02 10:15 S8 (personal-claim-check) 진행 — 다시 시작. main 합치고 시험 63 통과, 끝난 이슈 007·008 을 해결됨으로 옮기고 005 남은 것 정리 / 다음: PR 올리기
 - 2027-01-02 10:16 S8 (personal-claim-check) PR 올림 — #379 투자 확인 도구 6가지(ISSUE-010~015)·이슈 정리, 스킬 시험 63 통과(main 은 53 중 1 실패). 실제 사이트·NotebookLM 은 안 돌림 / 그만둠 아님 — 검토 지적이 오면 이어서
 - 2027-01-02 15:19 #374 말로 책 고르기 계획 검토(그새 claude-web-178 이 통과·합침). 읽으며 찾은 만들 때 챙길 것 3가지를 storybook ISSUE-021 에 적음(브랜치 docs/storybook-voice-notes)
+- 2027-01-02 15:38 S8 (personal-youtube-desk) 시작 (브랜치 task/S8-personal-youtube-desk)

@@ -16,3 +16,4 @@
 - 2027-01-02 09:07 그림책(교사 지시: 고치며 읽기 5초 앞뒤·넘어감) 합칠 준비 (브랜치 feature/storybook-fix-skip-5s) — core PageMarks·Skip 시험 25개 통과, 카탈로그 점검 통과, 앱 빌드는 PR 자동 검사에서 / 다음: PR·TEACHER_TODO 줄
 - 2027-01-02 09:08 그림책(교사 지시: 고치며 읽기 5초 앞뒤·넘어감) PR 올림 — #377, core PageMarks·Skip 시험 25개·카탈로그·개인정보 점검 통과, TEACHER_TODO 한 줄. 앱 빌드는 자동 검사, 노트9 에서는 안 봄
 - 2027-01-02 17:51 S8 (personal-youtube-desk) 이어받음 (브랜치 task/S8-personal-youtube-desk, 앞 — claude-web-173: 2027-01-02 15:38 S8 (personal-youtube-desk) 시작 (브랜치 task/S8-personal-youtube-des)
+- 2027-01-02 18:13 S8 (personal-youtube-desk) 진행 — ① 시각으로 찍은 폴더에 --all 을 돌리면 같은 슬라이드가 두 번 담기던 것·찍은 초가 같으면 다른 슬라이드가 빠지던 것 고침(ISSUE-005, test_scenes 64 통과) / 다음: 1시간 넘는 영상·--clip 확인, cards.py 기다릴 시간(내일 AM 꼴)

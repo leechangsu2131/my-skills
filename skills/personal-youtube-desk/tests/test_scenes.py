@@ -3,6 +3,7 @@ import importlib.util
 import json
 import math
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -788,6 +789,39 @@ def test_all_does_not_revive_a_slide_dropped_from_asked_places(talk, capsys, ask
     assert "전에 뺀 슬라이드 1장은 다시 넣지 않아요" in capsys.readouterr().out
     shown = [which(photo(p)) for p in out.glob("*.jpg")]
     assert [0] not in shown and all([k] in shown for k in kept)
+
+
+@pytest.mark.parametrize("asked", [["0:45", "0:58"], ["0:35~1:05"]], ids=["time", "range"])
+def test_all_after_asked_places_does_not_add_the_same_slide_again(talk, capsys, asked):
+    # 진짜 43분 영상: 시각으로 29장을 찍은 폴더에 --all 을 이어 돌리니 63장(같은 슬라이드가 두 번)
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, *asked]) == 0
+    taken = len(list(out.glob("*.jpg")))
+    capsys.readouterr()
+    assert yt.main(["scenes", VID, "--all"]) == 0
+    assert f"이미 있는 슬라이드 {taken}장은 다시 넣지 않아요" in capsys.readouterr().out
+    assert sorted(which(photo(p)) for p in out.glob("*.jpg")) == [[0], [1], [2]]
+
+
+def test_all_keeps_a_slide_found_at_a_second_already_asked(talk, capsys):
+    # 0:53 을 물으면 그 뒤까지 떠 있는 표가 찍힌다. --all 은 막대 차트를 0:53 에 찾는데,
+    # 물은 시각이 같다고 건너뛰면 차트가 통째로 빠진다
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, "0:53"]) == 0
+    assert yt.main(["scenes", VID, "--all"]) == 0
+    assert sorted(which(photo(p)) for p in out.glob("*.jpg")) == [[0], [1], [2]]
+
+
+def test_all_does_not_revive_a_deleted_slide_without_its_candidates(talk, capsys):
+    # 사진과 후보 폴더를 다 지워 견줄 것이 없어도 되살리지 않는다
+    out = talk / "장면"
+    assert yt.main(["scenes", VID, "--all"]) == 0
+    sorted(out.glob("*.jpg"), key=lambda p: p.name.split("_")[0])[0].unlink()
+    shutil.rmtree(out / "후보")
+    capsys.readouterr()
+    assert yt.main(["scenes", VID, "--all"]) == 0
+    assert "되살리지 않아요: 1" in capsys.readouterr().out
+    assert sorted(which(photo(p)) for p in out.glob("*.jpg")) == [[1], [2]]
 
 
 def test_all_takes_no_times(talk, capsys):

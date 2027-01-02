@@ -8,6 +8,7 @@
 - **실제 화면 영향(부수 메모)**: 평소에는 오래된 기록을 30일 뒤 지우는 의도대로 동작한다. 다만 마지막으로 저장된 지 30일이 지난 대화가 아직 왼쪽 최근 대화 목록 5개 안에 남아 있으면, `note_recent_chats` 가 같은 바퀴 안에서 그 대화를 지웠다가 `'목록 제목'` 으로 다시 넣어 근거 표시(`내 메시지`·`맡기기` → `목록 제목`)가 내려갈 수 있다. 이번 PR 은 시험만 고쳤고 코드는 건드리지 않았다.
 - **고친 것**: `test_board_cards.py` 의 두 시험(`test_note_chat_items_keeps_assigned_item`, `test_note_recent_chats_links_items_by_title`)에서 `item_links.datetime.now()` 를 고정하고 `at` 을 고정 시각 하루 전으로 계산했다. assert 는 그대로 두고 작성일·달/해 경계·통과/실패 시각·밤 등 6개 시각으로 돌린다. 같은 폴더의 다른 `test_*.py` 도 날짜 리터럴(`2026-11/12-`)을 훑었으나 현재 실패하는 같은 꼴은 없었다(`test_chrome_profiles_ui.py:4289`·`test_restart_resume.py:11`·`test_worker_tags.py:58` 은 날짜가 지나도 동작하는 시험).
 - **관련 파일**: `test_board_cards.py`
+- **같은 꼴이 하나 더 있음 — 안 고침(T314 에서 봄, 2027-01-02)**: `test_group_now.py::test_todo_says_whose_turn_when_someone_took_over` 가 `1월 2일`·`1월 3일` 글을 실제 시각으로 읽어, 2027-01-02 17:28 ~ 01-03 09:08(KST) 사이에는 실패한다(`said_at` 이 앞날을 작년으로 봄, 계산으로 확인). main 의 f14df898·fe2d0635 검사도 같은 시험에서 빨강. 할 일: 시험의 지금 시각 고정.
 - → 노하우: 없음
 
 ### ISSUE-295: 프로젝트 주소가 적혀 있는데 「저장된 프로젝트 주소가 없거나 여럿」이라며 또 20초를 기다림 (2027-01-02, 선생님 "또 왜 20초냐")

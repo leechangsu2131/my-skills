@@ -1084,6 +1084,15 @@ def render_weekly_note(
 
 # ──────────────────────────── git worktree 로 올리기 ────────────────────────────
 
+def _commit_cmd(wt_dir: Path, commit_msg: str) -> list[str]:
+    cfg: list[str] = []
+    if not _run_quiet(["git", "-C", str(wt_dir), "config", "--get", "user.name"], timeout=10).stdout.strip():
+        cfg.extend(["-c", "user.name=vault-weekly"])
+    if not _run_quiet(["git", "-C", str(wt_dir), "config", "--get", "user.email"], timeout=10).stdout.strip():
+        cfg.extend(["-c", "user.email=vault-weekly@local"])
+    return ["git", *cfg, "-C", str(wt_dir), "commit", "-m", commit_msg]
+
+
 def publish_to_vault(
     vault: Path,
     rel_path: str,
@@ -1135,7 +1144,7 @@ def publish_to_vault(
 
             for step, cmd in (
                 ("git add", ["git", "-C", str(wt_dir), "add", "--", rel_path]),
-                ("git commit", ["git", "-C", str(wt_dir), "commit", "-m", commit_msg]),
+                ("git commit", _commit_cmd(wt_dir, commit_msg)),
             ):
                 res = _run_quiet(cmd, timeout=30)
                 if res.returncode != 0:

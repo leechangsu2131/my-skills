@@ -10,3 +10,4 @@
 - 미연결 `knowledge/sources` 가 실제보다 적게(0개) 나옴 → 동료 source 링크·바깥쪽 링크까지 연결로 셈 → `PKM_Rules/AGENTS.md` Lint 기준으로 `knowledge/concepts/`·`connections/`·`qa/`·정본 노트에서 들어오는 링크만 센다 (ISSUE-015).
 - `pythonw` 예약 실행에서 git 로그인 창이 뜨거나 멈춤 → `GCM_INTERACTIVE`·`GIT_TERMINAL_PROMPT` 미지정 → `_run_quiet` env 에 `GIT_TERMINAL_PROMPT=0`·`GCM_INTERACTIVE=never` 를 둔다 (ISSUE-015).
 - `git log --name-only` 의 한글 파일명이 팔진수(`\354...`)로 나와 날짜 매칭이 빠짐 → 기본 `core.quotepath=true` → `-c core.quotepath=false` 를 붙인다 (ISSUE-015).
+- 임시 worktree `git commit` 이 `Author identity unknown` 으로 실패 → 볼트·전역 git 에 `user.name`/`user.email` 이 없음 → 값이 비면 `-c user.name=vault-weekly -c user.email=vault-weekly@local` 을 커밋 명령에만 붙인다 (ISSUE-015).

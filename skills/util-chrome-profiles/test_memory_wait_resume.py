@@ -361,6 +361,46 @@ def test_open_account_goes_first_without_closing(night, monkeypatch):
     assert seen == [{"Done 4"}] and not night.closed
 
 
+def test_manual_resume_frees_idle_slots_and_keeps_resume_order(night, monkeypatch):
+    calls = []
+    freed = []
+    monkeypatch.setattr(night, "resume_accounts", lambda items, **kw: calls.append((items, kw)))
+    monkeypatch.setattr(night, "_free_slots", lambda need, **kw: freed.append((need, kw)))
+    monkeypatch.setattr(night, "update_pause_summary", lambda *_a: None)
+    assert night.resume_spent(confirm=False) == 2
+    assert len(freed) == 1 and freed[0][0] == 2
+    assert freed[0][1]["hurry"] is True and freed[0][1]["protect_asks"] is True
+    assert calls and [key for key, _url in calls[0][0]] == ["Wait 1", "Wait 2"]
+    freed[0][1]["on_done"]([900])
+    assert night._memory_pass == {"Wait 1"}
+
+
+def test_manual_resume_skips_account_already_answering(night, monkeypatch):
+    calls = []
+    night.windows[900]["key"] = "Wait 1"
+    night.replies[900] = {"status": "답하는 중"}
+    night.memory_guard.short = False
+    monkeypatch.setattr(night, "resume_accounts", lambda items, **_kw: calls.append(items))
+    monkeypatch.setattr(night, "update_pause_summary", lambda *_a: None)
+    assert night.resume_spent(confirm=False) == 1
+    assert [[key for key, _url in items] for items in calls] == [["Wait 2"]]
+
+
+def test_wake_rechecks_unpaused_accounts(qapp, tmp_path, monkeypatch):
+    mgr = _setup_mgr(tmp_path, monkeypatch, qapp)
+    try:
+        checked = []
+        scheduled = []
+        mgr._run_auto_resume = lambda now: checked.append(now) or 0
+        monkeypatch.setattr(cp.QTimer, "singleShot", lambda ms, fn: scheduled.append((ms, fn)))
+        mgr.on_wake()
+        assert not checked and scheduled and scheduled[0][0] == 0
+        scheduled[0][1]()
+        assert len(checked) == 1 and checked[0] > 0
+    finally:
+        mgr.close()
+
+
 def test_closes_at_most_three(night):
     for n in range(3, 9):
         key, sid = f"Wait {n}", f"acct:wait{n}@example.com"

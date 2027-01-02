@@ -8564,6 +8564,7 @@ class Manager(QMainWindow):
         self.shell_tracker.copies, self._shell_history = shell_result.load(self._shell_results_path())
         self._shell_results: list[shell_result.Result] = [   # 끝났지만 아직 안 넣은 결과
             r for r in self._shell_history if not r.put_at and time.time() - r.at < self.SHELL_WAIT_SEC]
+        self._shell_send_waits: list[dict] = []   # 넣었지만 답·손 대기 뒤 보낼 결과 (ISSUE-301)
         self._shell_forced: set[str] = set()   # 도는 중에 단축키를 눌러 '끝나면 넣기'로 해 둔 대화
         self._shell_reading = False
         self._shell_timer = QTimer(self)
@@ -11478,6 +11479,8 @@ class Manager(QMainWindow):
         브라우저가 꺼져 있으면 첫 창이 뜰 때까지(최대 COLD_START_WAIT 초) 같은 브라우저의 나머지는 기다린다 — 켜지는 중에
         들어온 다른 프로필 요청을 Chrome 이 버려 소진 8개 중 첫 하나만 뜬 일(ISSUE-091). 다른 브라우저 것은 먼저 띄운다."""
         if not self.launch_queue:
+            self.__dict__["_manual_resume_memory_wait"] = set()
+            self._refresh_side_bar_if_visible()
             self.schedule_project_start()
             return
         cold = self.__dict__.setdefault("_cold_until", {})   # 브라우저 exe 이름 → 첫 창을 기다리는 기한
@@ -11523,6 +11526,9 @@ class Manager(QMainWindow):
                     QTimer.singleShot(10_000, lambda: (setattr(self, "_limit_retry", False), self.launch_next()))
                 return
         key, url, new_window = self.launch_queue.pop(idx)
+        manual_wait = self.__dict__.setdefault("_manual_resume_memory_wait", set())
+        manual_wait.discard(key)
+        self._refresh_side_bar_if_visible()
         self._memory_pass = self._memory_pass - {key}
         self.solo_launch.discard(key)
         if new_window:
@@ -17568,6 +17574,10 @@ class Manager(QMainWindow):
         """소진됐다가 풀린 계정을 한꺼번에 이어 간다 — 닫힌 것은 그 대화로 열고, 열린 창은 그 자리에서(ISSUE-077).
         '계속'·'다시 시도' 단추를 누르고, 중단됐던 것은 단추가 없으면 '계속' 말을 한 번."""
         targets, opened = self.spent_targets(), self.spent_open_targets()
+        busy_keys = {str((self.windows.get(hwnd) or {}).get("key") or "")
+                     for hwnd, reply in self.replies.items() if (reply or {}).get("status") == "답하는 중"}
+        targets = [row for row in targets if row[0] not in busy_keys]
+        opened = [row for row in opened if (self.replies.get(row[1]) or {}).get("status") != "답하는 중"]
         if only is not None:
             targets = [row for row in targets if row[0] in only]
             opened = [row for row in opened if row[0] in only]
@@ -17650,13 +17660,30 @@ class Manager(QMainWindow):
         if opened:
             self.continue_spent_open(opened, auto=auto)
         finished = [k for k, _u, r in targets if record_finished(r)]
-        going = [(k, u) for k, u, r in targets if not record_finished(r)]
+        going_records = [(k, u, r) for k, u, r in targets if not record_finished(r)]
+        going_records.sort(key=lambda row: (row[2].get("state") != "interrupted", not bool(row[2].get("resume"))))
+        going = [(k, u) for k, u, _r in going_records]
         if going:
+            if not auto and self.memory_guard.short:
+                self.__dict__["_manual_resume_memory_wait"] = {k for k, _u in going}
+                self._refresh_side_bar_if_visible()
+            else:
+                self.__dict__["_manual_resume_memory_wait"] = set()
             self.resume_accounts(going, continue_interrupted=True, force=not auto, auto=auto)
+            if not auto and self.memory_guard.short:
+                self._free_slots(min(len(going), MEMORY_CLOSE_MOST), now=time.time(), hurry=True,
+                                 on_done=lambda closed: self._manual_resume_slots_ready(going, closed), protect_asks=True)
+        else:
+            self.__dict__["_manual_resume_memory_wait"] = set()
         if finished:
             self.open_fresh_chats(finished, solo=len(rows) == 1, quiet=auto)
         self.update_pause_summary(datetime.now())
         return len(rows)
+
+    def _manual_resume_slots_ready(self, keys: list[tuple[str, str]], closed: list[int]) -> None:
+        """수동 이어서에서 실제 닫힌 창 수만큼만 메모리 제한을 한 번 통과시킨다(ISSUE-300)."""
+        self._memory_pass = set(self._memory_pass) | {key for key, _url in keys[:len(closed)]}
+        self.launch_next()
 
     def open_fresh_chats(self, keys: list[str], *, solo: bool = False, quiet: bool = False) -> None:
         """일이 끝난 채 소진됐던 계정 — 옛 대화를 잇지 않고 그룹 프로젝트(없으면 새 채팅)만 연다. 누르거나 보내지 않는다
@@ -18047,6 +18074,7 @@ class Manager(QMainWindow):
         remote = getattr(self, "remote", None)
         if remote:
             remote.woke()
+        QTimer.singleShot(0, lambda: self._run_auto_resume(time.time()))   # 창 동기화 뒤 풀린 계정도 다시 본다(ISSUE-300)
 
     def settle_awake(self) -> None:
         """다시 켜는 동안 미리 막아 둔 절전을 진짜 까닭(원격·시각 예약)대로 맞춘다(ISSUE-236)."""
@@ -24546,7 +24574,8 @@ class Manager(QMainWindow):
         if self.shell_tracker.active(now):
             self._read_shells(None)
         self._shell_results = [r for r in self._shell_results if now - r.at < self.SHELL_WAIT_SEC]
-        if not self.shell_tracker.active(now) and not any(not r.tried for r in self._shell_results):
+        if (not self.shell_tracker.active(now) and not any(not r.tried for r in self._shell_results)
+                and not self._shell_send_waits):
             self._shell_timer.stop()
         self._deliver_shell_results()
 
@@ -24606,6 +24635,7 @@ class Manager(QMainWindow):
 
     def _deliver_shell_results(self) -> None:
         """손을 뗀 사이, 끝난 결과를 대화에 넣고 안전하면 보낸다. 같은 대화의 다른 명령이 돌면 기다렸다 함께."""
+        self._retry_shell_send_waits()
         waiting = [r for r in self._shell_results if not r.tried]
         if not waiting or user_idle_seconds() < TYPING_IDLE or getattr(self, "_reply_sending", False) or self.hands_busy():
             return
@@ -24626,8 +24656,15 @@ class Manager(QMainWindow):
                 continue
             if target and self.windows.get(target, {}).get("key") in self.pending_continue:
                 continue   # 소진 이어서가 그 입력칸을 쓰는 중 — 끝난 뒤에
+            pending = [r for r in group if r.pending]
+            if pending and time.time() - min(r.at for r in pending) < 600:
+                self.popup.show_text("⏎ 명령 창에서 Enter 를 기다림 — 마지막 줄까지 끝나면 결과를 모아 보냅니다", 6)
+                continue
             self._shell_forced.discard(url)
-            if target and self._put_shell_results(target, url, group):
+            if target and is_streaming(target):   # 저절로 넣는 글은 답이 끝날 때까지 입력칸에 두지 않는다
+                continue
+            if target and (self._put_shell_results(target, url, group, allow_send=False) if pending
+                           else self._put_shell_results(target, url, group)):
                 return
             for r in group:
                 r.tried = True
@@ -24663,14 +24700,17 @@ class Manager(QMainWindow):
         if not rows:
             menu.addAction("아직 없음 — Claude 창에서 복사해 실행하면 여기에 남습니다").setEnabled(False)
 
-    def _put_shell_results(self, hwnd: int, url: str, group: list) -> bool:
+    def _put_shell_results(self, hwnd: int, url: str, group: list, *, allow_send: bool = True) -> bool:
         """결과를 입력칸에 넣고, 안전하면 한 번 보내기까지 한다(ISSUE-256)."""
         label = self.label(hwnd)
         text = shell_result.message(group)
         put_only = ""
+        send_wait = False
+        already_sent = False
+        expected_draft = ""
 
         def go():
-            nonlocal put_only
+            nonlocal put_only, send_wait, already_sent, expected_draft
             if url and extract_chat_url(page_url(hwnd) or "") != url:
                 return False, "그 창이 다른 대화로 바뀜"
             dismiss_popups(hwnd)
@@ -24681,11 +24721,20 @@ class Manager(QMainWindow):
                 return False, "입력칸에 들어간 것을 확인 못 함"
             before = read_input_draft(hwnd)
             busy = is_streaming(hwnd)
+            chat = read_messages(hwnd)
+            mine = last_mine(chat) if chat else ""
+            if chat is None or not mine:
+                put_only = "마지막 대화 글을 읽지 못해 넣기만 했습니다 — 보고 보내세요"
+            elif shell_result.compact(text) in shell_result.compact(mine):
+                put_only = "이미 보내셔서 결과 안 넣음"
+                already_sent = True
+                return True, ""
             started = time.monotonic()
             if not append_to_input(hwnd, hit[0], text):
                 return False, "입력칸에 들어간 것을 확인 못 함"
             user_touched_during_put = user_idle_seconds() <= time.monotonic() - started
             after = read_input_draft(hwnd)
+            expected_draft = after or ""
             if before is None or after is None:
                 put_only = "입력칸을 읽지 못해 넣기만 했습니다 — 보고 보내세요"
                 return True, ""
@@ -24700,14 +24749,18 @@ class Manager(QMainWindow):
             if before:
                 put_only = "쓰시던 글이 있어 넣기만 했습니다 — 보고 보내세요"
                 return True, ""
-            if busy or is_streaming(hwnd):   # 입력 검증 중 응답이 시작된 경우도 보내지 않는다
-                put_only = "답하는 중이라 넣기만 했습니다 — 보고 보내세요"
+            if put_only:   # 마지막 내 글을 못 읽었음 — 넣기는 했지만 보낼지 판단하지 않는다
                 return True, ""
-            if any(getattr(r, "pending", "") for r in group):
-                put_only = "마지막 줄이 Enter 를 기다려 넣기만 했습니다 — 보고 보내세요"
+            if not allow_send or any(getattr(r, "pending", "") for r in group):
+                put_only = "명령 창에서 Enter 를 기다려 결과를 넣기만 했습니다 — 보고 보내세요"
+                return True, ""
+            if busy or is_streaming(hwnd):   # 단축키로 직접 시킨 경우는 넣고, 답이 끝날 때 보낸다
+                put_only = "답하는 중이라 넣기만 했습니다 — 답이 끝나면 보냅니다"
+                send_wait = True
                 return True, ""
             if user_touched_during_put:
-                put_only = "입력하는 사이 손을 대셔서 넣기만 했습니다 — 보고 보내세요"
+                put_only = "입력하는 사이 손을 대셔서 넣기만 했습니다 — 3초 손을 떼면 확인합니다"
+                send_wait = True
                 return True, ""
             if win32gui.GetForegroundWindow() != hwnd or (url and extract_chat_url(page_url(hwnd) or "") != url):
                 put_only = "다른 창으로 옮기셔서 넣기만 했습니다 — 보고 보내세요"
@@ -24727,7 +24780,17 @@ class Manager(QMainWindow):
                 if not any(r is x for x in self._shell_history):   # 단축키로 바로 넣은 것도 '누가 시켰나'에
                     self._shell_history = [*self._shell_history, r][-shell_result.KEEP_RESULTS:]
             self._save_shell_results()
+            if already_sent:
+                confirm_signal(301, f"이미 보내셔서 결과 안 넣음: {label}")
+                self.popup.show_text(put_only, 5)
+                return True
             confirm_signal(191, f"명령 창 결과 넣음: {label}")
+            if send_wait:
+                self._shell_send_waits.append({"hwnd": hwnd, "url": url, "expected": expected_draft,
+                                               "group": list(group), "until": time.time() + 1800})
+                self._shell_timer.start()
+                self.popup.show_text(put_only, 6)
+                return True
             if put_only:
                 automation_log("명령 창 결과 — 보내지 않음 (ISSUE-256)", [f"{label}: {put_only}"])
                 self.popup.show_text(put_only, 6)
@@ -24735,6 +24798,41 @@ class Manager(QMainWindow):
                 confirm_signal(256, f"명령 창 결과 보냄: {label}")
                 self.popup.show_text(f"✔ {label} 명령 결과를 보냈습니다", 5)
         return ok
+
+    def _retry_shell_send_waits(self) -> None:
+        """초안·대화 주소·답 상태를 다시 확인한 뒤 한 번만 보낸다(ISSUE-301)."""
+        now = time.time()
+        kept = []
+        for wait in self._shell_send_waits:
+            hwnd, url = wait["hwnd"], wait["url"]
+            if now >= wait["until"]:
+                continue
+            if (user_idle_seconds() <= 3 or getattr(self, "_reply_sending", False)
+                    or self.hands_busy() or is_streaming(hwnd)):
+                kept.append(wait)
+                continue
+            if (url and extract_chat_url(page_url(hwnd) or "") != url) or is_streaming(hwnd):
+                continue
+            if win32gui.GetForegroundWindow() != hwnd:
+                kept.append(wait)
+                continue
+            if read_input_draft(hwnd) != wait["expected"]:
+                continue   # 선생님이 고치거나 지우거나 이미 보내셨다 — 손대지 않는다
+            chat = read_messages(hwnd)
+            mine = last_mine(chat) if chat else ""
+            if not mine:
+                kept.append(wait)   # 못 읽었으면 넣기만 하고 보내지 않는다
+                continue
+            text = shell_result.message(wait["group"])
+            if shell_result.compact(text) in shell_result.compact(mine):
+                confirm_signal(301, f"이미 보내셔서 결과 안 넣음: {self.label(hwnd)}")
+                continue
+            if url and extract_chat_url(page_url(hwnd) or "") != url:
+                continue
+            press_keys([], win32con.VK_RETURN)
+            if confirm_sent(hwnd):
+                confirm_signal(301, f"기다렸다가 결과 보냄: {self.label(hwnd)}")
+        self._shell_send_waits = kept
 
     def _who_asked(self, command: str) -> "shell_result.Copy | None":
         """이 명령이 든 글을 준 대화: 복사 기록 → 지난 결과 → 열린 창의 마지막 답 → 마지막으로 복사한 대화."""
@@ -24840,7 +24938,11 @@ class Manager(QMainWindow):
             self.popup.show_text(f"{group[-1].who()} 이 시킨 명령입니다 — 그 대화를 열어 결과를 넣겠습니다", 6)
             self.open_chat_url(group[-1].key, group[-1].url)
             return
-        if target and self._put_shell_results(target, "" if to_front else group[-1].url, group):
+        put_url = extract_chat_url(page_url(target) or "") if to_front and target else group[-1].url
+        if target and to_front and not put_url:
+            self.popup.show_text("현재 대화 주소를 확인하지 못해 결과를 넣지 않았습니다", 5)
+            return
+        if target and self._put_shell_results(target, put_url, group):
             return
         for r in group:   # 들어갔는데 못 알아본 것일 수 있다 — 저절로 또 넣지 않는다(ISSUE-215)
             r.tried = True

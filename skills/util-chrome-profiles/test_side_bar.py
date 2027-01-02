@@ -36,6 +36,12 @@ def test_width_and_todo_limit():
     assert len(rows) == 6 and more == 3
 
 
+def test_memory_wait_button_shows_remaining_work_and_close_action():
+    text, tip = side_bar.memory_button_text(5, 91, "일 안 하는 창 4개 닫기")
+    assert text == "▶ 메모리 자리 기다림 · 남은 5개 — 🧹 일 안 하는 창 닫기" and tip == text
+    assert side_bar.memory_button_text(2, 91, "일 안 하는 창 4개 닫기", collapsed=True)[0] == "▶2"
+
+
 def test_card_line_shows_the_task_held_on_the_board():
     closed = {"name": "165", "kind": "stopped", "kind_note": "22:30 풀림", "closed": {"state": "interrupted", "title": "홈페이지 남은 작업"},
               "task_now": "T159"}

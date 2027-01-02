@@ -515,6 +515,14 @@ HOTKEY_LABELS = {
 }
 
 
+def memory_button_text(waiting: int, percent: int, rest: str, suffix: str = "", collapsed: bool = False) -> tuple[str, str]:
+    """메모리 자리 대기 중에는 남은 수와 닫기 동작을 세로 띠 단추에 보인다(ISSUE-300)."""
+    if waiting:
+        label = f"▶ 메모리 자리 기다림 · 남은 {waiting}개 — 🧹 일 안 하는 창 닫기"
+        return (f"▶{waiting}" if collapsed else label), label
+    return (f"🧠 {percent}%" if collapsed else f"🧠 메모리 {percent}% — {rest}{suffix}"), f"메모리 {percent}% — {rest}"
+
+
 def _display_hotkey(key: str) -> str:
     key = re.sub(r"(?i)\brctrl\b", "오른쪽 Ctrl", key)
     key = re.sub(r"(?i)\brshift\b", "오른쪽 Shift", key)
@@ -2229,12 +2237,13 @@ class SideBar(QWidget):
             self._memory_shown = guard.percent
         n = self.manager.spare_count()
         rest = f"일 안 하는 창 {n}개 닫기" if n else "닫을 만한 창 없음"
+        waiting = len(getattr(self.manager, "_manual_resume_memory_wait", ()))
         asks = len(getattr(self.manager, "_tidy_asks", ()))
         suffix = f" · 프로그램 {asks}개" if asks else ""
-        text = f"🧠 {self._memory_shown}%" if self.collapsed else f"🧠 메모리 {self._memory_shown}% — {rest}{suffix}"
+        text, tooltip = memory_button_text(waiting, self._memory_shown, rest, suffix, self.collapsed)
         if self.memory_btn.text() != text:
             self.memory_btn.setText(text)
-            self.memory_btn.setToolTip(f"메모리 {self._memory_shown}% — {rest}")
+            self.memory_btn.setToolTip(tooltip)
         self.memory_btn.show()
 
     def _close_windows(self) -> None:

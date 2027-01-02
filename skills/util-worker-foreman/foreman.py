@@ -941,6 +941,8 @@ def check_send(draft: dict, card: dict | None, judged: bool = False, allow_close
         return "첨부 파일을 못 찾음(절대 경로로): " + ", ".join(missing)
     if not card:
         return "그 작업자를 현황판에서 못 찾음"
+    if card.get("halted") and draft["url"] != NEW_CHAT and draft["url"] == card.get("work_url"):
+        return "선생님이 세로줄에서 멈춘 일 — 그 줄 오른쪽 클릭 '다시 하기' 뒤에"   # 크롬 프로필 ISSUE-299
     if not card.get("hwnd"):
         if not allow_closed:
             return f"창이 닫혀 있음 — python foreman.py open {card.get('name') or card.get('key')} 뒤 다시 send"

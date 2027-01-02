@@ -2367,3 +2367,13 @@ def test_recently_sent_ignores_send_that_never_started(tmp_path, monkeypatch, re
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     (tmp_path / "sent.log").write_text(f"[{now}] 186 https://claude.ai/chat/a\n보낼 글\n→ {result}\n\n", encoding="utf-8")
     assert fm._recently_sent("186", "보낼 글") is sent
+
+
+def test_send_skips_a_chat_the_teacher_stopped():
+    """크롬 프로필 ISSUE-299 — 세로줄에서 멈춘 대화에는 초안을 안 보낸다(새 대화·다른 대화는 그대로)."""
+    draft = {"url": URL_A, "text": "이어서 표를 만들어 주세요", "why": "", "new_why": ""}
+    card = {"hwnd": 1, "chat_url": URL_A, "work_url": URL_A, "halted": True}
+    assert "멈춘 일" in fm.check_send(draft, card)
+    assert "멈춘 일" in fm.check_send(draft, {**card, "hwnd": 0}, allow_closed=True)
+    assert "멈춘 일" not in fm.check_send(draft, {**card, "halted": False})
+    assert "멈춘 일" not in fm.check_send({**draft, "url": fm.NEW_CHAT, "new_why": "다른 일"}, card)

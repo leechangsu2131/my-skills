@@ -51,6 +51,29 @@ def is_closed(store: dict, sid: str, url: str, current: str | None) -> bool:
     return str(row.get("prefix") or "") == current
 
 
+def stop_key(sid: str, url: str) -> str:
+    """선생님이 멈춘 대화의 줄(ISSUE-299) — 총괄이 끝낸 줄과 다른 열쇠라 서로 안 덮는다."""
+    return record_key(sid, url) + "\n멈춤"
+
+
+def set_stop(store: dict, sid: str, url: str, active: bool, at: str) -> None:
+    """멈춤·다시 하기. 지우지 않고 active 만 바꿔 늦은 쪽이 이긴다(다른 PC 의 옛 줄이 되살리지 않게)."""
+    store[stop_key(sid, url)] = {"sid": sid, "url": url, "number": "", "prefix": "", "at": at, "mark": at,
+                                 "why": "선생님이 멈춤", "active": active}
+
+
+def is_stopped(store, sid: str, url: str) -> bool:
+    """새 글이 와도 풀리지 않는다 — '다시 하기'를 눌러야 풀린다."""
+    row = store.get(stop_key(sid, url)) if isinstance(store, dict) else None
+    return bool(isinstance(row, dict) and row.get("active"))
+
+
+def stopped_urls(store) -> set:
+    """멈춘 대화 주소 — 계정을 모르고 주소만 읽은 곳(창 훑기)에서 견준다."""
+    rows = store.items() if isinstance(store, dict) else ()
+    return {str(r.get("url") or "") for k, r in rows if str(k).endswith("\n멈춤") and isinstance(r, dict) and r.get("active")}
+
+
 def merge(*sources) -> dict:
     out = {}
     for source in sources:

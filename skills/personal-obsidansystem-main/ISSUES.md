@@ -18,6 +18,17 @@ _없음_
 
 ## 🟢 해결됨
 
+### ISSUE-015: 볼트 전체 제미나이 노트북 올리기·검색 시험 (2027-01-02)
+- **상태**: 🟢 해결 (2027-01-02)
+- **증상/배경**: 볼트 전체 검색을 낱말 검색이 아닌 NotebookLM 에 맡기기 위해 `md_merger.py` 세 번(볼트 `--target 30`, `daily` `--target 8`, `knowledge` `--target 3`, `--flatten-output --inject-path-frontmatter`)으로 45개 묶음(1,080개 노트)을 만들고, `util-notebooklm` 의 `nb_upload.py`·`nb_ask.py` 로 올리기·시험·등록까지 마침.
+- **해결/조치**:
+  - 올리기 전 검사에서 1개 묶음(18개 노트 포함) 안에 비밀번호 꼴(`비밀번호:` 뒤 4자리 숫자 값)이 걸려 그 묶음만 빼고 44개 소스(1,062개 노트)를 올림. 공유 `제한됨`, `--check --expect-sources 44` 통과, `nlm.py nb add` 등록 완료.
+  - 여섯 물음 시험(제목 낱말 피한 회의 근거, 수업·학급 다른 말, 일기 전용, 이론+사례, 볼트에 없음) 결과: 맞음 5, 일부 1(재시험 포함, 인용 원문 대조 모두 일치).
+  - **겪은 일**: ① `md_merger.py` 의 일기 묶음 파일명이 대표 일기 날짜라서 NotebookLM 이 묶음 안의 다른 날짜 일기를 그 묶음 파일명으로 혼동함(`FILE_SEPARATOR` 는 들어 있음). ② `nb_upload.py` 응답 주소는 `notebook.google.com` 인데 `nlm.py nb add` 는 `https://notebooklm.google.com/` 접두어만 받음. ③ 분할된 큰 묶음은 `_merge_report.md` 에 같은 원본 목록이 파트 수만큼 반복 적혀 단순 합계(992)가 실제 고유 수(648)보다 크게 보임. ④ `md_merger.py` 가 매번 유사도로 다시 묶고 대표 파일명을 써서 SHA-256 매니페스트 없이는 바뀐 묶음만 갈아 끼우기 어렵다(제안만 남김, 도구는 그대로).
+- **관련 파일**: `SKILL.md`, `KNOWHOW.md`, `docs/plans/groups-next/README.md`
+- **종류**: 운영·검증
+→ 노하우: KNOWHOW.md (볼트 묶음 노트북 질의·주소 접두어·리포트 집계·비밀값 검사)
+
 ### ISSUE-010: 같은 이름 노트를 흡수할 때 원본을 삭제하는 문제 (2027-01-01)
 - **상태**: 🟢 해결 (2027-01-01)
 - **증상**: `00_Inbox/compound.md` 흡수 결과는 `absorbed`인데 대상 노트에 inbox 본문이 없고 원본이 삭제됨. 이름 같은 대상이 둘이어도 첫 항목으로 진행함.

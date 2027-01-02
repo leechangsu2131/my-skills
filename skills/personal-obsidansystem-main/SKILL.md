@@ -70,6 +70,10 @@ python apply_gemini_recommendations.py "<볼트 경로>" <추천.csv> --dry-run 
 
 # YAML 지시서로 배치 적용 (병합·새 노트 생성 포함)
 python pkm_batch_apply.py <spec.yaml> --dry-run
+
+# 이미 올린 볼트 노트북에 물을 때 (util-notebooklm 폴더에서)
+python nlm.py nb open "옵시디언 볼트" --q "찾을 내용"
+# 자동 질의: python nb_ask.py --title "<노트북 이름>" --account-env UTIL_NOTEBOOKLM__ACCOUNT --question-file <물음.txt> --out <폴더>
 ```
 
 추천표 흡수는 원본 노트를 후보에서 빼고, 대상 이름이 여러 폴더에서 겹치면 멈춘다. YAML 배치 이동도 같은 이름의 대상 파일이 있으면 덮어쓰지 않고 `ERROR_DEST_EXISTS`로 멈춘다. 백업 복원은 `이름_YYYYMMDD_HHMMSS.md.bak` 형식만 고른다.

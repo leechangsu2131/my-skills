@@ -13,3 +13,4 @@
 - 2027-01-02 17:53 T292 시작 (브랜치 task/T292-spoken-title) — 선생님이 대화에서 바로 만들라고 해 손으로 잡음(묶음 상태는 PR #386 에서 고침)
 - 2027-01-02 17:56 T292 PR 올림 — 말에서 책 찾기(SpokenTitle)·배운 말 저장(SpokenWords). 확인: 로컬 Kotlin 2.0.21 컴파일로 SpokenTitleTest·SpokenWordsTest·TitleMatcherTest 37개 통과(일부러 틀린 시험은 실패로 잡힘). 안 본 것: 실제 음성, Gradle :core:test 는 PR 자동 검사. 다음: T293
 - 2027-01-02 17:57 T293 시작 (브랜치 task/T293-voice-ask, T292 위에) — 손으로 잡음(PR #386 대기)
+- 2027-01-02 17:58 T293 PR 올림 — 묻고 답하기(VoiceAsk)·말로 고른 책 틀기(ReaderSession.choose). 확인: 로컬 컴파일로 VoiceAskTest 11·ReaderSessionTest 12 포함 40개 통과, choose 의 '다른 책 모른 척'을 지우면 시험 1개 실패. 안 본 것: 실제 기기. 다음: T295

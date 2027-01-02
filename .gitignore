@@ -167,3 +167,8 @@ skills/util-pdf-translator/scripts/output/
 
 # 맡긴 일을 강제로 멈추면 남는 임시 지시서(개인정보가 들어 있을 수 있음)
 .ai-delegate-prompt-*
+
+# 파워셸·화면 자동화 부품이 실행한 자리에 저절로 남기는 파일
+Microsoft/Windows/PowerShell/
+**/Microsoft/Windows/PowerShell/
+@AutomationLog.txt

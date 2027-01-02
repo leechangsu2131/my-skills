@@ -84,7 +84,7 @@ object TitleMatcher {
 
     private fun numbers(key: String): List<String> = Regex("\\d+").findAll(key).map { it.value }.toList()
 
-    private fun distance(a: String, b: String): Int {
+    internal fun distance(a: String, b: String): Int {   // SpokenTitle 도 같은 셈을 쓴다
         var above = IntArray(b.length + 1) { it }
         var row = IntArray(b.length + 1)
         for (i in 1..a.length) {

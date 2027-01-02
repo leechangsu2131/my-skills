@@ -215,8 +215,9 @@ def _next_word(name: str, items: list[dict], errors: bool) -> str:
     if stuck:
         whose = ", ".join(f"{x['who']} 의 {x['id'] if x['id'] != 'S8' else x['name']}" for x in stuck[:3])
         out = f"사용량 남은 창에 {say} — 이어받을 것: {whose}" + (f" 외 {len(stuck) - 3}" if len(stuck) > 3 else "")
-        if any(x.get("resume_at") for x in stuck):
-            out += " (PR 없는 가지는 소진이어도 2시간 멈춰야 넘어감)"
+        spent = list(dict.fromkeys(x["who"] for x in stuck if x.get("resume_at")))
+        if spent:
+            out += f" (소진: 명령 끝에 {' · '.join('--rescue ' + w for w in spent)}" + (" — 창마다 하나씩)" if len(spent) > 1 else ")")
         return out
     if errors:
         return "아래 '읽기 실패'를 먼저 확인 — 지금은 모름"

@@ -218,7 +218,9 @@ def test_merged_row_is_not_in_progress(repo, capsys):
 def test_exhaustion_comes_from_manager_card_not_from_words(repo, capsys):
     assert "풀림" not in where(capsys, "데모")
     repo["cards"].append({"name": "173", "kind": "stopped", "kind_note": "10:00 풀림"})
-    assert "10:00 풀림" in line(where(capsys, "데모"), "demo-fix")
+    out = where(capsys, "데모")
+    assert "10:00 풀림" in line(out, "demo-fix")
+    assert "--rescue " in line(out, "다음 한마디") and "173" in line(out, "다음 한마디"), out
 
 
 def test_days_are_counted_from_when_the_row_appeared(repo, capsys):

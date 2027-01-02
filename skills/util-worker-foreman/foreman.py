@@ -2,6 +2,7 @@
 중간 관리자(Codex·Antigravity)가 쓴 답 초안 가운데 **승인된 것만** 작업자 대화에 보낸다.
 
     python foreman.py brief [--group 투자]     그룹별 작업자 브리핑(열린 창·닫힌 계정 모두, --group 이면 그 그룹만) — 화면 + data_dir/briefs/
+    python foreman.py where [부르는 말] [--json] 묶음별 어디까지: 일·진행자·남은 까닭·다음 한마디(--json 은 결과 dict, 읽기 전용)
     python foreman.py chat <작업자> [--last N]  한 작업자의 대화 글(최근 N개, 기본 6, 열린 창만)
     python foreman.py open <작업자> [--force]   닫힌 계정을 열고 마지막 대화로 옮김(읽으려고) — 사용량 대기 중이면 안 엶
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
@@ -1274,6 +1275,145 @@ def principles(skill_md: Path | None = None) -> str:
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     m = re.search(r"(?ms)^## 작업반장 원칙.*?(?=^## )", text)
     return m.group(0).strip() if m else ""
+
+
+def where_manager_state() -> dict:
+    """매니저가 꺼졌으면 빈 상태로 계속한다 — 저장소 현황은 별도로 읽는다."""
+    try:
+        return call("GET", "/api/state")
+    except ManagerOff:
+        return {}
+
+
+def cmd_where(args: list[str]) -> None:
+    """상태 계산과 표시를 분리한다. 바깥 자료는 이 함수에서 한 번씩 읽는다."""
+    import subprocess
+    from datetime import datetime
+    from goal_state import build_goal_state
+
+    root = Path(__file__).resolve().parents[2]
+    wanted = " ".join(a for a in args if not a.startswith("--")).strip()
+    as_json = "--json" in args
+    notes = []
+    for path in sorted((root / "docs/bundles").glob("*.md")):
+        if path.name == "README.md":
+            continue
+        body = path.read_text(encoding="utf-8")
+        found = re.search(r"(?m)^- 부르는 말:\s*(.+)$", body)
+        aliases = re.split(r"[,，、]", found.group(1)) if found else []
+        norm = lambda s: re.sub(r"[\s_-]+", "", s).casefold()
+        if not wanted or any(norm(wanted) == norm(n.strip()) for n in [path.stem, *aliases]):
+            notes.append((path, body))
+    if wanted and not notes:
+        result = {"errors": [f"묶음 '{wanted}': 쪽지를 못 찾음"]}
+        print(json.dumps(result, ensure_ascii=False) if as_json else f"묶음 '{wanted}': 모름 — 쪽지를 못 찾음\n다음 한마디: 묶음 이름을 확인해 주세요")
+        return
+
+    errors = []
+    def read(cmd, timeout):
+        try:
+            res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+            if res.returncode:
+                errors.append(f"{' '.join(cmd[:2])}: 종료 {res.returncode}: {res.stderr.strip() or '오류 내용 없음'}")
+                return ""
+            return res.stdout
+        except (OSError, subprocess.SubprocessError) as exc:
+            errors.append(f"{' '.join(cmd[:2])}: {exc}")
+            return ""
+
+    refs_text = read(["git", "for-each-ref", "--format=%(refname:short)|%(committerdate:iso-strict)|%(authorname)", "refs/remotes/origin/task/"], 5)
+    refs = {}
+    for line in refs_text.splitlines():
+        branch, _, rest = line.partition("|")
+        stamp, _, author = rest.partition("|")
+        refs[branch.removeprefix("origin/")] = (stamp, author)
+    prs = []
+    pr_text = read(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,isDraft,author,updatedAt"], 8)
+    try:
+        prs = json.loads(pr_text) if pr_text else []
+    except ValueError as exc:
+        errors.append(f"gh PR JSON: {exc}")
+    merged_text = read(["git", "branch", "--merged", "origin/main", "--remotes", "--format=%(refname:short)"], 5)
+    merged = {v.removeprefix("origin/") for v in merged_text.splitlines()}
+    try:
+        manager = call("GET", "/api/state")
+    except ManagerOff as exc:
+        manager = {}
+        errors.append(f"매니저: {exc}")
+    all_results = []
+    now = datetime.now()
+    import sys
+    sys.path.insert(0, str(root / "tools"))
+    import claim_task as ct
+    merged.update(ct.merged_numbers())
+    history = read(["git", "log", "--reverse", "--format=__WHEN__%cI", "-p", "origin/main", "--", "docs/bundles/"], 8)
+    bundle_dates = {}
+    commit_time = None
+    current_path = None
+    for line in history.splitlines():
+        if line.startswith("__WHEN__"):
+            commit_time = line.removeprefix("__WHEN__")
+            current_path = None
+        elif line.startswith("diff --git a/docs/bundles/"):
+            current_path = line.split(" b/", 1)[-1]
+            bundle_dates.setdefault(current_path, {"updated": commit_time, "rows": {}})["updated"] = commit_time
+        elif line.startswith("+|") and commit_time and current_path in bundle_dates:
+            match = re.match(r"\+\|\s*(T\d+)\s*\|", line)
+            if match:
+                bundle_dates[current_path]["rows"].setdefault(match.group(1), commit_time)
+    for path, body in notes:
+        candidates = {}
+        rows, _ = ct.bundle_rows(body)
+        skills = ct.bundle_field(body, "스킬")
+        for branch in refs:
+            task_match = bool(re.fullmatch(r"task/(T\d+)-.+", branch) and any(branch.startswith("task/" + row["no"] + "-") for row in rows))
+            s8_match = bool(re.fullmatch(r"task/S8-(.+)", branch) and any(branch[8:] == skill or branch[8:].startswith(skill + "-") for skill in skills))
+            if task_match or s8_match:
+                candidates[branch] = refs[branch]
+        for pr in prs:
+            branch = pr.get("headRefName")
+            if branch and (branch in candidates or branch in merged):
+                candidates.setdefault(branch, ("", ""))
+        for branch in merged:
+            if re.fullmatch(r"task/(T\d+)-.+", branch) and any(branch.startswith("task/" + row["no"] + "-") for row in rows):
+                candidates.setdefault(branch, ("", ""))
+        branch_data, logs = [], {}
+        for branch, (stamp, author) in candidates.items():
+            branch_data.append({"name": branch, "at": stamp, "branch_owner": author})
+            try:
+                loglines = ct.worklog_lines("origin/" + branch) if branch not in merged else []
+                shaped = []
+                for who, line in loglines:
+                    m = re.search(r"(?:다음|next)\s*[:：]\s*(.+)$", line, re.I)
+                    shaped.append({"who": who, "kind": ct.log_kind(line), "next": m.group(1).strip() if m else "", "at": stamp, "text": line})
+                logs[branch] = {"who": shaped[-1]["who"] if shaped else None, "lines": shaped, "branch_owner": author}
+            except (OSError, subprocess.SubprocessError) as exc:
+                errors.append(f"일지 {branch}: {exc}")
+        date_info = bundle_dates.get(str(path.relative_to(root)).replace("\\", "/"), {})
+        all_results.append(build_goal_state(body, branch_data, prs, logs, {"cards": cards(manager)}, now,
+                                            merged, date_info.get("updated"), errors.copy(), date_info.get("rows", {})))
+    if as_json:
+        print(json.dumps(all_results if not wanted else all_results[0], ensure_ascii=False, indent=2))
+        return
+    for result in all_results:
+        table_rows = [r for r in result["rows"] if r["id"].startswith("T")]
+        active = sum(r["state"] in ("doing", "stopped", "review") for r in table_rows)
+        print(f"{result['name']}: {result['total']}개 중 끝 {result['done']} · 진행 중 {active} · 남음 {result['total'] - result['done'] - active}")
+        for row in result["rows"]:
+            if row["state"] == "done":
+                continue
+            if row["state"] in ("doing", "stopped", "review"):
+                resume = f", {row['resume_at']} 풀림" if row.get("resume_at") else ""
+                pr_ref = next((e["ref"] for e in row["evidence"] if e["kind"] == "pr"), "")
+                pr_text = f" · PR {pr_ref}" if pr_ref else ""
+                prefix = "PR 검토 중" if row["state"] == "review" else "하는 중"
+                print(f"{prefix}: {row['name']} ({row['id']}) — {row['who'] or '작업자 모름'} · {row['state']}{resume}{pr_text}")
+            else:
+                age = f" · {row.get('days_unclaimed', 0)}일째" if row.get("days_unclaimed", 0) else ""
+                print(f"남음: {row['name']} ({row['id']}) — {row['note'] or row['state']}{age}")
+        for error in result["errors"]:
+            print(f"읽기 실패 — 모름: {error}")
+        print("다음 한마디: " + result["next_step"])
 
 
 def cmd_brief(args: list[str]) -> None:
@@ -3227,7 +3367,7 @@ def main(argv: list[str]) -> None:
         except (AttributeError, ValueError):
             pass
     load_env()
-    commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send, "done": cmd_done,
+    commands = {"brief": cmd_brief, "where": cmd_where, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send, "done": cmd_done,
                 "next": cmd_next, "after": cmd_after,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,

@@ -10,6 +10,7 @@ python job_steps.py status <작업 폴더>                      # T번호마다 
 cd skills\util-worker-foreman
 python foreman.py brief --group 투자  # 그 그룹만(여러 번 가능). 빼면 모든 그룹
 python foreman.py brief             # 그룹별 브리핑: 그룹마다 저장소·칸 수, 열린 창은 자세히(❓→⏸→✅→👁→⏳), 닫힌 계정은 한 줄(멈춘 대화·최근 대화)
+python foreman.py where [부르는 말] [--json] # 묶음별 일 기준 현황(10줄 안쪽), 진행·남음·다음 한마디 — 읽기 전용; --json 은 결과 dict
 python foreman.py chat 165          # 한 작업자의 대화 글(최근 6개, --last N) — 열린 창만
 python foreman.py open 160          # 닫힌 계정을 열고 마지막 대화로 옮김(읽으려고, 글은 안 보냄). 사용량 대기 중이면 안 엶(--force)
 python foreman.py open 160 https://claude.ai/chat/…   # 최근 대화 말고 그 대화로(열린 창도). 화면 조작(컴퓨터 유스)으로 옮기지 않는다(ISSUE-052)

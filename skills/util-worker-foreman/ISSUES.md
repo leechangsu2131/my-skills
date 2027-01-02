@@ -46,6 +46,15 @@
 - **해결**: 칸마다 다시 읽은 뒤 승인이 풀렸으면 `✋ … 그사이 승인 [x] 가 풀림` 을 찍고 건너뜀. 시험 `test_send_skips_draft_unapproved_while_waiting`.
 - **남은 틈**: 그 칸 차례가 온 뒤(닫힌 창을 여는 동안 등)에 푼 승인은 못 봄.
 - → 노하우: KNOWHOW.md §2
+### ISSUE-078: "어디까지?"가 계정별 확인과 T 가지 수만 세어 남은 일을 놓침 (2026-12-30)
+- **종류**: 상태가 한눈에 안 보임
+- **증상**: 첫 수정은 시험이 통과했지만 실제 `where` 가 T272 를 진행 중으로 남기고, PR·소진 작업자·남은 선행 일·날짜를 잘못 묶었다. `where 수업창` 은 합쳐진 12-03 S8 가지를 진행 중으로 냈다.
+- **원인**: 출력 시험이 실제 저장소·일지·PR·매니저 자료의 연결을 검증하지 않았다. 계산과 표시가 한 함수에 섞였고, 일지 끝 줄·PR 작성자·카드의 묶음 글을 서로 다른 작업자 판정처럼 사용했다.
+- **해결**: `goal_state.py` 순수 계산과 얇은 자료 읽기를 나누고, `where --json` 을 추가했다. 완료·이어받기 판정은 `claim_task.py` 함수를 공유한다. S8 은 따로 표시하고, 가지의 해당 일지 줄과 같은 작업자 카드로만 소진을 붙인다.
+- **관련 파일**: `tools/claim_task.py`, `tests/test_claim_task.py`, `skills/util-worker-foreman/goal_state.py`, `test_goal_state.py`, `foreman.py`, `test_foreman.py`, `references/commands.md`
+- **시험**: `test_goal_state.py` 9개, `test_foreman.py` 158개, `tests/test_claim_task.py` 54개(4갈래 동시) 통과. `build_catalog.py --check` 통과(기존 경고). 실제 `where` 2.42·2.43초, `--check` 5.92·4.99초로 출력이 서로 맞음.
+- → 노하우: `KNOWHOW.md` §2(묶음 S8·where)
+
 
 ### ISSUE-077: 화면 보호기가 켜진 동안 `send`·`open` 이 창만 열고 '사람이 키보드를 쓰는 중일 수 있음'이라 함 (2026-12-29)
 - **종류**: 엉뚱한 까닭 안내
@@ -330,7 +339,7 @@
 - **왜**: 홈페이지 바퀴에서 쉬는 작업자 5명에게 새 일은 0건이었고, 읽기만 조사한 뒤 감사·확인 글만 전송했다. 작업자는 새 지시 없이도 대기하므로 이런 글은 사용량과 `wait` 시간을 낭비한다. 작전판에서 작업반장이 「제안」을 「대기」로 올려 맡길 수 있다.
 - **고친 것**: `no_ask` 로 금지 지시만 담긴 문구를 제거하고 실제 요청이 없는 글을 판별한다. `check_send` 가 기본 전송을 막고, `report --check` 가 이번 바퀴 할 일 없는 글·읽기 전용 글 수와 새 일을 못 받은 작업자를 표시한다. 매니저를 못 읽으면 노는 작업자 점검을 건너뛴다고 알린다.
 - **시험**: `no_ask`, `check_send`, `assigned_count`, `cmd_check` 를 가짜 기록·매니저 상태로 확인한다. `python -m pytest -q skills/util-worker-foreman`.
-- **관련 파일**: `foreman.py`, `test_foreman.py`, `SKILL.md`, `KNOWHOW.md`.
+- **관련 파일**: `foreman.py`, `test_foreman.py`, `references/commands.md`, `SKILL.md`, `KNOWHOW.md`.
 - → 노하우: `KNOWHOW.md` §2 표('`send` 가 할 일 없는 글로 거절' 줄)
 
 ## 🟢 해결됨
@@ -412,7 +421,7 @@
 - **해결**: 제목·보낼 글과 앞 대화 제목·마지막 답의 작업 번호를 비교해 겹치면 send 를 막고, 대화 길이 이유는 허용한다. `--new` 초안에도 앞 대화와 번호가 겹치면 경고를 넣는다.
 - **시험**: `task_ids`, `same_task_new_chat`, `check_send` 검사와 util-worker-foreman 전체 pytest.
 - → 노하우: 같은 작업 번호의 후속은 앞 대화에서 잇고, 대화 길이를 이유로 할 때만 새 대화를 허용한다.
-- **관련 파일**: `foreman.py`, `test_foreman.py`, `SKILL.md`.
+- **관련 파일**: `foreman.py`, `test_foreman.py`, `references/commands.md`, `SKILL.md`.
 
 ### ISSUE-038: `report --check` 가 보고 '보냄' 주장을 `sent.log` 와 대조하지 않던 문제 (2026-12-13)
 - **증상**: 12-13 첫 ChatGPT 데스크톱 바퀴 점검 때 보고의 '보냄' 주장을 총괄이 손으로 sent.log 와 맞춰 봐야 했음 — 구조로 거르게.
@@ -730,7 +739,7 @@
   - 매니저 카드에 `sid`·`recent`, 그룹에 `repo` 를 더함(크롬 프로필 ISSUE-087).
 - **시험**: `test_foreman.py` 11 통과. 실제 매니저로 그룹별 brief 확인(닫힌 163·168 의 멈춘 대화가 홈페이지 그룹에 나옴). `open` 은 실제로 안 해 봄.
 - → 노하우: `SKILL.md` '## 고칠 때'(카드·그룹 필드, open 은 open+goto 만)
-- **관련 파일**: `foreman.py`, `test_foreman.py`, `SKILL.md`, `.agents/workflows/worker-foreman.md`.
+- **관련 파일**: `foreman.py`, `test_foreman.py`, `references/commands.md`, `SKILL.md`, `.agents/workflows/worker-foreman.md`.
 
 ### ISSUE-001: 첫 판 — 작업자 답을 중간 관리자가 해석·답 초안 (2026-12-09, 교사 요청)
 - **요청(말 그대로)**: "작업자들에게 오는 응답이 길고 이것저것 복잡해서 이것을 또다른 로컬 고레벨 작업자 (코덱스,안티그래비티) 가 읽고 해석하여 나름대로 판단하게 도울 수 있도록 하고 싶다. (클로드 코드는 더 상위에서 이것들을 나와 함께 관리하고 말이다...) 그 중간 관리자랄까?"
@@ -740,7 +749,7 @@
 - **확인**: 실제 매니저 상태로 `brief`·`chat` 읽기만 해 봄(질문으로 끝난 5명이 맨 위). `send` 는 실제로 안 해 봄. 시험 `test_foreman.py` 9 통과(가짜 상태만).
 - **남은 것**: 실제로 한 번 써 보기 — Codex·Antigravity 가 brief → 초안을 쓰고 교사가 승인·보내기. 초안 기준(SKILL.md '초안 쓰는 기준')은 써 보며 고친다.
 - → 노하우: `SKILL.md` '## 고칠 때'(매니저와는 HTTP 만, 카드 필드 이름)
-- **관련 파일**: `foreman.py`, `test_foreman.py`, `SKILL.md`, `.agents/workflows/worker-foreman.md`, `AGENTS.md`.
+- **관련 파일**: `foreman.py`, `test_foreman.py`, `references/commands.md`, `SKILL.md`, `.agents/workflows/worker-foreman.md`, `AGENTS.md`.
 
 ## 📌 백로그
 

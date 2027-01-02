@@ -299,7 +299,7 @@ Codex·Antigravity 는 토큰이 넉넉하고 교사와 길게 이야기하며 �
 
 | 번호 | 할 일 | 고칠 파일 | 끝난 기준 | 등급·상태 |
 |---|---|---|---|---|
-| T313 | **웹 읽기 허용 창 누르기**: 「이 웹사이트에서 항상 허용」 창에서 두 시간 멈춘 것, 권한 요청이 아닌데 센 것 빼기 (ISSUE-298) | `skills/util-chrome-profiles/` `chrome_profiles.py`(`try_allow` 둘레)·`stuck_watch.py`·시험·`ISSUES.md` | 지시서 T313 절 | R · 열림 |
+| T313 | **웹 읽기 허용 창 누르기**: 「이 웹사이트에서 항상 허용」 창에서 두 시간 멈춘 것, 권한 요청이 아닌데 센 것 빼기 (ISSUE-298) | `skills/util-chrome-profiles/` `chrome_profiles.py`(`try_allow` 둘레)·`stuck_watch.py`·시험·`ISSUES.md` | 지시서 T313 절 | R · 완료(2027-01-02 합침 — PR #390) |
 | T314 | **클로드 웹에 묻는 도구 고침**: 늘 최대로 생각함, 중간 글을 답으로 저장, 프로젝트 밖에서 엶 (ISSUE-288·294) | `skills/util-chrome-profiles/` `claude_web.py`·시험·`ISSUES.md`, `chrome_profiles.py` 294 한 자리 | 지시서 T314 절 | R · 열림 |
 | T315 | **끝난 대화는 그대로 열기 · 세로줄에서 일 멈추기** (ISSUE-299) | `skills/util-chrome-profiles/` `chrome_profiles.py`·`side_bar.py`·`done_elsewhere.py`·시험·문서 | 지시서 T315 절 | R · 열림 |
 | T316 | **맡긴 일 어디까지 · 마무리 안 된 것 보기**: PR #343 이어받기 (작업반장 ISSUE-078) | `skills/util-worker-foreman/`, `tools/claim_task.py`·시험 | 지시서 T316 절 | R · 열림 |

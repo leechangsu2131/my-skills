@@ -4,3 +4,9 @@
 - YAML 이동 대상 파일이 이미 있으면 `MOVED_PY` 또는 `FileExistsError` → 기존 노트가 덮일 수 있음 → 백업 전에 `ERROR_DEST_EXISTS`로 끝낸다 (ISSUE-011).
 - 이동 CLI가 실패했는데 결과가 `applied`이거나 링크가 그대로임 → 0 종료만으로 이동을 가정하거나 실패 때 원본 경로로 되돌림 → 목적지 파일을 덮지 않고 배타적으로 쓰고 다시 읽어 확인한 뒤 원본 삭제·링크 갱신, 실패면 원본 보존과 `move_failed` 반환 (ISSUE-012, ISSUE-014).
 - 백업 복원에서 `투자_일지_20261231_120000.md.bak`가 선택됨 → 이름 접두어만 맞는 백업도 후보가 됨 → `<노트명>_YYYYMMDD_HHMMSS.md.bak` 형식만 고른다 (ISSUE-013).
+- `vault_weekly.py` 의 `gemini_ask` 호출이 180초를 넘겨 멈춤 → `nlm.py` 는 4개 모델 체인을 돌며 모델마다 `model_timeout` 을 기다림 → 짧은 JSON 출력 호출은 `model_timeout=60` 으로 줄인다 (ISSUE-015).
+- 코드 블록·주석 안 링크가 깨진 링크·외톨이 판정에 섞이거나 정규식이 여러 줄을 삼킴 → 정규식 `.*?` 대신 줄 단위 펜스 상태 기계로 `` ``` ``·`~~~`·`%%`·인라인 코드를 걷어낸다 (ISSUE-015).
+- 지난주 주간 점검 장(`daily/주간/`)의 링크가 다음 주 외톨이·미연결 source 수를 줄임 → `LINK_SKIP_DIRS` 에 하위 경로 `daily/주간/` 이 빠짐 → `LINK_SKIP_PREFIXES = ("daily/주간/",)` 로 링크 색인에서 제외한다 (ISSUE-015).
+- 미연결 `knowledge/sources` 가 실제보다 적게(0개) 나옴 → 동료 source 링크·바깥쪽 링크까지 연결로 셈 → `PKM_Rules/AGENTS.md` Lint 기준으로 `knowledge/concepts/`·`connections/`·`qa/`·정본 노트에서 들어오는 링크만 센다 (ISSUE-015).
+- `pythonw` 예약 실행에서 git 로그인 창이 뜨거나 멈춤 → `GCM_INTERACTIVE`·`GIT_TERMINAL_PROMPT` 미지정 → `_run_quiet` env 에 `GIT_TERMINAL_PROMPT=0`·`GCM_INTERACTIVE=never` 를 둔다 (ISSUE-015).
+- `git log --name-only` 의 한글 파일명이 팔진수(`\354...`)로 나와 날짜 매칭이 빠짐 → 기본 `core.quotepath=true` → `-c core.quotepath=false` 를 붙인다 (ISSUE-015).

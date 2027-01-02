@@ -14,6 +14,7 @@ metadata:
 
 > **왜 램프를 고치지 않고 새로 만드나**, 전체 설계·오케스트레이션 계획은 [references/design.md](references/design.md). 처음 손대기 전에 그 문서부터 읽는다.
 > 쓰는 책 데이터는 [`picture-book-library`](../picture-book-library/SKILL.md) 서재(그림책 카드 166권, 표지 164장, ISBN·학년·내용 포함)를 그대로 재활용한다.
+> 받아 적기(`page_gaps.py`)나 말 알아듣기를 고치기 전에는 [전사 노하우](../../docs/knowhow/transcription.md) §0·참고 구현부터.
 
 ## 무엇을 개선하나 (램프의 한계 세 가지)
 1. **표지만 보고 바로 못 읽음** → 표지 사진을 우리 서재 안에서만 맞춰(closed-set) 어느 책인지 알아본다.

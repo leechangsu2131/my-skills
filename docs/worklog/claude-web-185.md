@@ -12,3 +12,4 @@
 - 2027-01-02 07:01 storybook-voice 묶음 PR 올림 — 말로 책 고르기 계획(설계 voice.md, T291~T296 모두 교사 결정 대기, ISSUE-021). 확인: claim_task 로 묶음 6줄 읽음(못 읽음 0, 6줄 다 막힘), tests/test_claim_task.py·test_build_catalog_check.py 72개 통과, build_catalog --check 통과, check_privacy 확인. 안 본 것: 인식기 실측·앱 빌드(코드 안 고침)
 - 2027-01-02 17:53 T292 시작 (브랜치 task/T292-spoken-title) — 선생님이 대화에서 바로 만들라고 해 손으로 잡음(묶음 상태는 PR #386 에서 고침)
 - 2027-01-02 17:56 T292 PR 올림 — 말에서 책 찾기(SpokenTitle)·배운 말 저장(SpokenWords). 확인: 로컬 Kotlin 2.0.21 컴파일로 SpokenTitleTest·SpokenWordsTest·TitleMatcherTest 37개 통과(일부러 틀린 시험은 실패로 잡힘). 안 본 것: 실제 음성, Gradle :core:test 는 PR 자동 검사. 다음: T293
+- 2027-01-02 17:57 T293 시작 (브랜치 task/T293-voice-ask, T292 위에) — 손으로 잡음(PR #386 대기)

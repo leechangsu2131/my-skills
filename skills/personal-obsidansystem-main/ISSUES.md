@@ -18,6 +18,38 @@ _없음_
 
 ## 🟢 해결됨
 
+### ISSUE-015: 볼트 주간 점검 자동화 도구(`vault_weekly.py`) 추가 (2027-01-02, T312)
+- **상태**: 🟢 해결 (2027-01-02 검토·수정 후 PR #380 합침)
+- **내용**: 매주 일요일 밤 `daily/주간/YYYY-Www.md` 한 장을 만들어 임시 `git worktree` 에서 `origin/main` 에 올리는 `vault_weekly.py` 를 만들었다.
+  - 볼트 점검(깨진 링크·외톨이·Clippings 미반영·미연결 `knowledge/sources`·규칙 문서 옛 판 번호·`00_Inbox` 14일 초과)은 프로그램이 센다.
+  - 1~3번만 `util-notebooklm/nlm.py` 의 `gemini_ask` 로 정리하되, 보내기 전 비밀값 가림(`scrub_secrets`), 돌아온 날짜·노트 링크 검증, `민감: true` 일기 표시 승계·3번 후보 제외·90일 재노출 금지를 적용했다.
+  - `run --dry-run` 으로 진짜 볼트(2026-W53) 대조: 활성 388개, 외톨이 49개(코드 블록 안 링크 1건 제외 기준), 깨진 링크 5개(11곳), Clippings 미반영 2개, 미연결 source 6개(검토 수정 후), 옛 판 번호 2개, `00_Inbox` 2주 초과 2개.
+  - 볼트는 `obsidian-git` 설정(`autoPullOnBoot: true`, `pullBeforePush: true`, `autoSaveInterval: 10`, `syncMethod: merge`)으로 새 파일을 받는다.
+- **검토 수정(2027-01-02)**:
+  1. `LINK_SKIP_PREFIXES = ("daily/주간/",)` 추가 — 지난주 점검 장 링크가 다음 주 외톨이·미연결 source 수를 바꾸지 않게 함. 깨진 링크 백틱 감싸기(`_inline_code`) 안전화.
+  2. 미연결 `knowledge/sources` 를 `PKM_Rules/AGENTS.md` Lint 기준으로 변경(`concepts`/`connections`/`qa`/정본 노트에서 들어오는 링크만 인정, 실제 볼트 0→6개).
+  3. `publish_to_vault` 에 최대 3회 재시도(재fetch → `exists_remote` 확인 → reset → 재커밋·push), 예약 XML 에 `<RestartOnFailure>`(PT30M×3), `main()` 실패 시 로그 기록 후 종료 코드 1 반환. 상태(`state.json`·스냅샷)는 `pushed` 뒤에만 저장 확인.
+  4. `_run_quiet` 에 `GIT_TERMINAL_PROMPT=0`·`GCM_INTERACTIVE=never` 추가(`pythonw` 무창 실행 시 로그인 창 멈춤 방지).
+  5. 2주차 변화 있을 때 항목별 변경 먼저 + 마지막 `나머지(전체):` 한 줄 요약.
+  6. 안 쓰는 인자(`include_empty_target`), PyYAML 수동 폴백, `_keys_for` 제거 및 `git_first_added_dates` 4회→1회 통합(`-c core.quotepath=false` 로 한글 경로 수정).
+  7. 진짜 볼트 첫 실행에서 `Author identity unknown` 발견 → `git config` 에 `user.name`/`user.email` 이 없으면 커밋 명령에만 `-c user.name=vault-weekly -c user.email=vault-weekly@local` 부여(볼트 설정 불변).
+- **겪은 일**: `gemini_ask` 의 기본 대기 `model_timeout=180` 초는 첫 모델이 느릴 때 4개 모델 체인으로 길어져 60초로 줄였다(51초 완료). 코드 블록 제거를 정규식 대신 줄 단위 상태 기계로 처리해 옵시디언과 같게 맞췄다.
+- **시험**: `tests/test_vault_weekly.py` 검토 회귀 시험 8개 추가 포함 `tests/` 전체 통과(가짜 볼트).
+- **관련 파일**: `vault_weekly.py`, `tests/test_vault_weekly.py`, `SKILL.md`, `docs/intents/vault-weekly.md`, `docs/TASKS.md`
+- **종류**: 주간 점검
+→ 노하우: KNOWHOW.md §5~11
+
+### ISSUE-016: 볼트 전체 제미나이 노트북 올리기·검색 시험 (2027-01-02)
+- **상태**: 🟢 해결 (2027-01-02)
+- **증상/배경**: 볼트 전체 검색을 낱말 검색이 아닌 NotebookLM 에 맡기기 위해 `md_merger.py` 세 번(볼트 `--target 30`, `daily` `--target 8`, `knowledge` `--target 3`, `--flatten-output --inject-path-frontmatter`)으로 45개 묶음(1,080개 노트)을 만들고, `util-notebooklm` 의 `nb_upload.py`·`nb_ask.py` 로 올리기·시험·등록까지 마침.
+- **해결/조치**:
+  - 올리기 전 검사에서 1개 묶음(18개 노트 포함) 안에 비밀번호 꼴(`비밀번호:` 뒤 4자리 숫자 값)이 걸려 처음에는 44개 소스(1,062개 노트)를 올렸고, 이어서 그 1개 노트만 뺀 나머지 17개를 경로 표시 그대로 한 파일로 다시 묶어 재검사(검출 0건) 뒤 추가 업로드했다. 최종 45개 소스(1,079개 노트, 제외 1개), 공유 `제한됨`, `--check --expect-sources 45` 통과, `nlm.py nb add` 등록 완료.
+  - 일곱 물음 시험(제목 낱말 피한 회의 근거, 수업·학급 다른 말, 일기 전용, 이론+사례, 볼트에 없음, 추가 17개 묶음 전용) 결과: 맞음 6, 일부 1(재시험 포함, 인용 원문 대조 모두 일치).
+  - **겪은 일**: ① `md_merger.py` 의 일기 묶음 파일명이 대표 일기 날짜라서 NotebookLM 이 묶음 안의 다른 날짜 일기를 그 묶음 파일명으로 혼동함(`FILE_SEPARATOR` 는 들어 있음). ② `nb_upload.py` 응답 주소는 `notebook.google.com` 인데 `nlm.py nb add` 는 `https://notebooklm.google.com/` 접두어만 받음. ③ 분할된 큰 묶음은 `_merge_report.md` 에 같은 원본 목록이 파트 수만큼 반복 적혀 단순 합계(992)가 실제 고유 수(648)보다 크게 보임. ④ `md_merger.py` 가 매번 유사도로 다시 묶고 대표 파일명을 써서 SHA-256 매니페스트 없이는 바뀐 묶음만 갈아 끼우기 어렵다(제안만 남김, 도구는 그대로).
+- **관련 파일**: `SKILL.md`, `KNOWHOW.md`, `docs/plans/groups-next/README.md`
+- **종류**: 운영·검증
+→ 노하우: KNOWHOW.md (볼트 묶음 노트북 질의·주소 접두어·리포트 집계·비밀값 검사)
+
 ### ISSUE-010: 같은 이름 노트를 흡수할 때 원본을 삭제하는 문제 (2027-01-01)
 - **상태**: 🟢 해결 (2027-01-01)
 - **증상**: `00_Inbox/compound.md` 흡수 결과는 `absorbed`인데 대상 노트에 inbox 본문이 없고 원본이 삭제됨. 이름 같은 대상이 둘이어도 첫 항목으로 진행함.

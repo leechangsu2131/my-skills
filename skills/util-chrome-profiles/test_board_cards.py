@@ -1,4 +1,5 @@
 """현황판 카드·맡김표에 저장소 작업표 붙이기(ISSUE-046) — 매니저 창 없이 메서드만."""
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import subprocess
@@ -6,8 +7,28 @@ import pytest
 
 pytest.importorskip("PySide6")
 import chrome_profiles as cp  # noqa: E402
+import item_links as il  # noqa: E402
 import task_board as tb  # noqa: E402
 from test_task_board import board  # noqa: E402
+
+
+_CLOCK_CASES = [
+    datetime(2026, 12, 3, 12, 0),
+    datetime(2026, 12, 31, 23, 59),
+    datetime(2027, 1, 1, 0, 1),
+    datetime(2027, 1, 2, 10, 2),
+    datetime(2027, 1, 2, 12, 38),
+    datetime(2027, 1, 2, 23, 59),
+]
+
+
+def _freeze_item_links_now(monkeypatch, now: datetime):
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(il, "datetime", _FixedDatetime)
 
 
 def card(name, worker="", chat_title="", hwnd=0):
@@ -195,13 +216,16 @@ def test_check_pending_assign_waits_while_answering_and_stops_when_named(tmp_pat
     assert 5 not in fake.pending_assign   # 바꾼 이름이 3분 넘게 그대로 → 끝
 
 
-def test_note_chat_items_keeps_assigned_item(tmp_path, monkeypatch):
+@pytest.mark.parametrize("now", _CLOCK_CASES)
+def test_note_chat_items_keeps_assigned_item(tmp_path, monkeypatch, now):
+    _freeze_item_links_now(monkeypatch, now)
     monkeypatch.setattr(cp, "CHAT_ITEMS", tmp_path / "chat_items.json")
     monkeypatch.setattr(cp, "win_title", lambda hwnd: "다른 제목 - Claude - Chrome")
     url = "https://claude.ai/chat/y"
+    at = (now - timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
     fake = SimpleNamespace(
         windows={5: {"key": "Profile 9"}}, profiles={}, _dashboard_at=0.0,
-        chat_items={url: {"keys": ["기능 B"], "how": "맡기기", "at": "2026-12-03 12:00"}},
+        chat_items={url: {"keys": ["기능 B"], "how": "맡기기", "at": at}},
         replies={5: {"status": "끝남", "chat": {"messages": [{"who": "나", "text": "첨부 봐 줘"}]}}},
         cfg={"group_checklists": {"g": ["기능 B"]}}, group_of_key=lambda key: "g")
     fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)
@@ -222,11 +246,14 @@ def test_recent_chat_list_unread_and_dedupe():
     assert len(cp.recent_chat_list([(f"t{i}", f"https://claude.ai/chat/{i:08d}-0000-0000-0000-000000000000") for i in range(9)])) == 5
 
 
-def test_note_recent_chats_links_items_by_title(tmp_path, monkeypatch):
+@pytest.mark.parametrize("now", _CLOCK_CASES)
+def test_note_recent_chats_links_items_by_title(tmp_path, monkeypatch, now):
     """대화 이름 기준(ISSUE-049): 목록 제목에 맡김표 항목이 있으면 열어 보지 않은 대화도 맡김표에. 직접 읽은 기록은 안 덮음."""
+    _freeze_item_links_now(monkeypatch, now)
     monkeypatch.setattr(cp, "CHAT_ITEMS", tmp_path / "chat_items.json")
+    at = (now - timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
     fake = SimpleNamespace(recent_chats={}, _dashboard_at=9.0, profiles={"Profile 9": "168 (a@b)"},
-                           chat_items={B: {"keys": ["기능 A"], "how": "내 메시지", "at": "2026-12-03 12:00"}},
+                           chat_items={B: {"keys": ["기능 A"], "how": "내 메시지", "at": at}},
                            cfg={"group_checklists": {"g": ["math-3-2-5-perf = 수학 무게", "기능 A"]}},
                            group_of_key=lambda key: "g", sid=lambda key: key, work_chats_records={})
     fake.save_chat_items = lambda: cp.Manager.save_chat_items(fake)

@@ -20,6 +20,12 @@
         <!-- ⚙ 를 왼쪽으로 밀어 [고치며 읽기]를 고르면 켜진다. 켜지 않으면 아기 화면은 그대로다. -->
         <LinearLayout android:id="@+id/fix" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:visibility="gone">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <Button android:id="@+id/fixBack" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1"
+                    android:text="@string/fix_back" android:textSize="20sp" android:soundEffectsEnabled="false" />
+                <Button android:id="@+id/fixForward" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1"
+                    android:text="@string/fix_forward" android:textSize="20sp" android:soundEffectsEnabled="false" />
+            </LinearLayout>
             <Button android:id="@+id/fixTurn" android:layout_width="match_parent" android:layout_height="96dp"
                 android:text="@string/mark_turn" android:textSize="30sp" android:soundEffectsEnabled="false" />
             <Button android:id="@+id/fixNot" android:layout_width="match_parent" android:layout_height="64dp"

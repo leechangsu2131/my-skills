@@ -88,6 +88,15 @@
 - 2027-01-01 09:15 S8 (teacherlesson-assistant) 시작 (브랜치 fix/teacherlesson-assistant-test-date) — 교사 승인(01-01 "응"): main 자동 검사를 막는 날짜 시험에 날짜 고정 한 줄
 - 2027-01-01 09:17 S8 (teacherlesson-assistant) PR 올림 — 날짜 지나 실패하던 시험 2개: 시험의 오늘을 2026-12-28 로 고정(한 줄)·ISSUES 기록. 자동 검사 대상 1421 통과·5 건너뜀·3 xfail
 - 2027-01-01 09:19 S8 (personal-storybook-reader) PR 올림 — #340 에 main 합침(날짜 시험은 #355 로 고쳐짐), 낡은 수업 비서 백로그 줄 지움. 검토·합치기 대기
+- 2027-01-01 09:40 S8 (personal-daily-intake) 시작 (브랜치 task/S8-personal-daily-intake)
+- 2027-01-01 14:12 S8 (personal-daily-intake) 진행 — 기록이 새로 쓰여 새 폴더에 다시 받음. 코드 읽고 고칠 것 찾음(route 실패분이 다시 안 들어감, 제미나이 못 읽은 대화를 다시 안 읽음, 2027년 표의 Notion 표시) / 다음: 가짜 시험으로 재현하고 고침
+- 2027-01-01 14:19 S8 (personal-daily-intake) 진행 — ① route 에서 못 넣은 것을 route_todo 에 남겨 다시 넣기·볼트에 직접 쓸 때 보낸 곳 누락 고침(ISSUE-015, 시험 35 통과) / 다음: ② 제미나이 못 읽은 대화 다시 읽기 ③ 내보내기 날짜(UTC) ④ 2027년 Notion 표시
+- 2027-01-01 14:20 S8 (personal-daily-intake) 진행 — ② 제미나이 못 읽은 대화 다시 읽기(ISSUE-016, 시험 36 통과) / 다음: ③ 내보내기 날짜(UTC) ④ 2027년 Notion 표시 ⑤ 보낸 곳 작은 것·이슈 정리 → PR
+- 2027-01-01 14:20 S8 (personal-daily-intake) 진행 — ③ 내보내기 날짜 UTC 로 하루 앞서던 것(ISSUE-017, 시험 37 통과) / 다음: ④ 2027년 Notion 표시 ⑤ 보낸 곳 작은 것·이슈 정리 → PR
+- 2027-01-01 19:11 S8 (personal-daily-intake) 진행 — ④ 2027년 표·보낸 곳의 Notion 업무일지 표시와 notion 명령 옛말(ISSUE-018, 시험 39 통과) / 다음: ⑤ 보낸 곳 작은 것·이슈 정리 → PR
+- 2027-01-01 19:11 S8 (personal-daily-intake) 진행 — ⑤ 둘째 기록을 채울 때 첫 기록의 없음 줄이 지워지던 것(ISSUE-019, 시험 40 통과), main 합침 / 다음: 이슈 정리·선생님 할 일 줄 → PR
+- 2027-01-01 19:14 S8 (personal-daily-intake) 진행 — ⑥ 처음 실행 때 지난 대화 마지막 말까지 끌어오던 것(ISSUE-020, 시험 42 통과)·끝난 이슈(004·006·014) 정리 / 다음: 선생님 할 일 줄 → PR
+- 2027-01-01 19:15 S8 (personal-daily-intake) PR 올림 — #360: route 못 넣은 것 다시 넣기 등 6건(ISSUE-015~020)·이슈 정리. 가짜 시험 daily-intake 42·knowledge-inbox 88 통과, 실제 실행은 안 함. 검토·합치기 대기
 - 2027-01-02 00:12 S8 (personal-claim-check) 시작 (브랜치 task/S8-personal-claim-check)
 - 2027-01-02 05:11 S8 (personal-claim-check) 진행 — 다시 시작. 날짜가 지나면 실패하는 공개 보고서 시험을 찾음(오늘 1개, 3월이면 11개) / 다음: 시험의 오늘 고정, 이어서 코드 읽기
 - 2027-01-02 05:59 S8 (personal-claim-check) 진행 — ① 날짜가 지나면 실패하던 공개 보고서 시험 고침(ISSUE-010, 53 통과) / 다음: 회사 숫자·세기 도구 코드 확인

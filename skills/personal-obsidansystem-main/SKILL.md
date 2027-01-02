@@ -70,9 +70,26 @@ python apply_gemini_recommendations.py "<볼트 경로>" <추천.csv> --dry-run 
 
 # YAML 지시서로 배치 적용 (병합·새 노트 생성 포함)
 python pkm_batch_apply.py <spec.yaml> --dry-run
+
+# 이미 올린 볼트 노트북에 물을 때 (util-notebooklm 폴더에서)
+# 묶음 파일명이 아닌 실제 출처를 받으려면 물음 끝에 "묶음 파일 이름이 아니라 원래 노트 이름을 적어 달라"를 넣는다.
+python nlm.py nb open "옵시디언 볼트" --q "찾을 내용"
+# 자동 질의: python nb_ask.py --title "<노트북 이름>" --account-env UTIL_NOTEBOOKLM__ACCOUNT --question-file <물음.txt> --out <폴더>
+
+# 주간 점검 한 장 만들기 (daily/주간/YYYY-Www.md, 임시 worktree 로 발행)
+python vault_weekly.py run --dry-run              # 볼트·저장소 안 건드리고 데이터 폴더에만 저장
+python vault_weekly.py run                        # 직전 주(일요일이면 이번 주) 점검 → origin/main 발행
+python vault_weekly.py schedule --print           # 매주 일요일 21:40 예약 XML·명령 확인(등록 안 함)
 ```
 
-추천표 흡수는 원본 노트를 후보에서 빼고, 대상 이름이 여러 폴더에서 겹치면 멈춘다. YAML 배치 이동도 같은 이름의 대상 파일이 있으면 덮어쓰지 않고 `ERROR_DEST_EXISTS`로 멈춘다. 백업 복원은 `이름_YYYYMMDD_HHMMSS.md.bak` 형식만 고른다.
+추천표 흡수는 원본 노트를 후보에서 빼고, 대상 이름이 여러 폴더에서 겹치면 멈춘다. YAML 배치 이동도 같은 이름의 대상 파일이 있으면 덮어쓰지 않고 `ERROR_DEST_EXISTS`로 멈춘다. 백업 복원은 `이름_YYYYMMDD_HHMMSS.md.bak` 형식만 고른다. `vault_weekly.py`는 기존 노트를 고치거나 옮기거나 지우지 않으며, `민감: true` 일기를 재료로 읽으면 만든 장에도 `민감: true`를 단다(3번 옛 메모 후보에서는 제외, 나온 메모는 90일 동안 다시 꺼내지 않음). 전체 점검 목록과 지난주 스냅샷은 `data_dir()\weekly\`에만 둔다.
+
+## 볼트 노트북 올린 날
+선생님이 말씀하실 때만 다시 올린다(저절로 맞추지 않음, 교사 결정 2027-01-02). 올린 날 뒤에 쓴 노트는 노트북에 없으니, 노트북 답을 전할 때 올린 날을 함께 말한다. 올리면 아래에 한 줄 더하고 `nlm.py nb add` 의 설명에도 날짜를 고친다. 올리는 순서는 ISSUE-016.
+
+| 올린 날 | 소스 | 노트 | 뺀 것 |
+|---|---|---|---|
+| 2027-01-02 | 45 | 1,079 | `40_자료`·`reports`·`Clippings`, 비밀번호 꼴이 든 노트 1개 |
 
 ## 문서
 - [docs/파이프라인_사용법.md](docs/파이프라인_사용법.md) — 묶음 → NotebookLM → 파싱 → 반영 전체 흐름

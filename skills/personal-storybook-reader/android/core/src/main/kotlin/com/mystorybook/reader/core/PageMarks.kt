@@ -27,10 +27,10 @@ data class Fix(val marks: PageMarks, val kind: Kind, val atMs: Long) {
     enum class Kind { MOVED, ADDED, REMOVED }
 }
 
-/** 이 안에 있는 표시는 [넘김]을 누르면 지금 자리로 옮긴다. */
+/** 이 안에 있는 표시는 [넘어감]을 누르면 지금 자리로 옮긴다. */
 const val NEAR_MARK_MS = 3000L
 
-/** 읽어 주다 [tapMs] 에 [넘김]을 눌렀다. 가까운 표시가 있으면 옮기고 없으면 넣는다. 고친 것은 어른이 정한 것이다. */
+/** 읽어 주다 [tapMs] 에 [넘어감]을 눌렀다. 가까운 표시가 있으면 옮기고 없으면 넣는다. 고친 것은 어른이 정한 것이다. */
 fun PageMarks.turned(tapMs: Long): Fix {
     val at = (tapMs - PageMarks.TAP_LEAD_MS).coerceIn(0, durationMs)
     val near = times.filter { abs(it - at) <= NEAR_MARK_MS }.minByOrNull { abs(it - at) }

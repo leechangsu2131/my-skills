@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from collections import defaultdict
 from datetime import date, datetime, timedelta
@@ -45,11 +46,14 @@ except ImportError:  # pragma: no cover
 
 EXCLUDED_DIRS = {".git", ".obsidian", ".trash", "node_modules"}
 LINK_SKIP_DIRS = {"template", "reports"}
+LINK_SKIP_PREFIXES = ("daily/주간/",)
 LINK_SKIP_FILES = {"깨진링크 현황판.md"}
 ACTIVE_ROOTS = ("10_NOTE", "20_THINKING", "30_SYSTEM")
+SOURCE_CONNECT_PREFIXES = ("knowledge/concepts/", "knowledge/connections/", "knowledge/qa/")
 INBOX_STALE_DAYS = 14
 OLD_NOTE_MIN_AGE_DAYS = 14
 OLD_NOTE_COOLDOWN_DAYS = 90
+MAX_PUSH_ATTEMPTS = 3
 TASK_NAME = r"my-skills\볼트 주간 점검"
 SCHEDULE_TIME = "21:40"
 MAX_AUDIT_SHOW = 3
@@ -165,9 +169,11 @@ def week_dates(year: int, week: int) -> list[date]:
 
 
 def _run_quiet(cmd: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     return subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
+        env=env,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -252,54 +258,13 @@ def split_frontmatter(text: str) -> tuple[str, str]:
 
 
 def parse_frontmatter(fm_text: str) -> dict[str, Any]:
-    if not fm_text.strip():
+    if not fm_text.strip() or yaml is None:
         return {}
-    if yaml is not None:
-        try:
-            loaded = yaml.safe_load(fm_text)
-            if isinstance(loaded, dict):
-                return loaded
-        except Exception:
-            pass
-    data: dict[str, Any] = {}
-    lines = fm_text.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        m = re.match(r"^([^:#\s][^:]*?)\s*:\s*(.*)$", line)
-        if not m:
-            i += 1
-            continue
-        key = m.group(1).strip()
-        val = m.group(2).strip()
-        if val.startswith("[") and val.endswith("]"):
-            items = []
-            for part in re.findall(r'"([^"]*)"|\'([^\']*)\'|([^,]+)', val[1:-1]):
-                s = (part[0] or part[1] or part[2]).strip()
-                if s:
-                    items.append(s)
-            data[key] = items
-        elif val == "":
-            items = []
-            j = i + 1
-            while j < len(lines) and re.match(r"^\s+-\s+", lines[j]):
-                items.append(re.sub(r"^\s+-\s+", "", lines[j]).strip().strip("\"'"))
-                j += 1
-            if items:
-                data[key] = items
-                i = j - 1
-            else:
-                data[key] = ""
-        else:
-            cleaned = val.strip("\"'")
-            if cleaned.lower() == "true":
-                data[key] = True
-            elif cleaned.lower() == "false":
-                data[key] = False
-            else:
-                data[key] = cleaned
-        i += 1
-    return data
+    try:
+        loaded = yaml.safe_load(fm_text)
+        return loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        return {}
 
 
 def is_sensitive(fm: dict[str, Any]) -> bool:
@@ -360,7 +325,7 @@ def strip_code_and_comments(text: str) -> str:
     return "\n".join(out)
 
 
-def extract_wikilinks(text: str, *, include_empty_target: bool = True) -> list[str]:
+def extract_wikilinks(text: str) -> list[str]:
     """마크다운 본문/프론트매터에서 옵시디언 위키링크 대상만 뽑는다.
     표 안의 `\\|`, `#제목`, `|보이는 말`, NFC 정규화를 처리한다.
     `[[#제목]]` 처럼 자기 자신 안의 제목만 가리키는 링크는 깨진 링크가 아니다.
@@ -372,13 +337,9 @@ def extract_wikilinks(text: str, *, include_empty_target: bool = True) -> list[s
             raw = m.group(1)
             if is_table or r"\|" in raw:
                 raw = raw.replace(r"\|", "|")
-            target = raw.split("|", 1)[0]
-            target = target.split("#", 1)[0]
-            target = nfc(target.strip())
+            target = nfc(raw.split("|", 1)[0].split("#", 1)[0].strip())
             if target:
                 targets.append(target)
-            elif include_empty_target:
-                continue
     return targets
 
 
@@ -445,7 +406,7 @@ class VaultIndex:
 
         for rel in self.md_paths:
             top = rel.split("/", 1)[0]
-            if top in LINK_SKIP_DIRS:
+            if top in LINK_SKIP_DIRS or rel.startswith(LINK_SKIP_PREFIXES):
                 continue
             fm_text, body = split_frontmatter(self.md_raw[rel])
             cleaned_body = strip_code_and_comments(body)
@@ -518,14 +479,15 @@ class VaultIndex:
         return Path(rel).stem
 
 
-def git_first_added_dates(vault: Path, folder: str) -> dict[str, date]:
+def git_first_added_dates(vault: Path, folders: tuple[str, ...]) -> dict[str, date]:
     """폴더 안 파일이 git 에 처음 추가된 날짜를 한 번의 git log 로 읽는다."""
     out: dict[str, date] = {}
-    if not (vault / ".git").exists():
+    if not (vault / ".git").exists() or not folders:
         return out
     try:
         res = _run_quiet(
-            ["git", "-C", str(vault), "log", "--diff-filter=A", "--name-only", "--format=DATE:%aI", "--", folder],
+            ["git", "-c", "core.quotepath=false", "-C", str(vault),
+             "log", "--diff-filter=A", "--name-only", "--format=DATE:%aI", "--", *folders],
             timeout=20,
         )
     except (OSError, subprocess.SubprocessError):
@@ -544,7 +506,6 @@ def git_first_added_dates(vault: Path, folder: str) -> dict[str, date]:
                 cur_date = None
         elif cur_date is not None:
             rel = nfc(line.replace("\\", "/"))
-            # 가장 오래된(처음 추가된) 날짜를 유지
             if rel not in out or cur_date < out[rel]:
                 out[rel] = cur_date
     return out
@@ -604,7 +565,7 @@ def find_old_rule_refs(idx: VaultIndex) -> list[dict[str, Any]]:
     return findings
 
 
-def run_audit(idx: VaultIndex, today: date) -> dict[str, Any]:
+def run_audit(idx: VaultIndex, today: date, git_dates: dict[str, date] | None = None) -> dict[str, Any]:
     active = idx.active_notes()
     orphans = [r for r in active if not idx.incoming[r]]
 
@@ -618,31 +579,28 @@ def run_audit(idx: VaultIndex, today: date) -> dict[str, Any]:
 
     # Clippings 중 knowledge/sources/ 에서 참조되지 않은 파일
     source_texts = nfc("\n".join(idx.md_raw[r] for r in idx.md_paths if r.startswith("knowledge/sources/"))).lower()
-    clippings = sorted(r for r in idx.md_paths if r.startswith("Clippings/"))
-    un_ingested = []
-    for c in clippings:
-        stem = nfc(Path(c).stem).lower()
-        name = nfc(Path(c).name).lower()
-        if stem not in source_texts and name not in source_texts:
-            un_ingested.append(c)
+    un_ingested = [
+        c for c in sorted(r for r in idx.md_paths if r.startswith("Clippings/"))
+        if nfc(Path(c).stem).lower() not in source_texts and nfc(Path(c).name).lower() not in source_texts
+    ]
 
-    # knowledge/sources/ 중 어디에도 안 이어진 문서(index.md, log.md, 자기 자신, template/reports 제외)
-    k_meta = {"knowledge/index.md", "knowledge/log.md"}
-    disconnected_sources = []
-    for s in sorted(r for r in idx.md_paths if r.startswith("knowledge/sources/")):
-        peers = (idx.incoming[s] | idx.outgoing[s]) - k_meta - {s}
-        if not peers:
-            disconnected_sources.append(s)
+    # knowledge/sources/ 중 개념(concepts/connections/qa)이나 정본 노트(ACTIVE_ROOTS)에서 가리키지 않는 문서
+    # (PKM_Rules/AGENTS.md Lint: '개념에 연결되지 않은 source 문서' — index/log·동료 source·바깥쪽 링크는 연결로 치지 않음)
+    disconnected_sources = [
+        s for s in sorted(r for r in idx.md_paths if r.startswith("knowledge/sources/"))
+        if not any(
+            inc.startswith(SOURCE_CONNECT_PREFIXES) or inc.split("/", 1)[0] in ACTIVE_ROOTS
+            for inc in idx.incoming[s]
+        )
+    ]
 
     old_rule_refs = find_old_rule_refs(idx)
 
     # 00_Inbox 에 14일 초과 머문 노트
-    git_dates = git_first_added_dates(idx.vault, "00_Inbox")
+    dates_map = git_dates if git_dates is not None else git_first_added_dates(idx.vault, ("00_Inbox",))
     stale_inbox = []
     for rel in sorted(r for r in idx.md_paths if r.startswith("00_Inbox/")):
-        added = parse_note_date(idx.md_fm[rel]) or git_dates.get(rel)
-        if added is None:
-            added = date.fromtimestamp(idx.md_paths[rel].stat().st_mtime)
+        added = parse_note_date(idx.md_fm[rel]) or dates_map.get(rel) or date.fromtimestamp(idx.md_paths[rel].stat().st_mtime)
         age_days = (today - added).days
         if age_days > INBOX_STALE_DAYS:
             stale_inbox.append({"key": rel, "path": rel, "since": added.isoformat(), "days": age_days})
@@ -667,39 +625,19 @@ def run_audit(idx: VaultIndex, today: date) -> dict[str, Any]:
     }
 
 
-def _keys_for(audit: dict[str, Any], cat: str) -> set[str]:
-    if cat == "broken_links":
-        return {item["key"] for item in audit["broken_links"]}
-    if cat == "old_rule_refs":
-        return {item["key"] for item in audit["old_rule_refs"]}
-    if cat == "stale_inbox":
-        return {item["key"] for item in audit["stale_inbox"]}
-    return set(audit[cat])
-
-
 def diff_audits(current: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
-    cats = (
-        "broken_links",
-        "orphans",
-        "un_ingested_clippings",
-        "disconnected_sources",
-        "old_rule_refs",
-        "stale_inbox",
-    )
     if previous is None:
         return {"first_week": True, "new": {}, "resolved": {}}
+    cats = ("broken_links", "orphans", "un_ingested_clippings", "disconnected_sources", "old_rule_refs", "stale_inbox")
+    dict_cats = {"broken_links", "old_rule_refs", "stale_inbox"}
     new_map: dict[str, list[Any]] = {}
     resolved_map: dict[str, list[str]] = {}
     for cat in cats:
-        cur_keys = _keys_for(current, cat)
-        prev_keys = _keys_for(previous, cat)
+        cur_keys = {x["key"] for x in current[cat]} if cat in dict_cats else set(current[cat])
+        prev_keys = {x["key"] for x in previous[cat]} if cat in dict_cats else set(previous[cat])
         added = cur_keys - prev_keys
-        removed = prev_keys - cur_keys
-        if cat in ("broken_links", "old_rule_refs", "stale_inbox"):
-            new_map[cat] = [item for item in current[cat] if item["key"] in added]
-        else:
-            new_map[cat] = sorted(added)
-        resolved_map[cat] = sorted(removed)
+        new_map[cat] = [x for x in current[cat] if x["key"] in added] if cat in dict_cats else sorted(added)
+        resolved_map[cat] = sorted(prev_keys - cur_keys)
     return {"first_week": False, "new": new_map, "resolved": resolved_map}
 
 
@@ -774,25 +712,20 @@ def select_old_note_candidates(
     dailies: list[dict[str, Any]],
     shown_old_notes: dict[str, str],
     today: date,
+    git_dates: dict[str, date] | None = None,
 ) -> list[dict[str, Any]]:
     """민감 노트를 빼고, 90일 내 노출되지 않은 활성 노트 중 이번 주 일과 이어지는 것 → 오래 안 본 것 순으로 고른다."""
     daily_text = "\n".join(d["text"] for d in dailies)
     daily_keywords = _extract_keywords(daily_text)
     daily_links = set().union(*(d["links"] for d in dailies)) if dailies else set()
-    git_mod_dates = git_first_added_dates(idx.vault, "10_NOTE")
-    git_mod_dates.update(git_first_added_dates(idx.vault, "20_THINKING"))
-    git_mod_dates.update(git_first_added_dates(idx.vault, "30_SYSTEM"))
+    dates_map = git_dates if git_dates is not None else git_first_added_dates(idx.vault, ACTIVE_ROOTS)
 
     scored: list[tuple[int, date, str, dict[str, Any]]] = []
     for rel in idx.active_notes():
         fm = idx.md_fm[rel]
-        if is_sensitive(fm):
+        if is_sensitive(fm) or in_cooldown(rel, shown_old_notes, today):
             continue
-        if in_cooldown(rel, shown_old_notes, today):
-            continue
-        note_dt = parse_note_date(fm) or git_mod_dates.get(rel)
-        if note_dt is None:
-            note_dt = date.fromtimestamp(idx.md_paths[rel].stat().st_mtime)
+        note_dt = parse_note_date(fm) or dates_map.get(rel) or date.fromtimestamp(idx.md_paths[rel].stat().st_mtime)
         if (today - note_dt).days < OLD_NOTE_MIN_AGE_DAYS:
             continue
 
@@ -891,7 +824,7 @@ def extract_json_object(raw: str) -> dict[str, Any]:
 
 
 def _inline_links_valid(text: str, idx: VaultIndex, valid_week_dates: set[str]) -> bool:
-    for target in extract_wikilinks(text, include_empty_target=False):
+    for target in extract_wikilinks(text):
         if DATE_RE.match(target):
             if target not in valid_week_dates:
                 return False
@@ -999,46 +932,58 @@ def verify_ai_output(
 
 # ──────────────────────────── 한 장 만들기 ────────────────────────────
 
+def _inline_code(text: str) -> str:
+    """대상 문자열에 백틱이 있어도 인라인 코드 밖으로 새어 나오지 않게 감싼다."""
+    longest = max((len(m.group(0)) for m in re.finditer(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if (text.startswith("`") or text.endswith("`")) else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _counts_summary_line(counts: dict[str, int]) -> str:
+    return (
+        f"활성 {counts['active']} · 깨진 링크 {counts['broken_targets']} · 외톨이 {counts['orphans']}"
+        f" · Clippings 미반영 {counts['un_ingested_clippings']} · 미연결 source {counts['disconnected_sources']}"
+        f" · 옛 판 번호 {counts['old_rule_refs']} · 00_Inbox 2주 초과 {counts['stale_inbox']}"
+    )
+
+
 def _format_audit_lines(audit: dict[str, Any], diff: dict[str, Any]) -> list[str]:
     counts = audit["counts"]
     lines: list[str] = []
 
     if diff["first_week"]:
-        lines.append(
-            f"첫 점검(기준 기록): 활성 {counts['active']}개 · 깨진 링크 {counts['broken_targets']}개"
-            f" · 외톨이 {counts['orphans']}개 · Clippings 미반영 {counts['un_ingested_clippings']}개"
-            f" · 미연결 source {counts['disconnected_sources']}개 · 옛 판 번호 {counts['old_rule_refs']}개"
-            f" · 00_Inbox 2주 초과 {counts['stale_inbox']}개"
-        )
-        src_data = {
-            "broken_links": audit["broken_links"],
-            "orphans": audit["orphans"],
-            "un_ingested_clippings": audit["un_ingested_clippings"],
-            "disconnected_sources": audit["disconnected_sources"],
-            "old_rule_refs": audit["old_rule_refs"],
-            "stale_inbox": audit["stale_inbox"],
-        }
-        prefix = ""
+        lines.append(f"첫 점검(기준 기록): {_counts_summary_line(counts)}")
+        src_data = {k: audit[k] for k in (
+            "broken_links", "orphans", "un_ingested_clippings",
+            "disconnected_sources", "old_rule_refs", "stale_inbox",
+        )}
+        cat_labels = [
+            ("broken_links", "깨진 링크"),
+            ("orphans", "외톨이 노트"),
+            ("un_ingested_clippings", "위키 미반영 Clippings"),
+            ("disconnected_sources", "어디에도 안 이어진 knowledge/sources"),
+            ("old_rule_refs", "규칙 문서의 옛 판 번호"),
+            ("stale_inbox", "00_Inbox 2주 초과"),
+        ]
     else:
-        new_map = diff["new"]
-        total_new = sum(len(v) for v in new_map.values())
-        total_resolved = sum(len(v) for v in diff["resolved"].values())
+        src_data = diff["new"]
+        total_new = sum(len(v) for v in src_data.values())
+        resolved_total = sum(len(v) for v in diff["resolved"].values())
         if total_new == 0:
             line = f"지난주와 같음(외톨이 {counts['orphans']}개)"
-            if total_resolved > 0:
-                line += f" · 해결 {total_resolved}개"
+            if resolved_total > 0:
+                line += f" · 해결 {resolved_total}개"
             return [line]
-        src_data = new_map
-        prefix = "새로 "
+        cat_labels = [
+            ("broken_links", "새로 깨진 링크"),
+            ("orphans", "새로 외톨이 노트"),
+            ("un_ingested_clippings", "새로 위키 미반영 Clippings"),
+            ("disconnected_sources", "새로 미연결 knowledge/sources"),
+            ("old_rule_refs", "새로 생긴 옛 판 번호 참조"),
+            ("stale_inbox", "새로 2주 넘은 00_Inbox"),
+        ]
 
-    cat_labels = [
-        ("broken_links", f"{prefix}깨진 링크"),
-        ("orphans", f"{prefix}외톨이 노트"),
-        ("un_ingested_clippings", f"{prefix}위키 미반영 Clippings"),
-        ("disconnected_sources", f"{prefix}어디에도 안 이어진 knowledge/sources"),
-        ("old_rule_refs", "규칙 문서의 옛 판 번호"),
-        ("stale_inbox", "00_Inbox 2주 초과"),
-    ]
     num = 1
     for cat, title in cat_labels:
         items = src_data.get(cat) or []
@@ -1050,7 +995,8 @@ def _format_audit_lines(audit: dict[str, Any], diff: dict[str, Any]) -> list[str
         for it in shown:
             if cat == "broken_links":
                 src_note = Path(it["sources"][0]).stem
-                parts.append(f"`[[{it['target']}]]`({it['count']}곳, 예: [[{src_note}]])")
+                target_link = f"[[{it['target']}]]"
+                parts.append(f"{_inline_code(target_link)}({it['count']}곳, 예: [[{src_note}]])")
             elif cat == "old_rule_refs":
                 parts.append(it["label"])
             elif cat == "stale_inbox":
@@ -1061,12 +1007,12 @@ def _format_audit_lines(audit: dict[str, Any], diff: dict[str, Any]) -> list[str
         lines.append(f"{num}. {title} {len(items)}개 — " + ", ".join(parts) + tail)
         num += 1
 
-    if not diff["first_week"]:
-        resolved_total = sum(len(v) for v in diff["resolved"].values())
-        if resolved_total > 0:
-            lines.append(f"(지난주보다 해결됨 {resolved_total}개 · 전체 목록은 데이터 폴더)")
-    else:
+    if diff["first_week"]:
         lines.append("(전체 목록은 데이터 폴더)")
+    else:
+        resolved_total = sum(len(v) for v in diff["resolved"].values())
+        extra = f" · 해결 {resolved_total}" if resolved_total > 0 else ""
+        lines.append(f"나머지(전체): {_counts_summary_line(counts)}{extra} (전체 목록은 데이터 폴더)")
     return lines
 
 
@@ -1138,20 +1084,25 @@ def render_weekly_note(
 
 # ──────────────────────────── git worktree 로 올리기 ────────────────────────────
 
-def publish_to_vault(vault: Path, rel_path: str, content: str, commit_msg: str) -> str:
+def publish_to_vault(
+    vault: Path,
+    rel_path: str,
+    content: str,
+    commit_msg: str,
+    *,
+    max_attempts: int = MAX_PUSH_ATTEMPTS,
+    retry_wait: float = 2.0,
+) -> str:
     """볼트 작업 폴더를 건드리지 않고 임시 worktree 에서 새 파일 하나만 origin main 에 올린다.
-    이미 파일이 있으면 덮지 않고 건너뛴다.
+    이미 파일이 있으면 덮지 않고 건너뛴다. push 가 겹쳐 거절되면 다시 받아 최대 max_attempts 회 시도한다.
     """
-    local_file = vault / rel_path
-    if local_file.exists():
+    if (vault / rel_path).exists():
         return "exists_local"
 
     fetch = _run_quiet(["git", "-C", str(vault), "fetch", "origin", "main"], timeout=60)
     if fetch.returncode != 0:
         raise RuntimeError(f"볼트 fetch 실패: {fetch.stderr.strip() or fetch.stdout.strip()}")
-
-    check = _run_quiet(["git", "-C", str(vault), "cat-file", "-e", f"origin/main:{rel_path}"], timeout=15)
-    if check.returncode == 0:
+    if _run_quiet(["git", "-C", str(vault), "cat-file", "-e", f"origin/main:{rel_path}"], timeout=15).returncode == 0:
         return "exists_remote"
 
     wt_dir = Path(tempfile.mkdtemp(prefix="vault-weekly-"))
@@ -1160,24 +1111,41 @@ def publish_to_vault(vault: Path, rel_path: str, content: str, commit_msg: str) 
         if add_wt.returncode != 0:
             raise RuntimeError(f"worktree 생성 실패: {add_wt.stderr.strip() or add_wt.stdout.strip()}")
 
-        target = wt_dir / rel_path
-        if target.exists():
-            return "exists_remote"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        last_err = ""
+        for attempt in range(1, max(1, max_attempts) + 1):
+            if attempt > 1:
+                if retry_wait > 0:
+                    time.sleep(retry_wait)
+                refetch = _run_quiet(["git", "-C", str(vault), "fetch", "origin", "main"], timeout=60)
+                if refetch.returncode != 0:
+                    last_err = refetch.stderr.strip() or refetch.stdout.strip()
+                    continue
+                if _run_quiet(["git", "-C", str(vault), "cat-file", "-e", f"origin/main:{rel_path}"], timeout=15).returncode == 0:
+                    return "exists_remote"
+                reset = _run_quiet(["git", "-C", str(wt_dir), "reset", "--hard", "origin/main"], timeout=30)
+                if reset.returncode != 0:
+                    raise RuntimeError(f"worktree reset 실패: {reset.stderr.strip() or reset.stdout.strip()}")
+                _run_quiet(["git", "-C", str(wt_dir), "clean", "-fd"], timeout=15)
 
-        st_add = _run_quiet(["git", "-C", str(wt_dir), "add", "--", rel_path], timeout=30)
-        if st_add.returncode != 0:
-            raise RuntimeError(f"git add 실패: {st_add.stderr.strip() or st_add.stdout.strip()}")
+            target = wt_dir / rel_path
+            if target.exists():
+                return "exists_remote"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
 
-        st_commit = _run_quiet(["git", "-C", str(wt_dir), "commit", "-m", commit_msg], timeout=30)
-        if st_commit.returncode != 0:
-            raise RuntimeError(f"git commit 실패: {st_commit.stderr.strip() or st_commit.stdout.strip()}")
+            for step, cmd in (
+                ("git add", ["git", "-C", str(wt_dir), "add", "--", rel_path]),
+                ("git commit", ["git", "-C", str(wt_dir), "commit", "-m", commit_msg]),
+            ):
+                res = _run_quiet(cmd, timeout=30)
+                if res.returncode != 0:
+                    raise RuntimeError(f"{step} 실패: {res.stderr.strip() or res.stdout.strip()}")
 
-        st_push = _run_quiet(["git", "-C", str(wt_dir), "push", "origin", "HEAD:main"], timeout=60)
-        if st_push.returncode != 0:
-            raise RuntimeError(f"git push 실패: {st_push.stderr.strip() or st_push.stdout.strip()}")
-        return "pushed"
+            st_push = _run_quiet(["git", "-C", str(wt_dir), "push", "origin", "HEAD:main"], timeout=60)
+            if st_push.returncode == 0:
+                return "pushed"
+            last_err = st_push.stderr.strip() or st_push.stdout.strip()
+        raise RuntimeError(f"git push 실패({max_attempts}회 시도): {last_err}")
     finally:
         _run_quiet(["git", "-C", str(vault), "worktree", "remove", "--force", str(wt_dir)], timeout=30)
         shutil.rmtree(wt_dir, ignore_errors=True)
@@ -1233,14 +1201,15 @@ def run_weekly(
         return {"status": "exists_local", "week_id": week_id, "rel_path": rel_out}
 
     idx = VaultIndex(vault)
-    audit = run_audit(idx, today)
+    git_dates = git_first_added_dates(vault, (*ACTIVE_ROOTS, "00_Inbox"))
+    audit = run_audit(idx, today, git_dates=git_dates)
     prev = find_previous_snapshot(snap_dir, week_id)
     diff = diff_audits(audit, prev)
 
     dailies, any_sensitive = collect_week_dailies(idx, dates)
     state = load_state(state_path)
     shown_old_notes: dict[str, str] = state["shown_old_notes"]
-    candidates = select_old_note_candidates(idx, dailies, shown_old_notes, today)
+    candidates = select_old_note_candidates(idx, dailies, shown_old_notes, today, git_dates=git_dates)
 
     ai_result: dict[str, Any] | None = None
     ai_error: str | None = None
@@ -1361,6 +1330,10 @@ def build_schedule_xml(pythonw: Path, script_path: Path, run_time: str = SCHEDUL
     <Enabled>true</Enabled>
     <Hidden>true</Hidden>
     <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT30M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
   </Settings>
   <Actions Context="Author">
     <Exec>
@@ -1421,16 +1394,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "schedule":
         return schedule_task(print_only=args.print_only)
 
-    vault = resolve_vault_path(args.vault)
     today = date.fromisoformat(args.today) if args.today else date.today()
-    res = run_weekly(
-        vault=vault,
-        week=args.week,
-        today=today,
-        dry_run=args.dry_run,
-        no_ai=args.no_ai,
-        quiet=args.quiet,
-    )
+    try:
+        vault = resolve_vault_path(args.vault)
+        res = run_weekly(
+            vault=vault,
+            week=args.week,
+            today=today,
+            dry_run=args.dry_run,
+            no_ai=args.no_ai,
+            quiet=args.quiet,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log_line(f"주간 점검 실패: {exc}", weekly_data_dir() / "log.txt", quiet=True)
+        if not args.quiet and sys.stderr is not None:
+            print(f"실패: {exc}", file=sys.stderr)
+        return 1
     if not args.quiet and res.get("report_path"):
         print(f"보고서: {res['report_path']}")
         print(f"전체 목록: {res['full_path']}")

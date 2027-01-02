@@ -1,6 +1,6 @@
 # 볼트 주간 점검 — 의도 쪽지
 
-- 상태: 만드는 중 (선생님 승인 2027-01-02)
+- 상태: 운영 (선생님 승인 2027-01-02, 검토·합치기 2027-01-02)
 - 이어지는 것: T312 · `skills/personal-obsidansystem-main/vault_weekly.py`
 
 ## 1. 왜
@@ -38,4 +38,5 @@
 없음 (2027-01-02 승인 완료).
 
 ## 6. 다 만든 뒤 (만들지 않은 쪽이 적는다)
-(검토 작업자가 적을 칸)
+- 2027-01-02 검토(PR #380): `daily/주간/` 링크 제외(`LINK_SKIP_PREFIXES`), `knowledge/sources` 미연결을 `concepts`/`connections`/`qa`/정본 노트에서 들어오는 링크 기준으로 바로잡음(실제 볼트 0→6개), `git push` 3회 재시도 및 `RestartOnFailure`(PT30M×3)·실패 시 종료 코드 1·로그 기록, `_run_quiet` 에 `GIT_TERMINAL_PROMPT=0`·`GCM_INTERACTIVE=never`, `git log` 에 `-c core.quotepath=false`, 백틱 포함 깨진 링크 인라인 코드 안전 감싸기, 2주차 변경 후 나머지 한 줄 요약, 죽은 코드 정리(YAML 수동 폴백·안 쓰는 인자·중복 `git log` 호출).
+- 개인정보·볼트 제목 유출 없음 확인(diff·커밋 글 검사).

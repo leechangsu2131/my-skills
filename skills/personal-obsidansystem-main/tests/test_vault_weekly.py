@@ -86,9 +86,11 @@ def test_link_resolution_obsidian_cases(tmp_path: Path):
     # 7) Clippings & knowledge/sources
     _write(v / "Clippings" / "반영됨.md", "clip A\n")
     _write(v / "Clippings" / "미반영.md", "clip B\n")
-    _write(v / "knowledge" / "index.md", "[[sources/소스연결]] [[sources/소스고립]]\n")
+    _write(v / "knowledge" / "index.md", "[[sources/소스연결]] [[sources/소스동료만]] [[sources/소스고립]]\n")
     _write(v / "knowledge" / "log.md", "[[sources/소스고립]]\n")
-    _write(v / "knowledge" / "sources" / "소스연결.md", "원본: Clippings/반영됨.md\n연결: [[연결노트]]\n")
+    _write(v / "knowledge" / "concepts" / "개념노트.md", "[[sources/소스연결]]\n")
+    _write(v / "knowledge" / "sources" / "소스연결.md", "원본: Clippings/반영됨.md\n연결: [[소스동료만]]\n")
+    _write(v / "knowledge" / "sources" / "소스동료만.md", "바깥 링크: [[연결노트]]\n")
     _write(v / "knowledge" / "sources" / "소스고립.md", "외부 연결 없음\n")
     # 8) 00_Inbox 오래된 것 vs 최근 것
     old_inbox = _write(v / "00_Inbox" / "오래된인박스.md", "내용\n")
@@ -106,7 +108,10 @@ def test_link_resolution_obsidian_cases(tmp_path: Path):
     assert "10_NOTE/주제/알파노트.md" not in audit["orphans"]
     assert "10_NOTE/주제/가나다노트.md" not in audit["orphans"]
     assert audit["un_ingested_clippings"] == ["Clippings/미반영.md"]
-    assert audit["disconnected_sources"] == ["knowledge/sources/소스고립.md"]
+    assert audit["disconnected_sources"] == [
+        "knowledge/sources/소스고립.md",
+        "knowledge/sources/소스동료만.md",
+    ]
     assert [r["key"] for r in audit["old_rule_refs"]] == ["PKM_Rules/보조규칙.md"]
     assert [s["path"] for s in audit["stale_inbox"]] == ["00_Inbox/오래된인박스.md"]
 
@@ -386,9 +391,241 @@ def test_schedule_xml_sunday_start_when_available_pythonw(capsys):
     assert "<Sunday />" in xml
     assert "T21:40:00" in xml
     assert "<StartWhenAvailable>true</StartWhenAvailable>" in xml
+    assert "<RestartOnFailure>" in xml
+    assert "<Interval>PT30M</Interval>" in xml
+    assert "<Count>3</Count>" in xml
     assert "pythonw.exe" in xml
     assert "run --quiet" in xml
     assert vw.schedule_task(print_only=True) == 0
     out = capsys.readouterr().out
     assert r"my-skills\볼트 주간 점검" in out
     assert "wt-t308" not in out
+
+
+# ────────────────────────── 검토 회귀 시험 (1~5번) ──────────────────────────
+
+def test_weekly_note_does_not_pollute_next_week_counts(tmp_path: Path):
+    v = _make_base_vault(tmp_path / "vault", date(2027, 1, 3))
+    _write(v / "10_NOTE" / "주제" / "외톨이.md", "본문\n")
+    _write(v / "10_NOTE" / "주제" / "옛메모.md", "본문\n")
+    _write(v / "Clippings" / "클립미반영.md", "clip\n")
+    _write(v / "knowledge" / "sources" / "미연결소스.md", "source\n")
+    _write(v / "10_NOTE" / "주제" / "깨진링크노트.md", "[[정말없는대상]]\n")
+    _write(v / "daily" / "2026-12-28.md", "---\ntype: 일지\n---\n일기\n")
+
+    before = vw.run_audit(vw.VaultIndex(v), date(2026, 12, 27))
+
+    # 지난주 주간 점검 장이 외톨이·옛 메모·클리핑·미연결 source·깨진 링크를 모두 링크하고 있어도
+    _write(
+        v / "daily" / "주간" / "2026-W52.md",
+        "\n".join([
+            "---",
+            "type: 주간점검",
+            "---",
+            "- [[외톨이]] [[옛메모]] [[클립미반영]] [[미연결소스]] [[깨진링크노트]]",
+            "- `[[정말없는대상]]` `[[주간안의새깨진]]`",
+            f"- {vw._inline_code('[[백틱`포함깨진]]')}",
+        ]),
+    )
+
+    idx_after = vw.VaultIndex(v)
+    after = vw.run_audit(idx_after, date(2027, 1, 3))
+    dailies, _ = vw.collect_week_dailies(idx_after, vw.week_dates(2026, 53))
+
+    assert after["counts"] == before["counts"]
+    assert "10_NOTE/주제/외톨이.md" in after["orphans"]
+    assert "10_NOTE/주제/옛메모.md" in after["orphans"]
+    assert after["un_ingested_clippings"] == ["Clippings/클립미반영.md"]
+    assert after["disconnected_sources"] == ["knowledge/sources/미연결소스.md"]
+    assert [b["target"] for b in after["broken_links"]] == ["정말없는대상"]
+    assert [d["date"] for d in dailies] == ["2026-12-28"]
+    assert not any(r.startswith("daily/주간/") for r in idx_after.active_notes())
+
+    # 주간 점검 장의 깨진 링크 글(백틱 포함 포함)은 옵시디언 본문 파서 기준으로 링크로 잡히지 않아야 함
+    weekly_body = vw.strip_code_and_comments(idx_after.md_body["daily/주간/2026-W52.md"])
+    assert vw.extract_wikilinks(weekly_body) == ["외톨이", "옛메모", "클립미반영", "미연결소스", "깨진링크노트"]
+
+
+def test_source_connected_via_concept_or_active_incoming_only(tmp_path: Path):
+    v = _make_base_vault(tmp_path / "vault", date(2027, 1, 3))
+    _write(v / "10_NOTE" / "주제" / "정본.md", "[[sources/정본연결]]\n")
+    _write(v / "knowledge" / "concepts" / "개념.md", "[[sources/개념연결]]\n")
+    _write(v / "knowledge" / "sources" / "정본연결.md", "a\n")
+    _write(v / "knowledge" / "sources" / "개념연결.md", "b\n")
+    _write(v / "knowledge" / "sources" / "바깥만가리킴.md", "[[정본]] [[sources/동료만]]\n")
+    _write(v / "knowledge" / "sources" / "동료만.md", "[[sources/바깥만가리킴]]\n")
+
+    audit = vw.run_audit(vw.VaultIndex(v), date(2027, 1, 3))
+    assert audit["disconnected_sources"] == [
+        "knowledge/sources/동료만.md",
+        "knowledge/sources/바깥만가리킴.md",
+    ]
+
+
+def test_publish_retries_on_concurrent_push_and_respects_exists_remote(tmp_path: Path):
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+    vault = tmp_path / "vault"
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", str(origin), str(vault)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", str(origin), str(other)], check=True, capture_output=True)
+    for repo in (vault, other):
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+    _write(vault / "README.md", "init\n")
+    subprocess.run(["git", "-C", str(vault), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(vault), "commit", "-m", "init"], check=True)
+    subprocess.run(["git", "-C", str(vault), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(other), "pull", "origin", "main"], check=True, capture_output=True)
+
+    orig_run_quiet = vw._run_quiet
+    injected = {"done": False}
+
+    def run_with_race(cmd, cwd=None, timeout=60):
+        if "push" in cmd and not injected["done"]:
+            injected["done"] = True
+            _write(other / "concurrent.md", "other worker\n")
+            subprocess.run(["git", "-C", str(other), "add", "concurrent.md"], check=True)
+            subprocess.run(["git", "-C", str(other), "commit", "-m", "concurrent"], check=True)
+            subprocess.run(["git", "-C", str(other), "push", "origin", "main"], check=True, capture_output=True)
+        return orig_run_quiet(cmd, cwd=cwd, timeout=timeout)
+
+    orig_attr = vw._run_quiet
+    vw._run_quiet = run_with_race
+    try:
+        status = vw.publish_to_vault(vault, "daily/주간/2026-W52.md", "# w52\n", "weekly: W52", retry_wait=0)
+    finally:
+        vw._run_quiet = orig_attr
+    assert status == "pushed"
+    assert injected["done"] is True
+    show = subprocess.run(["git", "-C", str(origin), "show", "main:daily/주간/2026-W52.md"], check=True, capture_output=True, text=True, encoding="utf-8")
+    assert show.stdout == "# w52\n"
+    show_other = subprocess.run(["git", "-C", str(origin), "show", "main:concurrent.md"], check=True, capture_output=True, text=True, encoding="utf-8")
+    assert show_other.stdout == "other worker\n"
+
+    # 재시도 직전 다른 작업자가 같은 주간 파일을 먼저 올렸으면 exists_remote 로 끝내고 덮지 않음
+    injected2 = {"done": False}
+
+    def run_with_same_file_race(cmd, cwd=None, timeout=60):
+        if "push" in cmd and not injected2["done"]:
+            injected2["done"] = True
+            subprocess.run(["git", "-C", str(other), "pull", "origin", "main"], check=True, capture_output=True)
+            _write(other / "daily" / "주간" / "2026-W53.md", "# winner\n")
+            subprocess.run(["git", "-C", str(other), "add", "--", "daily/주간/2026-W53.md"], check=True)
+            subprocess.run(["git", "-C", str(other), "commit", "-m", "winner"], check=True)
+            subprocess.run(["git", "-C", str(other), "push", "origin", "main"], check=True, capture_output=True)
+        return orig_run_quiet(cmd, cwd=cwd, timeout=timeout)
+
+    vw._run_quiet = run_with_same_file_race
+    try:
+        status2 = vw.publish_to_vault(vault, "daily/주간/2026-W53.md", "# loser\n", "weekly: W53", retry_wait=0)
+    finally:
+        vw._run_quiet = orig_attr
+    assert status2 == "exists_remote"
+    show_win = subprocess.run(["git", "-C", str(origin), "show", "main:daily/주간/2026-W53.md"], check=True, capture_output=True, text=True, encoding="utf-8")
+    assert show_win.stdout == "# winner\n"
+
+
+def test_failed_publish_does_not_mutate_state_or_snapshot(tmp_path: Path):
+    v = _make_base_vault(tmp_path / "vault", date(2027, 1, 3))
+    old = _write(v / "10_NOTE" / "주제" / "옛노트.md", "내용\n")
+    _set_mtime_days_ago(old, date(2027, 1, 3), 100)
+    data_base = tmp_path / "data"
+
+    def fail_pub(*_args):
+        raise RuntimeError("네트워크 끊김")
+
+    with pytest.raises(RuntimeError, match="네트워크 끊김"):
+        vw.run_weekly(
+            vault=v,
+            week="2026-W53",
+            today=date(2027, 1, 3),
+            data_base=data_base,
+            ask_fn=lambda f, p, w: json.dumps({
+                "repeated": [],
+                "promotions": [],
+                "resurfaced": [{"note": "옛노트", "question": "다시 볼까요?"}],
+            }),
+            publish_fn=fail_pub,
+        )
+
+    assert not (data_base / "weekly" / "state.json").exists()
+    assert not (data_base / "weekly" / "snapshots" / "2026-W53.json").exists()
+
+
+def test_run_quiet_disables_git_prompts_and_hides_window(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["env"] = kwargs["env"]
+        captured["creationflags"] = kwargs["creationflags"]
+        captured["stdin"] = kwargs["stdin"]
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    vw._run_quiet(["git", "status"])
+    assert captured["env"]["GIT_TERMINAL_PROMPT"] == "0"
+    assert captured["env"]["GCM_INTERACTIVE"] == "never"
+    assert captured["stdin"] is subprocess.DEVNULL
+    assert captured["creationflags"] == vw.CREATE_NO_WINDOW
+
+
+def test_main_headless_pythonw_returns_nonzero_on_failure(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(vw, "weekly_data_dir", lambda base=None: tmp_path / "weekly")
+
+    def boom(**_kw):
+        raise RuntimeError("push 거절")
+
+    monkeypatch.setattr(vw, "run_weekly", boom)
+    rc = vw.main(["run", "--quiet", "--vault", str(tmp_path)])
+    assert rc == 1
+    log_text = (tmp_path / "weekly" / "log.txt").read_text(encoding="utf-8")
+    assert "push 거절" in log_text
+
+
+def test_git_first_added_dates_handles_korean_filename(tmp_path: Path):
+    v = tmp_path / "vault"
+    v.mkdir()
+    subprocess.run(["git", "init", str(v)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(v), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(v), "config", "user.name", "Test"], check=True)
+    _write(v / "00_Inbox" / "한글인박스메모.md", "내용\n")
+    subprocess.run(["git", "-C", str(v), "add", "--", "00_Inbox/한글인박스메모.md"], check=True)
+    env = {**os.environ, "GIT_AUTHOR_DATE": "2026-12-01T10:00:00+09:00", "GIT_COMMITTER_DATE": "2026-12-01T10:00:00+09:00"}
+    subprocess.run(["git", "-C", str(v), "commit", "-m", "add korean"], check=True, env=env)
+
+    got = vw.git_first_added_dates(v, ("00_Inbox",))
+    assert got.get("00_Inbox/한글인박스메모.md") == date(2026, 12, 1)
+
+
+def test_second_week_shows_changes_first_and_summary_line(tmp_path: Path):
+    v = _make_base_vault(tmp_path / "vault", date(2027, 1, 3))
+    data_base = tmp_path / "data"
+    _write(v / "10_NOTE" / "주제" / "기본노트.md", "[[옛깨진링크]]\n")
+    _write(v / "10_NOTE" / "주제" / "연결자.md", "[[기본노트]]\n")
+    pushed = []
+
+    def fake_pub(vault, rel_path, content, msg):
+        pushed.append(content)
+        return "pushed"
+
+    vw.run_weekly(
+        vault=v, week="2026-W52", today=date(2026, 12, 27), data_base=data_base,
+        ask_fn=lambda f, p, w: json.dumps({"repeated": [], "promotions": [], "resurfaced": []}),
+        publish_fn=fake_pub,
+    )
+    _write(v / "10_NOTE" / "주제" / "새외톨이.md", "[[새깨진링크]]\n")
+    _write(v / "Clippings" / "새클리핑.md", "clip\n")
+    vw.run_weekly(
+        vault=v, week="2026-W53", today=date(2027, 1, 3), data_base=data_base,
+        ask_fn=lambda f, p, w: json.dumps({"repeated": [], "promotions": [], "resurfaced": []}),
+        publish_fn=fake_pub,
+    )
+    w2 = pushed[1]
+    assert "1. 새로 깨진 링크 1개" in w2
+    assert "2. 새로 외톨이 노트 1개" in w2
+    assert "3. 새로 위키 미반영 Clippings 1개" in w2
+    assert "나머지(전체): 활성 3 · 깨진 링크 2 · 외톨이 2" in w2
+    assert w2.index("새로 깨진 링크") < w2.index("나머지(전체):")

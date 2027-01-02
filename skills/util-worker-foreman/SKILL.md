@@ -44,6 +44,9 @@ claude.ai 작업자들의 답은 길고 복잡하다. 이 스킬은 그것을 �
 - 작업자가 많아 답을 다 읽기 벅찰 때, 질문으로 끝난 작업자에게 답을 줘야 할 때, 끝난 작업자에게 다음 일을 줄 때.
 - 저장소 합치기·PR 검토는 **묶음 책임자로 돌 때만**(아래) 한다. 그 밖에는 → `docs/ORCHESTRATION.md`(Claude Code).
 
+## "마무리 안 된 것 보여 줘" · "맡긴 일 어디까지?"
+`python skills/util-worker-foreman/foreman.py where` 를 돌려 「다음 한마디」를 그대로 전한다. 묶음 이름을 말씀하셨으면 `where ○○`. 「모름」은 0 으로 바꿔 말하지 않는다.
+
 ## 묶음 책임자 — "○○ 묶음 끝까지 해 줘" (교사 결정 2026-12-28)
 이어진 일 여러 개를 총괄 없이 끝까지 끌고 간다. 규칙·쪽지 모양은 [docs/bundles/README.md](../../docs/bundles/README.md). **직접 만들지 않고 맡기고 본다.**
 1. 저장소 맨 위에서 `python skills/util-worker-foreman/foreman.py where ○○` 로 일 기준 현황을 본다. 잡을 수 있는지 확인할 때는 `python tools/claim_task.py --next --bundle ○○ --check --grade P --name <내 이름>` 과 `python tools/pr_queue.py` 를 쓴다. 쪽지가 없으면 한 창에 "○○ 묶음 계획 써 줘 — docs/bundles/README.md 대로" 하나만 보낸다.

@@ -107,6 +107,9 @@ def repo(tmp_path, monkeypatch):
     work(seed, "task/T403-live", "w403", ["T403 진행 — 하는 중"], ago(minutes=10))
     shas["closed"] = work(seed, "task/T404-no", "w404", ["T404 PR 올림 — 올림"], ago(days=3))
     work(seed, "fix/loose-end", "w500", ["고침 진행 — 반"], ago(days=2))
+    # 합친 PR 뒤에 일지 한 줄만 더 올린 가지(T272 가 이랬음) · 커밋 번호는 다르지만 닫은 뒤 새 커밋이 없는 가지
+    work(seed, "task/T405-after", "w405", ["T405 PR 올림 — 이미 합쳐짐"], ago(hours=20))
+    work(seed, "task/T406-old", "w406", ["T406 PR 올림 — 올림"], ago(days=4))
     for branch, who, subject in (
             ("task/T272-end", "w272", "merge: task/T272-end (PR #1)"),
             ("task/T303-cap", "claude-web-178", "merge: task/T303-cap (PR #2)"),
@@ -135,8 +138,13 @@ def repo(tmp_path, monkeypatch):
                          "head": {"ref": b, "sha": shas[n], "repo": {"full_name": "o/r"}}}
                         for n, (b, _) in open_prs.items()]
             if path.startswith("pulls?state=closed"):
-                return [{"number": 99, "merged_at": None,
-                         "head": {"ref": "task/T404-no", "sha": shas["closed"], "repo": {"full_name": "o/r"}}}]
+                full = {"full_name": "o/r"}
+                return [{"number": 99, "merged_at": None, "closed_at": ago(days=2),
+                         "head": {"ref": "task/T404-no", "sha": shas["closed"], "repo": full}},
+                        {"number": 98, "merged_at": ago(days=1), "closed_at": ago(days=1),
+                         "head": {"ref": "task/T405-after", "sha": "0" * 40, "repo": full}},
+                        {"number": 97, "merged_at": None, "closed_at": ago(days=3),
+                         "head": {"ref": "task/T406-old", "sha": "1" * 40, "repo": full}}]
             n = int(path.split("/")[1])
             if path.endswith("/files"):
                 return [{"filename": f"docs/worklog/w{n}.md", "additions": 1, "deletions": 0, "status": "modified"}]
@@ -280,3 +288,24 @@ def test_json_of_unfinished(repo, capsys):
     repo["api"].fail = True
     data = json.loads(where(capsys, "--json"))
     assert data["prs"] is None and data["errors"]
+
+
+def test_worklog_only_after_merged_pr_and_closed_pr_are_not_stalled(repo, capsys):
+    out = where(capsys)
+    part = section(out, "가지만 있고 PR 없이 멈춤")
+    assert "T405" not in part and "T406" not in part, part
+    closed = line(out, "닫은 PR 의 가지")
+    assert "task/T404-no" in closed and "task/T406-old" in closed and "T405" not in closed
+
+
+def test_unfinished_statuses_and_unknown_worker_words():
+    import unfinished
+    now = datetime.now(timezone.utc)
+    result = unfinished.build([], {}, {}, {}, [("T120", "w"), ("T89", "w")], {},
+                              {"T120": "P · 열림", "T89": "프로젝트 P1 — 남음"}, "", None, now)
+    assert all("총괄" in x["next"] for x in result["merged_not_done"])
+    pr = pr_queue.Pr(number=7, title="t", branch="task/T9-x", draft=False, head_sha="a", body="", files=[],
+                     authors=set(), mergeable=False, ci="success", ci_note="", head_time=now - timedelta(days=1),
+                     reviews=[], claims=[], trusted=True, teacher_flag=False)
+    item = unfinished.build([pr], {}, {}, {}, [], {}, {}, "", None, now)["prs"]["fix"][0]
+    assert item["next"] == "아무 창에 「PR #7 고쳐 줘」", item

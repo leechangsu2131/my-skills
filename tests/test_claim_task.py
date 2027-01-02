@@ -721,6 +721,10 @@ def test_bundle_first_line_counts_s8_outside_the_table(repos, monkeypatch, capsy
                             no_peer=False, bundle="그림책", rescue=False)
     ct.run_bundle(ns)
     assert "표 밖 S8 1개(멈춤 1)" in capsys.readouterr().out.splitlines()[0]
+    monkeypatch.setattr(ct, "branch_state", lambda b: {"branch": b, "hours": 5.0, "who": "w1", "kind": "PR 올림",
+                                                       "elsewhere": None, "last": "", "lines": []})
+    ct.run_bundle(ns)
+    assert "표 밖 S8 1개(「PR 올림」 기록 1)" in capsys.readouterr().out.splitlines()[0]
     ct.bundle_files.cache_clear()
 
 

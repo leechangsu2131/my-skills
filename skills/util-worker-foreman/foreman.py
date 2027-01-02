@@ -2,7 +2,7 @@
 중간 관리자(Codex·Antigravity)가 쓴 답 초안 가운데 **승인된 것만** 작업자 대화에 보낸다.
 
     python foreman.py brief [--group 투자]     그룹별 작업자 브리핑(열린 창·닫힌 계정 모두, --group 이면 그 그룹만) — 화면 + data_dir/briefs/
-    python foreman.py where [부르는 말] [--json] 묶음별 어디까지: 일·진행자·남은 까닭·다음 한마디(--json 은 결과 dict, 읽기 전용)
+    python foreman.py where [부르는 말] [--json] 그 묶음 어디까지. 부르는 말이 없으면 마무리 안 된 것만(PR·멈춘 가지·TASKS). 읽기 전용(git fetch 만)
     python foreman.py chat <작업자> [--last N]  한 작업자의 대화 글(최근 N개, 기본 6, 열린 창만)
     python foreman.py open <작업자> [--force]   닫힌 계정을 열고 마지막 대화로 옮김(읽으려고) — 사용량 대기 중이면 안 엶
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
@@ -1277,143 +1277,154 @@ def principles(skill_md: Path | None = None) -> str:
     return m.group(0).strip() if m else ""
 
 
-def where_manager_state() -> dict:
-    """매니저가 꺼졌으면 빈 상태로 계속한다 — 저장소 현황은 별도로 읽는다."""
+def where_manager_state(errors: list[str] | None = None) -> dict:
+    """매니저가 꺼졌으면 빈 상태로 계속한다 — 저장소 현황은 따로 읽는다."""
     try:
         return call("GET", "/api/state")
-    except ManagerOff:
+    except ManagerOff as exc:
+        if errors is not None:
+            errors.append(f"매니저: {exc}")
         return {}
 
 
 def cmd_where(args: list[str]) -> None:
-    """상태 계산과 표시를 분리한다. 바깥 자료는 이 함수에서 한 번씩 읽는다."""
-    import subprocess
-    from datetime import datetime
-    from goal_state import build_goal_state
-
+    """부르는 말이 있으면 그 묶음, 없으면 마무리 안 된 것만. 계산은 goal_state·unfinished, 여기서는 읽어 오기만."""
     root = Path(__file__).resolve().parents[2]
+    before = os.getcwd()
+    os.chdir(root)  # claim_task 의 git 은 지금 폴더에서 돈다 — 다른 폴더에서 불러도 같은 답이게
+    try:
+        _where(root, args)
+    finally:
+        os.chdir(before)
+
+
+def _where(root: Path, args: list[str]) -> None:
+    import subprocess
+    from goal_state import build_goal_state, render
+    import unfinished
+    ct, pq = unfinished.ct, unfinished.pr_queue
+    for seen in (ct.bundle_files, ct.remote_task_heads, ct.merged_numbers):
+        seen.cache_clear()
     wanted = " ".join(a for a in args if not a.startswith("--")).strip()
     as_json = "--json" in args
-    notes = []
-    for path in sorted((root / "docs/bundles").glob("*.md")):
-        if path.name == "README.md":
-            continue
-        body = path.read_text(encoding="utf-8")
-        found = re.search(r"(?m)^- 부르는 말:\s*(.+)$", body)
-        aliases = re.split(r"[,，、]", found.group(1)) if found else []
-        norm = lambda s: re.sub(r"[\s_-]+", "", s).casefold()
-        if not wanted or any(norm(wanted) == norm(n.strip()) for n in [path.stem, *aliases]):
-            notes.append((path, body))
-    if wanted and not notes:
-        result = {"errors": [f"묶음 '{wanted}': 쪽지를 못 찾음"]}
-        print(json.dumps(result, ensure_ascii=False) if as_json else f"묶음 '{wanted}': 모름 — 쪽지를 못 찾음\n다음 한마디: 묶음 이름을 확인해 주세요")
+
+    errors: list[str] = []
+    try:
+        res = subprocess.run(["git", "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        if res.returncode:
+            errors.append(f"git fetch(옛 자료일 수 있음): {res.stderr.strip()[:200]}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        errors.append(f"git fetch(옛 자료일 수 있음): {exc}")
+    manager_errors: list[str] = []
+    manager = {"cards": cards(where_manager_state(manager_errors))}
+    manager_error = "".join(manager_errors)
+
+    api = None
+    repo = pq.detect_repo(root)
+    if repo:
+        api = pq.GhApi(repo)  # REST — `gh pr list`(GraphQL)는 웹 작업자 자리에서 막힘
+    else:
+        errors.append("깃허브: origin 이 github.com 저장소가 아님")
+
+    if not wanted:
+        prs = closed = None
+        if api:
+            try:
+                prs = pq.load_open(api)
+                closed = {}
+                for item in api.list("pulls?state=closed"):
+                    head = item.get("head") or {}
+                    closed.setdefault(head.get("ref"), []).append(
+                        {"sha": head.get("sha"), "merged": bool(item.get("merged_at")),
+                         "at": pq.parse_time(item["closed_at"]).timestamp()})
+            except (pq.ApiError, OSError, ValueError, KeyError) as exc:
+                errors.append(f"깃허브: {str(exc)[:200]}")
+        result = unfinished.collect(prs, closed, manager, errors)
+        if manager_error:
+            result["manager_error"] = manager_error
+        if as_json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(unfinished.render(result) + (f"\n소진 시각: 모름 — {manager_error}" if manager_error else ""))
         return
 
-    errors = []
-    def read(cmd, timeout):
-        try:
-            res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-            if res.returncode:
-                errors.append(f"{' '.join(cmd[:2])}: 종료 {res.returncode}: {res.stderr.strip() or '오류 내용 없음'}")
-                return ""
-            return res.stdout
-        except (OSError, subprocess.SubprocessError) as exc:
-            errors.append(f"{' '.join(cmd[:2])}: {exc}")
-            return ""
+    norm = lambda s: re.sub(r"[\s_-]+", "", s).casefold()
+    notes = [(path, body) for path, body in ct.bundle_files().items()
+             if norm(wanted) in map(norm, [Path(path).stem, *ct.bundle_field(body, "부르는 말")])]
+    if not notes:
+        result = {"errors": [f"묶음 '{wanted}': 쪽지를 못 찾음", *errors]}
+        print(json.dumps(result, ensure_ascii=False) if as_json else
+              f"묶음 '{wanted}': 모름 — 쪽지를 못 찾음\n다음 한마디: 묶음 이름을 확인해 주세요")
+        return
 
-    refs_text = read(["git", "for-each-ref", "--format=%(refname:short)|%(committerdate:iso-strict)|%(authorname)", "refs/remotes/origin/task/"], 5)
-    refs = {}
-    for line in refs_text.splitlines():
-        branch, _, rest = line.partition("|")
-        stamp, _, author = rest.partition("|")
-        refs[branch.removeprefix("origin/")] = (stamp, author)
-    prs = []
-    pr_text = read(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,isDraft,author,updatedAt"], 8)
+    prs = None
+    if api:
+        try:
+            prs = [{"number": p["number"], "headRefName": p["head"]["ref"], "updatedAt": p.get("updated_at")}
+                   for p in api.list("pulls?state=open")]
+        except (pq.ApiError, OSError, ValueError, KeyError) as exc:
+            errors.append(f"깃허브: {str(exc)[:200]}")
+
+    refs, merged, history = {}, set(), ""
     try:
-        prs = json.loads(pr_text) if pr_text else []
-    except ValueError as exc:
-        errors.append(f"gh PR JSON: {exc}")
-    merged_text = read(["git", "branch", "--merged", "origin/main", "--remotes", "--format=%(refname:short)"], 5)
-    merged = {v.removeprefix("origin/") for v in merged_text.splitlines()}
-    try:
-        manager = call("GET", "/api/state")
-    except ManagerOff as exc:
-        manager = {}
-        errors.append(f"매니저: {exc}")
-    all_results = []
-    now = datetime.now()
-    import sys
-    sys.path.insert(0, str(root / "tools"))
-    import claim_task as ct
-    merged.update(ct.merged_numbers())
-    history = read(["git", "log", "--reverse", "--format=__WHEN__%cI", "-p", "origin/main", "--", "docs/bundles/"], 8)
-    bundle_dates = {}
-    commit_time = None
-    current_path = None
+        if ct.is_shallow():
+            raise ct.GitError("얕은 복제본이라 합친 기록을 못 봄(git fetch --unshallow origin)")
+        for line in ct.git("for-each-ref", "--format=%(refname)|%(committerdate:iso-strict)|%(authorname)",
+                           "refs/remotes/origin/task/").splitlines():
+            ref, stamp, author = line.split("|", 2)
+            refs[ref[len("refs/remotes/origin/"):]] = (stamp, author)
+        merged = {v[len("refs/remotes/origin/"):] for v in
+                  ct.git("branch", "-r", "--merged", "origin/main", "--format=%(refname)").splitlines()
+                  if v.startswith("refs/remotes/origin/task/")}
+        merged |= set(ct.merged_numbers())
+        history = ct.git("log", "--reverse", "--format=__WHEN__%cI", "-p", "origin/main", "--", "docs/bundles/")
+    except (ct.GitError, OSError) as exc:
+        errors.append(f"git: {exc}")
+
+    # 쪽지의 줄이 처음 생긴 날 — '며칠째'는 쪽지를 고친 날이 아니라 이날부터
+    added: dict[str, dict] = {}
+    when = current = None
     for line in history.splitlines():
         if line.startswith("__WHEN__"):
-            commit_time = line.removeprefix("__WHEN__")
-            current_path = None
+            when, current = line[len("__WHEN__"):], None
         elif line.startswith("diff --git a/docs/bundles/"):
-            current_path = line.split(" b/", 1)[-1]
-            bundle_dates.setdefault(current_path, {"updated": commit_time, "rows": {}})["updated"] = commit_time
-        elif line.startswith("+|") and commit_time and current_path in bundle_dates:
-            match = re.match(r"\+\|\s*(T\d+)\s*\|", line)
-            if match:
-                bundle_dates[current_path]["rows"].setdefault(match.group(1), commit_time)
+            current = line.split(" b/", 1)[-1]
+        elif current and when and (m := re.match(r"\+\|\s*(T\d+)\s*\|", line)):
+            added.setdefault(current, {}).setdefault(m.group(1), when)
+
+    results = []
+    now = datetime.now()
     for path, body in notes:
-        candidates = {}
-        rows, _ = ct.bundle_rows(body)
+        numbers = {row["no"] for row in ct.bundle_rows(body)[0]}
         skills = ct.bundle_field(body, "스킬")
-        for branch in refs:
-            task_match = bool(re.fullmatch(r"task/(T\d+)-.+", branch) and any(branch.startswith("task/" + row["no"] + "-") for row in rows))
-            s8_match = bool(re.fullmatch(r"task/S8-(.+)", branch) and any(branch[8:] == skill or branch[8:].startswith(skill + "-") for skill in skills))
-            if task_match or s8_match:
-                candidates[branch] = refs[branch]
-        for pr in prs:
-            branch = pr.get("headRefName")
-            if branch and (branch in candidates or branch in merged):
-                candidates.setdefault(branch, ("", ""))
-        for branch in merged:
-            if re.fullmatch(r"task/(T\d+)-.+", branch) and any(branch.startswith("task/" + row["no"] + "-") for row in rows):
-                candidates.setdefault(branch, ("", ""))
         branch_data, logs = [], {}
-        for branch, (stamp, author) in candidates.items():
-            branch_data.append({"name": branch, "at": stamp, "branch_owner": author})
-            try:
-                loglines = ct.worklog_lines("origin/" + branch) if branch not in merged else []
-                shaped = []
-                for who, line in loglines:
-                    m = re.search(r"(?:다음|next)\s*[:：]\s*(.+)$", line, re.I)
-                    shaped.append({"who": who, "kind": ct.log_kind(line), "next": m.group(1).strip() if m else "", "at": stamp, "text": line})
-                logs[branch] = {"who": shaped[-1]["who"] if shaped else None, "lines": shaped, "branch_owner": author}
-            except (OSError, subprocess.SubprocessError) as exc:
-                errors.append(f"일지 {branch}: {exc}")
-        date_info = bundle_dates.get(str(path.relative_to(root)).replace("\\", "/"), {})
-        all_results.append(build_goal_state(body, branch_data, prs, logs, {"cards": cards(manager)}, now,
-                                            merged, date_info.get("updated"), errors.copy(), date_info.get("rows", {})))
-    if as_json:
-        print(json.dumps(all_results if not wanted else all_results[0], ensure_ascii=False, indent=2))
-        return
-    for result in all_results:
-        table_rows = [r for r in result["rows"] if r["id"].startswith("T")]
-        active = sum(r["state"] in ("doing", "stopped", "review") for r in table_rows)
-        print(f"{result['name']}: {result['total']}개 중 끝 {result['done']} · 진행 중 {active} · 남음 {result['total'] - result['done'] - active}")
-        for row in result["rows"]:
-            if row["state"] == "done":
+        for branch, (stamp, author) in refs.items():
+            number = re.match(r"task/(T\d+)-", branch)
+            s8 = branch[len("task/S8-"):] if branch.startswith("task/S8-") else None
+            if not ((number and number.group(1) in numbers) or
+                    (s8 and any(s8 == k or s8.startswith(k + "-") for k in skills))):
                 continue
-            if row["state"] in ("doing", "stopped", "review"):
-                resume = f", {row['resume_at']} 풀림" if row.get("resume_at") else ""
-                pr_ref = next((e["ref"] for e in row["evidence"] if e["kind"] == "pr"), "")
-                pr_text = f" · PR {pr_ref}" if pr_ref else ""
-                prefix = "PR 검토 중" if row["state"] == "review" else "하는 중"
-                print(f"{prefix}: {row['name']} ({row['id']}) — {row['who'] or '작업자 모름'} · {row['state']}{resume}{pr_text}")
-            else:
-                age = f" · {row.get('days_unclaimed', 0)}일째" if row.get("days_unclaimed", 0) else ""
-                print(f"남음: {row['name']} ({row['id']}) — {row['note'] or row['state']}{age}")
-        for error in result["errors"]:
-            print(f"읽기 실패 — 모름: {error}")
-        print("다음 한마디: " + result["next_step"])
+            branch_data.append({"name": branch, "at": stamp, "branch_owner": author})
+            if branch in merged:
+                continue
+            try:
+                shaped = []
+                for who, text in ct.worklog_lines("origin/" + branch):
+                    found = re.search(r"(?:다음|next)\s*[:：]\s*(.+)$", text, re.I)
+                    shaped.append({"who": who, "kind": ct.log_kind(text), "next": found.group(1).strip() if found else "",
+                                   "at": stamp, "text": text})
+                logs[branch] = {"who": shaped[-1]["who"] if shaped else None, "lines": shaped, "branch_owner": author}
+            except (ct.GitError, OSError) as exc:
+                errors.append(f"일지 {branch}: {exc}")
+        state = build_goal_state(body, branch_data, prs, logs, manager, now, merged, None, errors.copy(),
+                                 added.get(path, {}))
+        state["manager_error"] = manager_error
+        results.append(state)
+    if as_json:
+        print(json.dumps(results[0], ensure_ascii=False, indent=2))
+        return
+    print("\n\n".join(render(r) for r in results))
 
 
 def cmd_brief(args: list[str]) -> None:

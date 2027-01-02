@@ -681,6 +681,24 @@ def find_bundles(word: str) -> list[str]:
     return [p for p, ns in names.items() if w in ns] or [p for p, ns in names.items() if w and any(w in n for n in ns)]
 
 
+def outside_s8(skills: set[str], limit: float) -> str:
+    """묶음 표 밖에서 그 스킬을 고치는 S8 가지 — 첫 줄이 '진행 중 0' 인데 하다 만 일이 있던 것(ISSUE-078)."""
+    counts: dict[str, int] = {}
+    seen: set[str] = set()
+    for skill in sorted(skills):
+        for branch in same_task_branches(ISSUE_TASK, skill):
+            if branch in seen or (branch.startswith("origin/") and is_merged(branch)):
+                continue
+            seen.add(branch)
+            state = branch_state(branch)
+            word = (("「PR 올림」 기록" if state["kind"] == "PR 올림" else state["kind"]) if state["kind"] in NO_TAKEOVER else
+                    "멈춤" if takeover_reason(state, limit) else "하는 중")
+            counts[word] = counts.get(word, 0) + 1
+    if not seen:
+        return ""
+    return f" · 표 밖 S8 {len(seen)}개(" + " · ".join(f"{k} {v}" for k, v in counts.items()) + ")"
+
+
 def run_bundle(a) -> int:
     found = find_bundles(a.bundle)
     if len(found) > 1:
@@ -711,7 +729,8 @@ def run_bundle(a) -> int:
         going = [r for r in left if evs[r["no"]]["action"] in ("mine", "busy", "ended", "takeover")]
         if attempt == 0:
             print(f"묶음 {Path(path).stem}: {len(rows)}개 중 끝 {len(rows) - len(left)} · 진행 중 {len(going)}"
-                  f" · 남음 {len(left) - len(going)}")
+                  f" · 남음 {len(left) - len(going)}"
+                  + outside_s8(set(bundle_field(bundle_files()[path], "스킬")), a.stale_hours))
             if not left:
                 print("✅ 모두 끝났어요 — 책임자가 마지막 결과를 확인하고 교사에게 알리세요.")
                 return 1

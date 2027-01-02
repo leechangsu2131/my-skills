@@ -15,3 +15,4 @@
 - 2027-01-01 21:13 T303 PR 올림 — main(T305·T307) 을 가지에 받아 ISSUES.md 충돌 해결(005·006 모두 유지). test_scenes 5.0.0 38 · 4.13.0 38 통과, 스킬 전체 214 통과·3 실패(앞의 같은 3개). PR 은 합치지 않음
 - 2027-01-02 09:07 그림책(교사 지시: 고치며 읽기 5초 앞뒤·넘어감) 합칠 준비 (브랜치 feature/storybook-fix-skip-5s) — core PageMarks·Skip 시험 25개 통과, 카탈로그 점검 통과, 앱 빌드는 PR 자동 검사에서 / 다음: PR·TEACHER_TODO 줄
 - 2027-01-02 09:08 그림책(교사 지시: 고치며 읽기 5초 앞뒤·넘어감) PR 올림 — #377, core PageMarks·Skip 시험 25개·카탈로그·개인정보 점검 통과, TEACHER_TODO 한 줄. 앱 빌드는 자동 검사, 노트9 에서는 안 봄
+- 2027-01-02 17:51 S8 (personal-youtube-desk) 이어받음 (브랜치 task/S8-personal-youtube-desk, 앞 — claude-web-173: 2027-01-02 15:38 S8 (personal-youtube-desk) 시작 (브랜치 task/S8-personal-youtube-des)

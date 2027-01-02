@@ -73,3 +73,6 @@
 - [ ] 🙋 교사 PC 의 Claude Code(총괄)에게 "그림책 0.5.2 설치해" — PR #320 이 합쳐진 뒤, 설치 파일을 새로 만들고(`assembleDebug`, references/app.md) `phone.py install` → 평소처럼 읽어 주다가 ⚙ 를 짧게 눌러 [넘김]을 누르면 "넘김을 …" 글이 뜨고, `phone.py log` 에 `넘김 고침:` 이 보이면 정상. 따로 시험할 것은 없음. (S8 그림책 리더 PR)
 - [ ] 🙋 교사 PC 의 Claude Code(총괄)에게 "그림책 0.6.0 설치해" — PR #340 이 합쳐진 뒤 설치 파일을 새로 만들고(`assembleDebug`, references/app.md) `phone.py install`(위 0.5.2 줄과 ⚙ 1초 줄 PR #325 는 이것으로 대신). 그 뒤 ⚙ 는 **왼쪽으로 밀어야** [고치며 읽기]·[어른 화면] 이 뜨고(12-29 결정), 표지를 찍으면 귀퉁이 점 네 개가 뜸. 따로 시험할 것은 없음 (PR #340)
 - [ ] 👀 쓰시다가 표지가 여전히 안 잘리거나 비뚤면 말씀만 하기 — 총괄이 `phone.py log` 를 보고, 찍은 원본을 PC 로 가져오기(`phone.py shots`) 전에는 여쭘 (PR #340)
+
+## 10. 투자 확인 (personal-claim-check)
+- [ ] 👀 PR #379 가 합쳐진 뒤: ① 책장 — `shelves.py build` → `shelves.py changed` 에 "뺄 것"이 나오면 NotebookLM 에서 그 소스를 빼고 `mark-uploaded` 에 함께 ② `open_reports.py get` 한 번(전에 지워진 "받음" 기록 채움) ③ 월마트 숫자를 이 도구로 뽑아 노트에 쓴 적 있으면 다시 뽑기(총매출로 바로잡음, 약 1% 차이)

@@ -1,13 +1,17 @@
 import base64
 import csv
+import io
 import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from datetime import date
 from unittest.mock import patch
 from pypdf.errors import PdfReadError
+
+import kb_reports
 
 from kb_reports import (
     _safe_url,
@@ -258,6 +262,59 @@ class KBReportHelpersTest(unittest.TestCase):
                 write_pdf_atomically(b"%PDF-invalid", target)
             self.assertFalse(target.exists())
             self.assertFalse(target.with_name(target.name + ".part").exists())
+
+
+class KBCommandTest(unittest.TestCase):
+    """받기 명령이 빠뜨린 것을 말해 주는지 (ISSUE-014)."""
+
+    def test_get_names_ids_that_are_not_in_the_period(self):
+        items = [{"documentid": "1", "제목": "a", "날짜": date.today().isoformat()}]
+        with tempfile.TemporaryDirectory() as folder, patch("kb_reports.app_data", return_value=Path(folder)), \
+                patch("kb_reports.read_reports", return_value=items), patch("kb_reports.get_pdfs", return_value=1), \
+                patch("sys.argv", ["kb_reports.py", "get", "--ids", "1,2"]), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(kb_reports.main(), 0)
+        self.assertIn("기간 안에 없는 문서 번호 1건: 2", out.getvalue())
+
+    def test_list_says_when_a_later_page_failed(self):
+        today = date.today().isoformat()
+
+        class Response:
+            def __init__(self, status, rows=()):
+                self.status, self.rows = status, list(rows)
+
+            def json(self):
+                return {"response": {"reportList": self.rows}}
+
+        class Request:
+            def post(self, url, data, **kwargs):
+                return Response(200, [{"documentid": str(i), "publicDate": today} for i in range(60)]) if data["pageNo"] == 1 else Response(503)
+
+        class Context:
+            request = Request()
+
+            def new_page(self):
+                return object()
+
+        class Browser:
+            def new_context(self, **kwargs):
+                return Context()
+
+            def close(self):
+                pass
+
+        class Manager:
+            def __enter__(self):
+                chromium = type("C", (), {"launch": staticmethod(lambda **kwargs: Browser())})
+                return type("P", (), {"chromium": chromium})()
+
+            def __exit__(self, *args):
+                return False
+
+        with patch("kb_reports._browser_state", return_value=(Manager(), Path("no-state.json"))), \
+                patch("kb_reports._open_report_list"), patch("kb_reports.time.sleep"), redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(len(kb_reports.read_reports(1)), 60)
+        self.assertIn("목록 2쪽", err.getvalue())
+        self.assertIn("HTTP 503", err.getvalue())
 
 
 if __name__ == "__main__":

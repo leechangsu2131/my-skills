@@ -15,6 +15,7 @@ import web_stop
 LOGIN_RE = re.compile(r"/(?:login|sign[-_]in|signin|auth)(?:/|$)", re.I)
 LIMIT_RE = re.compile(r"사용량 제한에 도달")
 STOP_WORDS = ("응답 중단", "응답 중지", "중지", "Stop", "stop")
+STREAMING_NAMES = ("현재 스트리밍 중인 메시지", "Streaming message")   # chrome_profiles.py 에서 옮겨 씀
 SETTLE_SECONDS = 60   # 멈춤 단추 없이 글이 이만큼 그대로여야 끝(ISSUE-288 — 조사 중에는 잠깐씩 멈춘다)
 PROJECT_RE = re.compile(
     r"(?:(?:https://)?claude\.ai/project/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?")
@@ -301,11 +302,15 @@ class Native:
             raise ClaudeWebError("노력 '최대' 선택을 다시 읽어 확인하지 못했습니다.")
         return label
 
-    def click_send(self, hwnd: int) -> float:
+    def click_send(self, hwnd: int, on_press) -> float:
         button = next((c for c in self.read_retry(hwnd, ("ButtonControl",)) if c.Name.strip() in ("보내기", "메시지 보내기", "Send", "Send message") and c.IsEnabled), None)
         if not button:
             raise ClaudeWebError("보내기 단추를 찾지 못했습니다. 질문은 칸에 남아 있습니다.")
-        return self.foreground_action(hwnd, lambda: button.GetInvokePattern().Invoke())
+        def press():
+            invoke = button.GetInvokePattern().Invoke
+            on_press()   # 누른 뒤 어디서 실패해도 '보냈을 수 있음'으로 남는다
+            invoke()
+        return self.foreground_action(hwnd, press)
 
     def status_lines(self, hwnd: int) -> list[str]:
         # 한도는 짧은 상태 알림에서만 찾는다. 본문·질문·답은 검사하지 않는다.
@@ -340,6 +345,7 @@ class Native:
             elif kind == "TextControl":
                 texts.append(name)
         articles = self.message_articles(hwnd)
+        busy = busy or getattr(self, "streaming", False)   # message_articles 가 채운다
         answer, screen_fallback = last_message_text(articles, texts)
         self.screen_fallback = screen_fallback
         return answer.strip(), links, busy or skipped
@@ -347,11 +353,18 @@ class Native:
     def message_articles(self, hwnd: int) -> list[tuple[str, list[str]]]:
         root = self.auto.ControlFromHandle(hwnd)
         found = []
+        self.streaming = False
         def walk(control, depth=0):
             if depth > 45:
                 return
             try:
                 name = control.Name or ""
+                if name in STREAMING_NAMES:
+                    try:
+                        if not control.IsOffscreen:   # 화면 밖은 안 침(chrome_profiles.read_messages 와 같게)
+                            self.streaming = True
+                    except Exception:
+                        self.streaming = True
                 if MESSAGE_ARTICLE_RE.fullmatch(name.strip()):
                     pieces = []
                     def collect(node, level=0):
@@ -450,8 +463,11 @@ def run_ask(profile: str, prompt: str, out: str, think: str | None = None, timeo
             raise ClaudeWebError(wrong_page)
         model = model or "읽지 못함"
         # 이 지점 뒤에는 재시도하지 않는다. 단추를 한 번만 누른다.
-        front_seconds += n.click_send(hwnd)
-        sent = True
+        def mark_sent():
+            nonlocal sent
+            sent = True
+
+        front_seconds += n.click_send(hwnd, mark_sent)
         if n.value(box).strip():
             raise ClaudeWebError("보내기 뒤 입력칸이 비지 않았습니다. 다시 보내지 말고 화면을 확인해 주세요.")
         url = n.page_url(hwnd)
@@ -528,6 +544,11 @@ def run_ask(profile: str, prompt: str, out: str, think: str | None = None, timeo
         web_stop.record_success("claude", prompt)
         completed = True
         return result
+    except Exception as exc:
+        if not sent or "다시 보내지" in str(exc):
+            raise
+        raise ClaudeWebError(
+            f"{exc} 질문이 갔을 수 있습니다. 다시 보내지 마세요. claude.ai 대화 목록에서 확인해 주세요.") from exc
     finally:
         front_seconds = max(front_seconds, 0.0)
         print(f"여는 동안 {launch_seconds:.2f}초 / 넣고 누르는 동안 {front_seconds:.2f}초 / 쓰시던 창으로 돌아옴: {'예' if returned_to_used else '아니오'}", flush=True)

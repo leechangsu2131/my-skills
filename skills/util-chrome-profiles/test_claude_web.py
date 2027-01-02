@@ -76,7 +76,8 @@ class FakeScreen:
     def read_retry(self, hwnd, kinds=None):
         return self.controls_before
 
-    def click_send(self, hwnd):
+    def click_send(self, hwnd, on_press=lambda: None):
+        on_press()
         self.sent += 1
         if self.login_after_send:
             self.login = True
@@ -116,6 +117,45 @@ class TimelineScreen(FakeScreen):
             if seconds is None or elapsed < seconds:
                 return text, [], busy
             elapsed -= seconds
+
+
+class Node:
+    def __init__(self, name="", kind="GroupControl", children=(), offscreen=False):
+        self.Name, self.ControlTypeName, self.IsOffscreen = name, kind, offscreen
+        self.children = list(children)
+
+    def GetChildren(self):
+        return self.children
+
+
+class StreamingScreen(FakeScreen):
+    """답 읽기는 진짜 Native 코드를 쓰고 화면 나무만 가짜. until 초 뒤 스트리밍 표시가 사라지고 글이 바뀐다."""
+
+    response = cw.Native.response
+    message_articles = cw.Native.message_articles
+
+    def __init__(self, name="현재 스트리밍 중인 메시지", *, offscreen=False, until=None):
+        super().__init__()
+        self.streaming_name, self.offscreen, self.until = name, offscreen, until
+        self.began = self.clock = None
+        self.auto = SimpleNamespace(ControlFromHandle=lambda hwnd: self.tree())
+
+    def done(self):
+        if self.until is None:
+            return False
+        self.began = self.clock.now if self.began is None else self.began
+        return self.clock.now - self.began >= self.until
+
+    def tree(self):
+        done = self.done()
+        text = Node("최종 보고" if done else "중간 글", "TextControl")
+        nodes = [Node("2개 메시지 중 2번째", children=[text])]
+        if self.streaming_name and not done:
+            nodes.append(Node(self.streaming_name, offscreen=self.offscreen))
+        return Node(children=nodes)
+
+    def read_retry(self, hwnd, kinds=None):
+        return []
 
 
 class ProjectScreen(FakeScreen):
@@ -289,7 +329,7 @@ class ClaudeWebTests(unittest.TestCase):
                 patch.object(cw.time, "sleep", clock.sleep), \
                 patch.object(cw.web_stop, "blocked", return_value=None), \
                 patch.object(cw.web_stop, "repeat_blocked", return_value=False), \
-                patch.object(cw.web_stop, "record_failed"), \
+                patch.object(cw.web_stop, "record_failed") as self.failed, \
                 patch.object(cw.web_stop, "record_success"), \
                 patch.object(cw.web_stop, "human_check", return_value=datetime(2027, 1, 3, 14, 24, tzinfo=ZoneInfo("Asia/Seoul"))), \
                 patch.object(cw.web_stop, "account_stop", return_value=datetime(2027, 1, 3, 14, 24, tzinfo=ZoneInfo("Asia/Seoul"))):
@@ -399,6 +439,78 @@ class ClaudeWebTests(unittest.TestCase):
         result, _ = self.run_fake(screen, project="깃허브")
         self.assertIn("프로젝트 주소", result)
         self.assertFalse(hasattr(screen, "launched_url"))
+
+    def assert_maybe_sent(self, result):
+        self.assertIn("다시 보내지 마세요", result)
+        self.failed.assert_called_once_with("claude", "두 줄\n질문입니다")
+
+    def test_error_returning_to_front_after_press_is_recorded(self):
+        screen = FakeScreen()
+        press = screen.click_send
+
+        def press_then_fail(hwnd, on_press=lambda: None):
+            press(hwnd, on_press)
+            raise cw.ClaudeWebError("앞 창으로 돌아오지 못했습니다.")
+
+        screen.click_send = press_then_fail
+        result, _ = self.run_fake(screen)
+        self.assertIn("앞 창으로 돌아오지 못했습니다", result)
+        self.assert_maybe_sent(result)
+        self.assertEqual(screen.sent, 1)
+
+    def test_any_error_after_press_is_recorded(self):
+        screen = FakeScreen()
+        value = screen.value
+
+        def gone_after_send(box):
+            if screen.sent:
+                raise RuntimeError("COMError")
+            return value(box)
+
+        screen.value = gone_after_send
+        result, _ = self.run_fake(screen)
+        self.assertIn("COMError", result)
+        self.assert_maybe_sent(result)
+
+    def test_error_before_press_is_not_recorded(self):
+        screen = FakeScreen()
+
+        def no_button(hwnd, on_press=lambda: None):
+            raise cw.ClaudeWebError("보내기 단추를 찾지 못했습니다. 질문은 칸에 남아 있습니다.")
+
+        screen.click_send = no_button
+        result, _ = self.run_fake(screen)
+        self.assertNotIn("다시 보내지 마세요", result)
+        self.failed.assert_not_called()
+
+    def test_click_send_marks_just_before_invoke(self):
+        order = []
+
+        def invoke():
+            order.append("누름")
+            raise RuntimeError("COMError")
+
+        button = SimpleNamespace(Name="메시지 보내기", IsEnabled=True,
+                                 GetInvokePattern=lambda: SimpleNamespace(Invoke=invoke))
+        native = SimpleNamespace(read_retry=lambda hwnd, kinds: [button],
+                                 foreground_action=lambda hwnd, action: action())
+        with self.assertRaises(RuntimeError):
+            cw.Native.click_send(native, 1, lambda: order.append("보냈을 수 있음"))
+        self.assertEqual(order, ["보냈을 수 있음", "누름"])
+
+    def test_streaming_article_counts_as_running(self):
+        for name in ("현재 스트리밍 중인 메시지", "Streaming message"):
+            screen = StreamingScreen(name)
+            self.assertTrue(screen.response(1, set(), "질문")[2])
+            screen.streaming_name = ""
+            self.assertFalse(screen.response(1, set(), "질문")[2])
+        self.assertFalse(StreamingScreen(offscreen=True).response(1, set(), "질문")[2])
+
+    def test_streaming_without_stop_button_is_not_the_end(self):
+        """멈춤 단추 없이 글이 100초 그대로여도 스트리밍 이름이 보이면 끝이 아니다."""
+        screen = StreamingScreen(until=100)
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
 
     def run_timeline(self, screen):
         clock = Clock()

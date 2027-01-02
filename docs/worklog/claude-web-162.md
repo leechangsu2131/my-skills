@@ -109,3 +109,4 @@
 - 2027-01-02 18:09 T314 시작 (브랜치 task/T314-claude-web-ask)
 - 2027-01-02 18:11 T314 진행 — 가짜 탭 시험 추가(고치기 전 실패 확인) / 다음: claude_web.py 고치기
 - 2027-01-02 18:11 T314 진행 — claude_web.py 고침, test_claude_web 43 통과 / 다음: SKILL·노하우·ISSUE-288·294, PR
+- 2027-01-02 18:11 T314 합칠 준비 — ISSUE-288 고침·294 닫음, test_claude_web 43 통과, build_catalog --check / 다음: PR, CI 초록 확인

@@ -2,6 +2,7 @@
 중간 관리자(Codex·Antigravity)가 쓴 답 초안 가운데 **승인된 것만** 작업자 대화에 보낸다.
 
     python foreman.py brief [--group 투자]     그룹별 작업자 브리핑(열린 창·닫힌 계정 모두, --group 이면 그 그룹만) — 화면 + data_dir/briefs/
+    python foreman.py where [부르는 말] [--json] 그 묶음 어디까지. 부르는 말이 없으면 마무리 안 된 것만(PR·멈춘 가지·TASKS). 읽기 전용(git fetch 만)
     python foreman.py chat <작업자> [--last N]  한 작업자의 대화 글(최근 N개, 기본 6, 열린 창만)
     python foreman.py open <작업자> [--force]   닫힌 계정을 열고 마지막 대화로 옮김(읽으려고) — 사용량 대기 중이면 안 엶
     python foreman.py plan [그룹]               그룹 작전판 보기(없으면 빈 틀 만듦) — 브리핑에 그룹마다 함께 나옴
@@ -1276,6 +1277,156 @@ def principles(skill_md: Path | None = None) -> str:
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
     m = re.search(r"(?ms)^## 작업반장 원칙.*?(?=^## )", text)
     return m.group(0).strip() if m else ""
+
+
+def where_manager_state(errors: list[str] | None = None) -> dict:
+    """매니저가 꺼졌으면 빈 상태로 계속한다 — 저장소 현황은 따로 읽는다."""
+    try:
+        return call("GET", "/api/state")
+    except ManagerOff as exc:
+        if errors is not None:
+            errors.append(f"매니저: {exc}")
+        return {}
+
+
+def cmd_where(args: list[str]) -> None:
+    """부르는 말이 있으면 그 묶음, 없으면 마무리 안 된 것만. 계산은 goal_state·unfinished, 여기서는 읽어 오기만."""
+    root = Path(__file__).resolve().parents[2]
+    before = os.getcwd()
+    os.chdir(root)  # claim_task 의 git 은 지금 폴더에서 돈다 — 다른 폴더에서 불러도 같은 답이게
+    try:
+        _where(root, args)
+    finally:
+        os.chdir(before)
+
+
+def _where(root: Path, args: list[str]) -> None:
+    import subprocess
+    from goal_state import build_goal_state, render
+    import unfinished
+    ct, pq = unfinished.ct, unfinished.pr_queue
+    for seen in (ct.bundle_files, ct.remote_task_heads, ct.merged_numbers):
+        seen.cache_clear()
+    wanted = " ".join(a for a in args if not a.startswith("--")).strip()
+    as_json = "--json" in args
+
+    errors: list[str] = []
+    try:
+        res = subprocess.run(["git", "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        if res.returncode:
+            errors.append(f"git fetch(옛 자료일 수 있음): {res.stderr.strip()[:200]}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        errors.append(f"git fetch(옛 자료일 수 있음): {exc}")
+    manager_errors: list[str] = []
+    manager = {"cards": cards(where_manager_state(manager_errors))}
+    manager_error = "".join(manager_errors)
+
+    api = None
+    repo = pq.detect_repo(root)
+    if repo:
+        api = pq.GhApi(repo)  # REST — `gh pr list`(GraphQL)는 웹 작업자 자리에서 막힘
+    else:
+        errors.append("깃허브: origin 이 github.com 저장소가 아님")
+
+    if not wanted:
+        prs = closed = None
+        if api:
+            try:
+                prs = pq.load_open(api)
+                closed = {}
+                for item in api.list("pulls?state=closed"):
+                    head = item.get("head") or {}
+                    closed.setdefault(head.get("ref"), []).append(
+                        {"sha": head.get("sha"), "merged": bool(item.get("merged_at")),
+                         "at": pq.parse_time(item["closed_at"]).timestamp()})
+            except (pq.ApiError, OSError, ValueError, KeyError) as exc:
+                errors.append(f"깃허브: {str(exc)[:200]}")
+        result = unfinished.collect(prs, closed, manager, errors)
+        if manager_error:
+            result["manager_error"] = manager_error
+        if as_json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(unfinished.render(result) + (f"\n소진 시각: 모름 — {manager_error}" if manager_error else ""))
+        return
+
+    norm = lambda s: re.sub(r"[\s_-]+", "", s).casefold()
+    notes = [(path, body) for path, body in ct.bundle_files().items()
+             if norm(wanted) in map(norm, [Path(path).stem, *ct.bundle_field(body, "부르는 말")])]
+    if not notes:
+        result = {"errors": [f"묶음 '{wanted}': 쪽지를 못 찾음", *errors]}
+        print(json.dumps(result, ensure_ascii=False) if as_json else
+              f"묶음 '{wanted}': 모름 — 쪽지를 못 찾음\n다음 한마디: 묶음 이름을 확인해 주세요")
+        return
+
+    prs = None
+    if api:
+        try:
+            prs = [{"number": p["number"], "headRefName": p["head"]["ref"], "updatedAt": p.get("updated_at")}
+                   for p in api.list("pulls?state=open")]
+        except (pq.ApiError, OSError, ValueError, KeyError) as exc:
+            errors.append(f"깃허브: {str(exc)[:200]}")
+
+    refs, merged, history = {}, set(), ""
+    try:
+        if ct.is_shallow():
+            raise ct.GitError("얕은 복제본이라 합친 기록을 못 봄(git fetch --unshallow origin)")
+        for line in ct.git("for-each-ref", "--format=%(refname)|%(committerdate:iso-strict)|%(authorname)",
+                           "refs/remotes/origin/task/").splitlines():
+            ref, stamp, author = line.split("|", 2)
+            refs[ref[len("refs/remotes/origin/"):]] = (stamp, author)
+        merged = {v[len("refs/remotes/origin/"):] for v in
+                  ct.git("branch", "-r", "--merged", "origin/main", "--format=%(refname)").splitlines()
+                  if v.startswith("refs/remotes/origin/task/")}
+        merged |= set(ct.merged_numbers())
+        history = ct.git("log", "--reverse", "--format=__WHEN__%cI", "-p", "origin/main", "--", "docs/bundles/")
+    except (ct.GitError, OSError) as exc:
+        errors.append(f"git: {exc}")
+
+    # 쪽지의 줄이 처음 생긴 날 — '며칠째'는 쪽지를 고친 날이 아니라 이날부터
+    added: dict[str, dict] = {}
+    when = current = None
+    for line in history.splitlines():
+        if line.startswith("__WHEN__"):
+            when, current = line[len("__WHEN__"):], None
+        elif line.startswith("diff --git a/docs/bundles/"):
+            current = line.split(" b/", 1)[-1]
+        elif current and when and (m := re.match(r"\+\|\s*(T\d+)\s*\|", line)):
+            added.setdefault(current, {}).setdefault(m.group(1), when)
+
+    results = []
+    now = datetime.now()
+    for path, body in notes:
+        numbers = {row["no"] for row in ct.bundle_rows(body)[0]}
+        skills = ct.bundle_field(body, "스킬")
+        branch_data, logs = [], {}
+        for branch, (stamp, author) in refs.items():
+            number = re.match(r"task/(T\d+)-", branch)
+            s8 = branch[len("task/S8-"):] if branch.startswith("task/S8-") else None
+            if not ((number and number.group(1) in numbers) or
+                    (s8 and any(s8 == k or s8.startswith(k + "-") for k in skills))):
+                continue
+            branch_data.append({"name": branch, "at": stamp, "branch_owner": author})
+            if branch in merged:
+                continue
+            try:
+                shaped = []
+                for who, text in ct.worklog_lines("origin/" + branch):
+                    found = re.search(r"(?:다음|next)\s*[:：]\s*(.+)$", text, re.I)
+                    shaped.append({"who": who, "kind": ct.log_kind(text), "next": found.group(1).strip() if found else "",
+                                   "at": stamp, "text": text})
+                logs[branch] = {"who": shaped[-1]["who"] if shaped else None, "lines": shaped, "branch_owner": author}
+            except (ct.GitError, OSError) as exc:
+                errors.append(f"일지 {branch}: {exc}")
+        state = build_goal_state(body, branch_data, prs, logs, manager, now, merged, None, errors.copy(),
+                                 added.get(path, {}))
+        state["manager_error"] = manager_error
+        results.append(state)
+    if as_json:
+        print(json.dumps(results[0], ensure_ascii=False, indent=2))
+        return
+    print("\n\n".join(render(r) for r in results))
 
 
 def cmd_brief(args: list[str]) -> None:
@@ -3229,7 +3380,7 @@ def main(argv: list[str]) -> None:
         except (AttributeError, ValueError):
             pass
     load_env()
-    commands = {"brief": cmd_brief, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send, "done": cmd_done,
+    commands = {"brief": cmd_brief, "where": cmd_where, "chat": cmd_chat, "open": cmd_open, "plan": cmd_plan, "drafts": cmd_drafts, "send": cmd_send, "done": cmd_done,
                 "next": cmd_next, "after": cmd_after,
                 "look": cmd_look, "report": cmd_report, "knowhow": cmd_knowhow, "note": cmd_note, "inbox": cmd_inbox,
                 "questions": cmd_questions, "judge": cmd_judge, "skills": cmd_skills, "wait": cmd_wait,

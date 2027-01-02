@@ -192,6 +192,17 @@ def owner_is_me(branch: str, name: str) -> bool:
     return any(claimed_branch(line) == short for line in log.splitlines())
 
 
+def branch_holder(lines: list[tuple[str, str]]) -> str:
+    """그 브랜치의 지금 주인: 마지막으로 잡은(시작·이어받음) 사람 → 마지막 일지를 쓴 사람."""
+    claims = [who for who, line in lines if log_kind(line) in ("시작", "이어받음")]
+    return claims[-1] if claims else lines[-1][0] if lines else ""
+
+
+def confirmed_spent(lines: list[tuple[str, str]], rescue: str | None) -> bool:
+    """`--rescue <이름>` 이 이 브랜치의 지금 주인인가 — 먼저 온 창이 이어받았으면 주인이 바뀌어 다시 못 가져감."""
+    return bool(rescue) and branch_holder(lines).casefold() == rescue.casefold()
+
+
 def claimed_branch(line: str) -> str:
     """`시작`·`이어받음` 줄이 잡았다고 적은 브랜치 이름(첫 '(브랜치 …'), 아니면 ''."""
     if log_kind(line) not in ("시작", "이어받음"):
@@ -282,7 +293,8 @@ def takeover_reason(state: dict, limit: float = STALE_HOURS) -> str | None:
     return None
 
 
-def evaluate(number: str, skill: str | None, name: str | None, limit: float, for_next: bool = False) -> dict:
+def evaluate(number: str, skill: str | None, name: str | None, limit: float, for_next: bool = False,
+             rescue: str | None = None) -> dict:
     """잡을 수 있는지 본다(아무것도 바꾸지 않음). action: blocked · busy · mine · ended · takeover · free.
     for_next: --next 로 고를 때 — 내가 끝낸 일은 'ended'(건너뜀). 번호를 직접 적으면 이어서 할 수 있게 'mine'."""
     why = blocked_reason(task_status(number))
@@ -302,12 +314,14 @@ def evaluate(number: str, skill: str | None, name: str | None, limit: float, for
     if not others:
         return {"action": "free"}
     states = [branch_state(b) for b in others]
-    busy = [s for s in states if not takeover_reason(s, limit)]
+    # --rescue <이름>: 그 작업자가 주인인 브랜치만 시간과 관계없이(PR 올림·막힘은 그대로 안 넘김)
+    limits = {s["branch"]: 0 if confirmed_spent(s.get("lines", []), rescue) else limit for s in states}
+    busy = [s for s in states if not takeover_reason(s, limits[s["branch"]])]
     if busy:
         return {"action": "busy", "states": busy}
     # 모두 멈춤 — 가장 최근에 손댄 브랜치를 이어받는다(나머지는 오케스트레이터가 정리)
     pick = min(states, key=lambda s: s["hours"])
-    return {"action": "takeover", "state": pick, "why": takeover_reason(pick, limit)}
+    return {"action": "takeover", "state": pick, "why": takeover_reason(pick, limits[pick["branch"]])}
 
 
 def append_log(name: str, line: str) -> str:
@@ -594,8 +608,14 @@ def rescue_pr(a, prs: list) -> int | None:
             continue
         last = max([pr.head_time] + [r.time for r in pr.reviews])
         hours = (now - last).total_seconds() / 3600
-        if hours < a.stale_hours and not getattr(a, "rescue", False):
-            continue
+        rescue = getattr(a, "rescue", None)   # None: 안 씀 · "": 이름 없음 · 이름: 소진을 확인한 작업자
+        held = branch_state("origin/" + pr.branch)
+        if not confirmed_spent(held["lines"], rescue):
+            quit_ = rescue == "" and held["kind"] == "그만둠"
+            # 이어받은 지 얼마 안 된 브랜치는 PR 의 시각·검토가 옛것이어도 하는 중
+            taken = held["hours"] < a.stale_hours and any(log_kind(x) == "이어받음" for _, x in held["lines"])
+            if not quit_ and (hours < a.stale_hours or taken):
+                continue
         todo = info if state == "changes" else "main 과 충돌" if pr.mergeable is False else f"CI 실패({pr.ci_note})"
         why = f"PR #{pr.number} 에 고칠 것이 달린 채 {hours:.0f}시간 멈춤"
         if a.check:
@@ -604,7 +624,7 @@ def rescue_pr(a, prs: list) -> int | None:
         if git("status", "--porcelain"):
             print("❌ 이 작업 폴더에 커밋 안 한 변경이 있어요. 정리한 뒤 다시 잡으세요(남의 변경이 섞이지 않게).")
             return 2
-        if take_over(number, None, a.name, branch_state("origin/" + pr.branch), why) == 0:
+        if take_over(number, None, a.name, held, why) == 0:
             print(f"   고칠 것: {todo} (전체 글은 PR #{pr.number} 댓글). 같은 브랜치에 푸시하면 다시 검토받아요.")
             return 0
     return None
@@ -647,8 +667,19 @@ def merged_numbers() -> frozenset[str]:
     return frozenset(re.findall(r"\btask/(T\d{1,3})-", log))
 
 
-def row_done(row: dict) -> bool:
-    return "완료" in row["status"] or row["no"] in merged_numbers()
+def row_done(row: dict, merged: set[str] | frozenset[str] | None = None) -> bool:
+    """묶음 줄 완료 판정. 넘긴 합친 번호 스냅샷이 있으면 순수 판정으로 쓴다."""
+    return "완료" in row["status"] or row["no"] in (merged if merged is not None else merged_numbers())
+
+
+def bundle_pr_matches(branch: str, bundle_path: str, numbers: set[str], extra: set[int], skills: set[str], files: list[dict]) -> bool:
+    """묶음 T 번호·쪽지·지정 PR·스킬이 정확히 맞는 S8 가지의 PR 만 고른다."""
+    task = re.match(r"task/(T\d+)-", branch)
+    s8 = re.fullmatch(r"task/S8-(.+)", branch)
+    s8_match = bool(s8 and any(s8.group(1) == skill or s8.group(1).startswith(skill + "-") for skill in skills))
+    return (any(f["filename"] == bundle_path for f in files) or
+            bool(task and task.group(1) in numbers) or
+            bool(s8_match))
 
 
 def active_bundle_skills() -> set[str]:
@@ -668,6 +699,24 @@ def find_bundles(word: str) -> list[str]:
              for path, text in bundle_files().items()}
     w = key(word)
     return [p for p, ns in names.items() if w in ns] or [p for p, ns in names.items() if w and any(w in n for n in ns)]
+
+
+def outside_s8(skills: set[str], limit: float) -> str:
+    """묶음 표 밖에서 그 스킬을 고치는 S8 가지 — 첫 줄이 '진행 중 0' 인데 하다 만 일이 있던 것(ISSUE-078)."""
+    counts: dict[str, int] = {}
+    seen: set[str] = set()
+    for skill in sorted(skills):
+        for branch in same_task_branches(ISSUE_TASK, skill):
+            if branch in seen or (branch.startswith("origin/") and is_merged(branch)):
+                continue
+            seen.add(branch)
+            state = branch_state(branch)
+            word = (("「PR 올림」 기록" if state["kind"] == "PR 올림" else state["kind"]) if state["kind"] in NO_TAKEOVER else
+                    "멈춤" if takeover_reason(state, limit) else "하는 중")
+            counts[word] = counts.get(word, 0) + 1
+    if not seen:
+        return ""
+    return f" · 표 밖 S8 {len(seen)}개(" + " · ".join(f"{k} {v}" for k, v in counts.items()) + ")"
 
 
 def run_bundle(a) -> int:
@@ -696,11 +745,13 @@ def run_bundle(a) -> int:
     extra = {int(n) for v in bundle_field(bundle_files()[path], "열린 PR") for n in re.findall(r"\d+", v)}
     for attempt in range(3):
         left = [r for r in rows if not row_done(r)]
-        evs = {r["no"]: evaluate(r["no"], None, a.name, a.stale_hours, for_next=True) for r in left}
+        rescue = getattr(a, "rescue", None)
+        evs = {r["no"]: evaluate(r["no"], None, a.name, a.stale_hours, for_next=True, rescue=rescue) for r in left}
         going = [r for r in left if evs[r["no"]]["action"] in ("mine", "busy", "ended", "takeover")]
         if attempt == 0:
             print(f"묶음 {Path(path).stem}: {len(rows)}개 중 끝 {len(rows) - len(left)} · 진행 중 {len(going)}"
-                  f" · 남음 {len(left) - len(going)}")
+                  f" · 남음 {len(left) - len(going)}"
+                  + outside_s8(set(bundle_field(bundle_files()[path], "스킬")), a.stale_hours))
             if not left:
                 print("✅ 모두 끝났어요 — 책임자가 마지막 결과를 확인하고 교사에게 알리세요.")
                 return 1
@@ -708,12 +759,26 @@ def run_bundle(a) -> int:
         if r is not None:
             return r
         if attempt == 0:
+            skills = set(bundle_field(bundle_files()[path], "스킬"))
             def ours(p) -> bool:
-                m = re.match(r"task/(T\d+)-", p.branch)
-                return p.number in extra or any(f["filename"] == path for f in p.files) or bool(m and m.group(1) in numbers)
+                return p.number in extra or bundle_pr_matches(p.branch, path, numbers, extra, skills, p.files)
             r = peer_step(a, only=ours)
             if r is not None:
                 return r
+        # 묶음 스킬 S8 이 이미 있으면 표의 새 일을 주기 전에 같은 일을 이어 간다.
+        skills = set(bundle_field(bundle_files()[path], "스킬"))
+        s8_plans = [(skill, evaluate(ISSUE_TASK, skill, a.name, a.stale_hours, for_next=True, rescue=rescue))
+                    for skill in sorted(skills)]
+        for skill, ev in s8_plans:
+            if ev["action"] == "mine":
+                print(f"✅ {ISSUE_TASK} ({skill}) 는 이미 {a.name} 가 잡은 일이에요(이어서 하세요): {', '.join(ev['branches'])}")
+                return 0
+        pick_s8 = next(((skill, ev) for skill, ev in s8_plans if ev["action"] == "takeover"), None)
+        if pick_s8:
+            skill, ev = pick_s8
+            result = _pick(a, [((ISSUE_TASK, skill), ev)], ("takeover",))
+            if result is not None:
+                return result
         waits, plans = [], []
         for x in left:
             ev = evs[x["no"]]
@@ -809,8 +874,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skills", action="store_true", help="S8 후보 스킬 순위만 보기")
     ap.add_argument("--not-skill", nargs="+", default=[], metavar="스킬", help="--next 가 고르는 S8 에서 뺄 스킬(다른 사람이 고치는 중일 때)")
     ap.add_argument("--bundle", metavar="부르는 말", help="--next 를 그 묶음(docs/bundles/) 안에서만")
-    ap.add_argument("--rescue", action="store_true",
-                    help="--bundle 과 함께: 고칠 것이 달린 남의 PR 을 기다리지 않고 바로 이어받음(쓴 사람이 소진된 것을 책임자가 알 때)")
+    ap.add_argument("--rescue", nargs="?", const="", metavar="작업자",
+                    help="--bundle 과 함께. 이름을 주면(소진 확인) 그 작업자의 가지·고칠 것 달린 PR 만 시간과 관계없이 이어받음. "
+                         "이름이 없으면 「그만둠」만 바로, 나머지는 2시간 규칙. 하는 중인 일은 안 건드림")
     ap.add_argument("--no-peer", action="store_true", help="--next 에서 PR 검토·합치기 단계를 건너뜀")
     a = ap.parse_args(argv)
     try:  # tools/·docs/ 에서 돌려도 pathspec(skills/*, docs/worklog/)이 맞게 저장소 맨 위로(검토 2026-11-28)

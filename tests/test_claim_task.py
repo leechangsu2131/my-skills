@@ -646,6 +646,67 @@ def test_rescue_flag_does_not_take_work_that_is_going_on(repos):
     assert "T202" in r.stdout and "이어받" not in r.stdout, r.stdout
 
 
+def third_window(repos, tmp_path):
+    c = tmp_path / "c"
+    g(tmp_path, "clone", "-q", str(repos["origin"]), str(c))
+    return c
+
+
+def test_rescue_with_name_takes_only_that_workers_branch_once(repos, tmp_path):
+    put_bundle(repos)
+    assert "T201 를 잡았어요" in bundle(repos["a"], "w1").stdout
+    assert "T202 를 잡았어요" in bundle(repos["a2"], "w3").stdout
+    r = bundle(repos["b"], "w2", "--rescue", "--check")               # 이름 없이는 하는 중인 가지를 안 가져감
+    assert "이어받" not in r.stdout, r.stdout
+    r = bundle(repos["b"], "w2", "--rescue", "w1")
+    assert r.returncode == 0 and "T201 를 이어받았어요" in r.stdout, r.stdout + r.stderr
+    c = third_window(repos, tmp_path)
+    for more in (("--rescue", "w1"), ("--rescue",)):                  # 뒤에 온 창은 w2 가 하는 중인 것을 못 가져감
+        r = bundle(c, "w4", "--check", *more)
+        assert "이어받" not in r.stdout, r.stdout + r.stderr
+
+
+def test_rescue_with_name_works_the_same_for_s8(repos, tmp_path):
+    only_pc_left = BUNDLE.replace("R · 열림", "완료")
+    put_bundle(repos, only_pc_left)
+    r = claim(repos["a"], "S8", "cover", "--skill", "personal-storybook-reader", "--name", "w1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    for more in (("--rescue",), ("--rescue", "w3")):
+        r = bundle(repos["b"], "w2", "--check", *more)
+        assert "이어받" not in r.stdout, r.stdout + r.stderr
+    r = bundle(repos["b"], "w2", "--rescue", "w1")
+    assert r.returncode == 0 and "를 이어받았어요" in r.stdout, r.stdout + r.stderr
+    r = bundle(third_window(repos, tmp_path), "w4", "--rescue", "w1", "--check")
+    assert "이어받" not in r.stdout, r.stdout + r.stderr
+
+
+def test_nameless_rescue_takes_a_pr_at_once_only_when_its_writer_quit(repos, peer, monkeypatch, capsys):
+    state, call, now = peer
+    for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.setenv(k, ENV[k])
+    put_bundle(repos)
+    assert bundle(repos["a"], "w1").returncode == 0
+    log = repos["a"] / "docs" / "worklog" / "w1.md"
+    log.write_text(log.read_text(encoding="utf-8") + "- 2027-01-02 10:00 T201 그만둠 — 다음: 시험\n", encoding="utf-8")
+    g(repos["a"], "add", str(log))
+    g(repos["a"], "commit", "-q", "-m", "quit")
+    g(repos["a"], "push", "-q")
+    monkeypatch.chdir(repos["b"])
+    g(repos["b"], "fetch", "-q", "origin")
+    red = _fake_pr(7, ["w1"], False, now)
+    red.branch = "task/T201-work"
+    red.reviews = [pq.Review("rev", "고칠 것", "시험 셋을 더해 주세요", now - timedelta(minutes=10))]
+    state["prs"] = [red]
+    for f in (ct.bundle_files, ct.merged_numbers, ct.remote_task_heads):
+        f.cache_clear()
+    ns = argparse.Namespace(name="w2", grade="R", stale_hours=2.0, check=True, desc=None, no_peer=False,
+                            bundle="그림책", rescue="")
+    assert ct.run_bundle(ns) == 0
+    assert "PR #7 이어받아 고치기" in capsys.readouterr().out
+    ct.remote_task_heads.cache_clear()
+    ct.bundle_files.cache_clear()
+
+
 def test_bundle_tasks_never_come_from_plain_next_and_unknown_bundle_asks_for_a_plan(repos):
     put_bundle(repos)
     assert "T98" in claim(repos["b"], "--next", "--check", "--no-peer", "--name", "w").stdout
@@ -673,6 +734,61 @@ def test_skill_in_a_running_bundle_is_left_out_of_s8(repos, monkeypatch):
     ct.bundle_files.cache_clear()
 
 
+def test_bundle_pr_matches_exact_s8_skill_boundary():
+    skills = {"personal-storybook-reader"}
+    args = ("docs/bundles/storybook.md", {"T201"}, set(), skills, [])
+    assert ct.bundle_pr_matches("task/S8-personal-storybook-reader-cover-gear-keyboard", *args)
+    assert not ct.bundle_pr_matches("task/S8-personal-storybook-readerv2", *args)
+    assert not ct.bundle_pr_matches("task/S8-other-personal-storybook-reader", *args)
+
+
+def test_bundle_s8_waits_two_hours_even_with_rescue(repos, monkeypatch, capsys):
+    put_bundle(repos)
+    monkeypatch.chdir(repos["a"])
+    ct.bundle_files.cache_clear()
+    seen_limits, picked = [], []
+    monkeypatch.setattr(ct, "peer_step", lambda *a, **k: None)
+    monkeypatch.setattr(ct, "_pick", lambda a, picks, kinds: picked.append((picks, kinds)) or None)
+
+    def evaluate(number, skill, name, limit, for_next=False, rescue=None):
+        if number == "S8":
+            seen_limits.append(limit)
+            return {"action": "takeover" if limit == 0 else "busy", "branches": ["origin/task/S8-personal-storybook-reader-old"]}
+        return {"action": "blocked", "why": "시험에서 막음"}
+
+    monkeypatch.setattr(ct, "evaluate", evaluate)
+    ns = argparse.Namespace(name="w2", grade="R", stale_hours=2.0, check=True, desc=None,
+                            no_peer=False, bundle="그림책", rescue=None)
+    assert ct.run_bundle(ns) == 1
+    assert seen_limits == [2.0] and all(kinds != ("takeover",) for _, kinds in picked)
+    ns.rescue = ""
+    assert ct.run_bundle(ns) == 1
+    assert seen_limits == [2.0, 2.0]  # 소진 안 된 남의 S8 까지 넘어가지 않게
+    assert all(kinds != ("takeover",) for _, kinds in picked)
+    ct.bundle_files.cache_clear()
+
+
+def test_bundle_first_line_counts_s8_outside_the_table(repos, monkeypatch, capsys):
+    put_bundle(repos)
+    monkeypatch.chdir(repos["a"])
+    ct.bundle_files.cache_clear()
+    monkeypatch.setattr(ct, "same_task_branches",
+                        lambda number, skill: ["origin/task/S8-personal-storybook-reader"] if number == "S8" else [])
+    monkeypatch.setattr(ct, "is_merged", lambda b: False)
+    monkeypatch.setattr(ct, "branch_state", lambda b: {"branch": b, "hours": 5.0, "who": "w1", "kind": "진행",
+                                                       "elsewhere": None, "last": "", "lines": []})
+    monkeypatch.setattr(ct, "peer_step", lambda *a, **k: 0)
+    ns = argparse.Namespace(name="w2", grade="R", stale_hours=2.0, check=True, desc=None,
+                            no_peer=False, bundle="그림책", rescue=False)
+    ct.run_bundle(ns)
+    assert "표 밖 S8 1개(멈춤 1)" in capsys.readouterr().out.splitlines()[0]
+    monkeypatch.setattr(ct, "branch_state", lambda b: {"branch": b, "hours": 5.0, "who": "w1", "kind": "PR 올림",
+                                                       "elsewhere": None, "last": "", "lines": []})
+    ct.run_bundle(ns)
+    assert "표 밖 S8 1개(「PR 올림」 기록 1)" in capsys.readouterr().out.splitlines()[0]
+    ct.bundle_files.cache_clear()
+
+
 def test_bundle_rescues_a_stopped_pr_with_changes_requested(repos, peer, monkeypatch, capsys):
     state, call, now = peer
     for k in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
@@ -695,10 +811,14 @@ def test_bundle_rescues_a_stopped_pr_with_changes_requested(repos, peer, monkeyp
     ns.check = True
     assert go() == 0
     assert "T202" in capsys.readouterr().out
-    ns.rescue = True                                                   # 책임자가 소진된 것을 알면 바로
+    for not_w1 in ("", "w9"):                                          # 이름 없는 --rescue·다른 이름은 2시간 규칙 그대로
+        ns.rescue = not_w1
+        assert go() == 0
+        assert "PR #7" not in capsys.readouterr().out, not_w1
+    ns.rescue = "w1"                                                   # 책임자가 w1 소진을 확인하고 부르면 바로
     assert go() == 0
     assert "PR #7 이어받아 고치기" in capsys.readouterr().out
-    ns.rescue = False
+    ns.rescue = None
     ns.check, red.reviews[0].time = False, now - timedelta(hours=3)
     assert go() == 0
     out = capsys.readouterr().out
@@ -706,6 +826,12 @@ def test_bundle_rescues_a_stopped_pr_with_changes_requested(repos, peer, monkeyp
     ct.remote_task_heads.cache_clear()
     red.authors = {"w1", "w2"}
     assert ct.handed_over(red, "w1") and not ct.handed_over(red, "w2")   # 돌아온 w1 에게는 고치라고 하지 않음
+    # 먼저 온 창(w2)이 이어받았으면, 같은 이름으로 뒤에 온 창은 못 가져간다(PR 목록이 옛 시각 그대로여도)
+    ns.name, ns.check = "w3", True
+    for late in ("w1", ""):
+        ns.rescue = late
+        go()
+        assert "PR #7" not in capsys.readouterr().out, late
     ct.remote_task_heads.cache_clear()
     ct.bundle_files.cache_clear()
 

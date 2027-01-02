@@ -17,6 +17,7 @@ LIMIT_RE = re.compile(r"사용량 제한에 도달")
 STOP_WORDS = ("응답 중단", "응답 중지", "중지", "Stop", "stop")
 STREAMING_NAMES = ("현재 스트리밍 중인 메시지", "Streaming message")   # chrome_profiles.py 에서 옮겨 씀
 SETTLE_SECONDS = 60   # 멈춤 단추 없이 글이 이만큼 그대로여야 끝(ISSUE-288 — 조사 중에는 잠깐씩 멈춘다)
+STREAMING_SETTLE_SECONDS = 600   # 멈춤 단추 없이 스트리밍 이름만 남으면 — 끝난 뒤에도 남을 수 있다(ISSUE-016)
 PROJECT_RE = re.compile(
     r"(?:(?:https://)?claude\.ai/project/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/?")
 
@@ -82,8 +83,8 @@ def login_wait_state(url: str, since: float | None, now: float, threshold: float
     return None, False
 
 
-def answer_complete(busy: bool, same_count: int, quiet_seconds: float) -> bool:
-    return not busy and same_count >= 3 and quiet_seconds >= SETTLE_SECONDS
+def answer_complete(busy: bool, same_count: int, quiet_seconds: float, settle: float = SETTLE_SECONDS) -> bool:
+    return not busy and same_count >= 3 and quiet_seconds >= settle
 
 
 def project_id(value: str) -> str:
@@ -345,7 +346,9 @@ class Native:
             elif kind == "TextControl":
                 texts.append(name)
         articles = self.message_articles(hwnd)
-        busy = busy or getattr(self, "streaming", False)   # message_articles 가 채운다
+        streaming = getattr(self, "streaming", False)   # message_articles 가 채운다
+        self.name_only = streaming and not busy
+        busy = busy or streaming
         answer, screen_fallback = last_message_text(articles, texts)
         self.screen_fallback = screen_fallback
         return answer.strip(), links, busy or skipped
@@ -487,6 +490,7 @@ def run_ask(profile: str, prompt: str, out: str, think: str | None = None, timeo
         end = time.monotonic() + timeout
         previous, same_count = "", 0
         quiet_since = None
+        name_seen = float("-inf")   # 멈춤 단추 없이 스트리밍 이름만 마지막으로 본 때
         login_since = None
         read_failed_since = None
         while time.monotonic() < end:
@@ -521,6 +525,9 @@ def run_ask(profile: str, prompt: str, out: str, think: str | None = None, timeo
                 raise ClaudeWebError("사용량 제한에 도달했습니다.")
             screen_fallback = bool(getattr(n, "screen_fallback", False))
             now = time.monotonic()
+            name_only = getattr(n, "name_only", False)
+            if name_only:   # 이름만으로는 도는 중이라 못 박지 않고, 더 오래 그대로인지 본다
+                busy, name_seen = False, now
             if current and current != previous:
                 previous, same_count, answer = current, 0, current
                 quiet_since = None if busy else now
@@ -530,7 +537,10 @@ def run_ask(profile: str, prompt: str, out: str, think: str | None = None, timeo
                 quiet_since = now if quiet_since is None else quiet_since
             else:
                 same_count, quiet_since = 0, None
-            if answer_complete(busy, same_count, 0 if quiet_since is None else now - quiet_since):
+            quiet = 0 if quiet_since is None else now - quiet_since
+            if not name_only:
+                quiet = min(quiet, now - name_seen)   # 이름이 사라진 뒤에도 SETTLE_SECONDS 는 더 본다
+            if answer_complete(busy, same_count, quiet, STREAMING_SETTLE_SECONDS if name_only else SETTLE_SECONDS):
                 break
             time.sleep(.8)
         else:

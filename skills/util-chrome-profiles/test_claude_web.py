@@ -158,6 +158,32 @@ class StreamingScreen(FakeScreen):
         return []
 
 
+class NameTimeline(StreamingScreen):
+    """흐른 시간에 따라 (초, 글, 스트리밍 이름, 멈춤 단추). 초가 None 이면 끝까지."""
+
+    def __init__(self, steps):
+        super().__init__()
+        self.steps = steps
+
+    def step(self):
+        self.began = self.clock.now if self.began is None else self.began
+        elapsed = self.clock.now - self.began
+        for seconds, text, name, stop in self.steps:
+            if seconds is None or elapsed < seconds:
+                return text, name, stop
+            elapsed -= seconds
+
+    def tree(self):
+        text, name, _ = self.step()
+        nodes = [Node("2개 메시지 중 2번째", children=[Node(text, "TextControl")])]
+        if name:
+            nodes.append(Node(self.streaming_name))
+        return Node(children=nodes)
+
+    def read_retry(self, hwnd, kinds=None):
+        return [Node("응답 중지", "ButtonControl")] if self.step()[2] else []
+
+
 class ProjectScreen(FakeScreen):
     """프로젝트 화면을 여는 창. shown 은 실제로 뜨는 주소, chat_delay 는 보낸 뒤 주소가 바뀌기까지 읽는 횟수."""
 
@@ -509,6 +535,31 @@ class ClaudeWebTests(unittest.TestCase):
     def test_streaming_without_stop_button_is_not_the_end(self):
         """멈춤 단추 없이 글이 100초 그대로여도 스트리밍 이름이 보이면 끝이 아니다."""
         screen = StreamingScreen(until=100)
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def test_leftover_streaming_name_ends_after_ten_quiet_minutes(self):
+        screen = NameTimeline([(None, "다 된 답", True, False)])
+        result, saved = self.run_timeline(screen)
+        self.assertNotIn("아직 끝나지 않음", saved)
+        self.assertIn("다 된 답", saved)
+        self.assertGreaterEqual(screen.clock.now - screen.began, cw.STREAMING_SETTLE_SECONDS)
+        self.assertLess(screen.clock.now - screen.began, cw.STREAMING_SETTLE_SECONDS + 5)
+
+    def test_five_minute_pause_with_streaming_name_continues(self):
+        screen = NameTimeline([(300, "중간 글", True, False), (None, "최종 보고", False, False)])
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def test_name_gone_still_waits_a_minute(self):
+        """5분 멈춘 뒤 이름이 잠깐 사라져도 바로 끝내지 않는다."""
+        screen = NameTimeline([(300, "중간 글", True, False), (30, "중간 글", False, False),
+                               (None, "최종 보고", False, False)])
+        result, saved = self.run_timeline(screen)
+        self.assertIn("최종 보고", saved)
+
+    def test_stop_button_is_running_however_long(self):
+        screen = NameTimeline([(900, "중간 글", True, True), (None, "최종 보고", False, False)])
         result, saved = self.run_timeline(screen)
         self.assertIn("최종 보고", saved)
 

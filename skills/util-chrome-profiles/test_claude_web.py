@@ -300,6 +300,10 @@ class ClaudeWebTests(unittest.TestCase):
             except cw.ClaudeWebError as exc:
                 return str(exc), Path(out).read_text(encoding="utf-8") if Path(out).exists() else ""
 
+    def test_current_model_reads_label_without_opening_menu(self):
+        native = SimpleNamespace(model_label=lambda hwnd: "모델: Sonnet · 노력: 높음")
+        self.assertEqual(cw.Native.current_model(native, 1), "모델: Sonnet · 노력: 높음")
+
     def test_without_think_keeps_window_setting(self):
         screen = FakeScreen(model="모델: Sonnet · 노력: 높음", can_select_max=True)
         result, saved = self.run_fake(screen)
@@ -449,9 +453,11 @@ class ClaudeWebTests(unittest.TestCase):
         self.assertEqual(cw.login_wait_state("https://claude.ai/new", since, 14), (None, False))
 
     def test_answer_stops_after_three_same_reads_without_stop_button(self):
-        self.assertFalse(cw.answer_complete(False, 2))
-        self.assertTrue(cw.answer_complete(False, 3))
-        self.assertFalse(cw.answer_complete(True, 3))
+        quiet = cw.SETTLE_SECONDS
+        self.assertFalse(cw.answer_complete(False, 2, quiet))
+        self.assertTrue(cw.answer_complete(False, 3, quiet))
+        self.assertFalse(cw.answer_complete(True, 3, quiet))
+        self.assertFalse(cw.answer_complete(False, 3, quiet - 1))
 
     def test_trial_inserts_and_clears_without_sending_then_closes_own_window(self):
         screen = FakeScreen()

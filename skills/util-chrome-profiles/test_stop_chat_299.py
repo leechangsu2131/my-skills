@@ -83,7 +83,7 @@ def desk(mgr, monkeypatch):
 
 def open_window(mgr, monkeypatch, c=None, url=None):
     url = url or url_of(ME)
-    mgr.windows = {42: {"key": key_of(ME), "chat_url": url, "folder": "x"}}
+    mgr.windows = {42: {"key": key_of(ME), "chat_url": url, "folder": key_of(ME)}}
     mgr.replies = {}
     monkeypatch.setattr(cp, "page_url", lambda _hwnd: url)
     monkeypatch.setattr(cp, "read_messages", lambda _hwnd: c or chat())
@@ -224,7 +224,9 @@ def test_stopped_open_window_is_skipped(mgr, desk, monkeypatch):
     assert mgr.spent_open_targets() == []
     mgr.run_group_mode("continue", [42], quiet=True)
     assert desk["navigated"] == []
-    assert mgr._resume_already_settled(key_of(ME), 42)           # 이미 줄 선 이어서도 글을 안 침
+    record = dict(mgr.cfg["closed_states"][sid_of(ME)])
+    mgr._run_resume_typing({"key": key_of(ME), "hwnd": 42, "label": ME, "before_count": 2})   # 이미 줄 선 이어서
+    assert mgr.cfg["closed_states"][sid_of(ME)] == record        # 글을 안 치고 기록도 안 닫음
     clicked = []
     monkeypatch.setattr(cp, "auto_click_once", lambda hwnd, names, **kw: clicked.append(hwnd))
     mgr.continue_interrupted(42, send=False)

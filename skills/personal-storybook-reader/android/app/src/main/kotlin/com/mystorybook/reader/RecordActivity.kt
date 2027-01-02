@@ -31,7 +31,7 @@ class RecordActivity : AppCompatActivity() {
     private var recorder: MediaRecorder? = null
     private var startedAt = 0L
     private var accumulated = 0L
-    /** [넘김]을 누른 때. 쉰 시간을 뺀 녹음 파일 속 시각. */
+    /** [넘어감]을 누른 때. 쉰 시간을 뺀 녹음 파일 속 시각. */
     private val taps = mutableListOf<Long>()
     private var player: MediaPlayer? = null
     private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) startRecording() else Toast.makeText(this, R.string.record_permission, Toast.LENGTH_LONG).show() }

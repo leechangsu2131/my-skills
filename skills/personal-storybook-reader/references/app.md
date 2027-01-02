@@ -23,7 +23,8 @@
 | | `SheetSplitter.kt`·`PendingCovers.kt`·`SheetPhotos.kt` | 사진에서 표지 여럿 찾기(후속 PC 작업) · 이름을 기다리는 표지(`files/pending`) · 원본 사진(`files/sheets`) 안전 저장 |
 | | `CoverCutter.kt` | 한 권을 찍은 사진에서 뒤의 바닥을 잘라 냄. 못 찾으면 null(→ ISSUE-018) |
 | | `CropQuad.kt`·`ShotLog.kt` | 귀퉁이 맞추기 규칙(`CropState`) · 찍은 원본과 귀퉁이를 `files/shots` 에 40장까지 |
-| | `PageMarks.kt` | 넘김 표시(`files/marks/*.tsv`, 모양은 ISSUE-014)와 한 번만 울리는 규칙, 넘김 소리 |
+| | `PageMarks.kt` | 넘어감 표시(`files/marks/*.tsv`, 모양은 ISSUE-014)와 한 번만 울리는 규칙, 넘어감 소리 |
+| | `Skip.kt` | 고치며 읽기의 5초 앞뒤로(처음 앞·끝 1초 안으로는 안 감) |
 | | `ReadingPlaces.kt` | 읽던 곳. 하루 안에 돌아오면 3초 앞부터 |
 | `app` (폰 화면) | `MainActivity` | 아기 화면 |
 | | `ParentActivity`·`RegisterActivity` | 어른 화면(⚙ 를 왼쪽으로 밀어 [어른 화면]) · 표지 찍기 |
@@ -31,7 +32,7 @@
 | | `CropDialog`·`CornerView` | 귀퉁이 점 넷을 맞추는 화면(돋보기). 표지 찍기·[다른 책이에요]·[다시 자르기]가 같이 씀 |
 | | `SearchBox` | '책 이름 찾기' 칸: 화면 맨 위, 찾는 동안 단추·큰 사진 접기 |
 | | `RecordActivity`·`SeedCovers` | 새 책 녹음 · 앱 시작 때 표지 미리 넣기(화면 밖 단일 작업) |
-| | `SheetActivity`·`MarkActivity` | 여러 권 원본 사진 찍기·이름 붙이기 · 들으며 넘김 표시 |
+| | `SheetActivity`·`MarkActivity` | 여러 권 원본 사진 찍기·이름 붙이기 · 들으며 넘어감 표시 |
 | | `CameraFeed`·`Narrator`·`Library` | 뒤 카메라 기본 · 소리 · `filesDir/recordings` 에 녹음 복사 · 폰 폴더 읽기 |
 | | `activity_record.xml` | 녹음 상태·시간·단추 |
 

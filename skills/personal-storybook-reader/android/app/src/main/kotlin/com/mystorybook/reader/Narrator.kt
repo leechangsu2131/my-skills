@@ -21,6 +21,8 @@ interface Narrator {
     fun play(book: Book, from: (Long) -> Long, onEnd: () -> Unit): Boolean
     fun pause()
     fun resume()
+    /** [toMs] 로 옮긴다. 읽는 중이면 거기서 이어 읽고 쉬는 중이면 쉰 채로. 옮기는 동안에도 [spot] 은 새 자리를 말해야 한다. */
+    fun seek(toMs: Long)
     fun stop()
 }
 
@@ -54,6 +56,8 @@ class RecordingNarrator(private val context: Context) : Narrator {
 
     override fun pause() { player?.pause() }
     override fun resume() { player?.start() }
+    // 옮기는 동안 MediaPlayer.currentPosition 은 새 자리를 돌려준다(안드로이드 10 mediaplayer.cpp 의 getCurrentPosition).
+    override fun seek(toMs: Long) { player?.seekTo(toMs, MediaPlayer.SEEK_CLOSEST) }
     override fun stop() { player?.release(); player = null }
 }
 

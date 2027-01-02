@@ -42,9 +42,7 @@ Notion·시트에는 처리할 것(할 일, 책 행)만 보낸다. mem 대신 �
   `PERSONAL_DAILY_INTAKE__NOTION_READING_DB_ID`(독서 DB), 볼트 경로 `PERSONAL_OBSIDANSYSTEM_MAIN__VAULT`
   (이 스킬만 다른 볼트를 쓰려면 `PERSONAL_DAILY_INTAKE__VAULT`)
 - **Notion 연결**: `NOTION_TOKEN` 의 연결 이름은 **`book manage`** 다(2026-11-28 확인). 이 연결에 공유된 DB 만 읽고 쓸 수 있다 —
-  지금은 독서 DB 뿐. 업무일지·습관 DB 를 쓰려면 Notion 에서 그 DB(또는 DB 가 든 페이지)를 열고
-  오른쪽 위 ··· → 연결 → `book manage` 추가. 확인은 `python intake.py notion`(무엇이 보이고 무엇이 안 보이는지 + 연결 방법).
-  업무일지·습관기록·프로젝트 DB 는 2026-11-28 공유·연결됨(DB id: `.env` `PERSONAL_DAILY_INTAKE__NOTION_WORK|HABIT|PROJECT_DB_ID`).
+  지금 쓰는 것은 독서 DB 뿐(업무일지·습관기록은 2026-12-31 로 끝). 확인·연결 방법은 `python intake.py notion`.
 
 ## 사용법
 ```powershell
@@ -67,15 +65,17 @@ python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼�
 | 독서 | Notion 독서 DB 새 행(책제목·한줄평·읽은기간) |
 | 학생 | Edge C 의 '초등3학년 대상 학생 관리' 프로젝트에 새 대화로 → 그 창이 Supabase `class-manage` 에 기록(학생 이야기가 나온 문단만 보냄, 교사 결정 2026-12-24). 못 보내면 `class_todo/` 에 남아 다음 실행 때 다시 |
 | 투자 | 후보만 — 투자시트 분위기 일지(`personal-invest-sheet`) |
-| 업무 | Notion 업무일지 새 행(이름·날짜, 말에 프로젝트 이름이 나오면 프로젝트 DB 에 연결, 본문에 내용·daily 링크) |
+| 업무 | 볼트 daily 에만 (2026-12-31 까지는 Notion 업무일지 새 행) |
 | 일기 | 볼트 daily 에만. 감정은 그날 파일 속성 `감정: [😤]`, 민감한 내용이 있으면 `민감: true` |
-| 습관 | Notion 습관기록 — 그날 줄이 있으면 해당 칸(운동·독서·명상·물·일찍자기·감사일기)만 체크, 없으면 새 줄 |
+| 습관 | 볼트 daily 에만 (2026-12-31 까지는 Notion 습관기록 체크) |
 | 개선 | 데이터 폴더 `ideas.json` 에 적음(대상 스킬을 낱말로 짐작) → `python intake.py ideas` 로 보고, 교사가 고른 것을 그 스킬 `ISSUES.md` 📌 백로그로 옮김 → S8 로 작업자에게 감 |
 | 모든 조각 | 볼트 `daily/YYYY-MM-DD.md` (원문 그대로 + '보낸 곳' 목록) |
 
 **Notion 은 2026-12-31 까지만**(교사 결정 2026-12-22 "올해까지는 노션 업무일지에 넣자") — 그 뒤 업무·습관 조각은 볼트 daily 에만(`NOTION_UNTIL`). **독서 DB 는 계속**(같은 날 "노션 독서db는 계속 쓸것 같다").
 
 **route — 볼트 몫은 옵시디언 작업자**(교사 결정 2026-12-22 "옵시디언 관리하는 크롬에게 맡겨서 넣는게 맞지 싶다"): 볼트 밖(시트·Notion·아이디어)은 이 PC 에서 바로 넣고, 볼트 몫(daily·새 노트·흡수 후보)은 `foreman.py pick … --group 옵시디언` 이 추천한 작업자에게 정리본을 붙여 새 대화로 맡긴다(글: 데이터 폴더 `handoff/<날짜>.txt`). 현황판이 없거나 빈 작업자가 없으면 예전처럼 볼트에 직접 쓴다.
+
+**못 넣은 것**(route·gemini): 시트·Notion 에 못 넣은 조각은 데이터 폴더 `route_todo\` 에 남아 다음 실행 때 다시 들어간다. 날짜가 틀렸으면 그 파일을 고치고, 안 넣을 것이면 파일을 지운다.
 
 ## Claude 행동 지침
 - 먼저 `plan` 표를 보여 주고 교사가 동의한 뒤에만 `apply`. 표를 고치고 싶다고 하면 inbox 의 md 를 고친 뒤 다시 `plan`.
@@ -88,11 +88,12 @@ python intake.py route [파일]   # 시트·Notion·아이디어는 바로, 볼�
 ## 고칠 때
 - `send_vault_job` 에서 `pythonw`로 부르는 작업자 프로세스에도 `CREATE_NO_WINDOW` 를 준다. 예약된 지식 모으기가 작업자 전달을 거칠 수 있다 (→ ISSUE-014).
 - 볼트 파일의 앞머리는 옵시디언에서 고쳐졌을 수 있다(여러 줄 목록, `false`). 속성을 덧쓸 때 그 모양도 읽고 있던 값은 남긴다 (→ ISSUE-013).
+- `route` 는 볼트 몫을 맡긴 md 를 늘 `done` 으로 옮긴다(inbox 에 두면 두 번 맡김). 볼트 밖 실패는 `route_todo/` 로 남긴다 — 새 쓰기를 붙일 때는 다시 넣어도 두 번 안 들어가게 만든다 (→ ISSUE-015).
 - daily 는 두 길로 쓴다: `write_daily`(직접)와 `HANDOFF`(옵시디언 작업자). 앞머리 속성을 바꾸면 둘 다 고친다 (→ ISSUE-012).
 - 작업자에게 보내는 글은 `HANDOFF`·`handoff_text`. 새 대화 '까닭'(`--why`)에 '선생님 결정·판단'이 있으면 foreman 이 막는다("선생님 결정은 그 질문이 나온 대화로", util-worker-foreman ISSUE-034) → 까닭은 '총괄이 맡김 — …' (→ ISSUE-009).
 - `route` 로그 '작업자에게 못 맡김(…) — 볼트에 직접 씀' 은 그 PC 에 크롬 프로필 매니저 현황판이 없을 때(밤 9시 다른 PC 등) 정상 (→ ISSUE-009).
 
-- `gemini` 의 화면 읽기는 `gemini_chats.py`: 창은 제목에 'Gemini' 가 보여야 우리 것으로 잡고(선생님이 새로 연 창을 닫지 않게), 막 뜬 제목 없는 창은 '쓰던 창'으로 기억하지 않는다 — 기억하면 되돌릴 때마다 우리 창이 앞으로 온다. `quiet_view.read` 는 창이 접혀 있으면 바로 None 이라 `_wait` 로 다시 읽는다. 대화 날짜는 화면에 없다(내 활동 페이지도 빈 화면) → 돌린 날 (→ ISSUE-010).
+- `gemini` 의 화면 읽기는 `gemini_chats.py`: 창은 제목에 'Gemini' 가 보여야 우리 것으로 잡고(선생님이 새로 연 창을 닫지 않게), 막 뜬 제목 없는 창은 '쓰던 창'으로 기억하지 않는다 — 기억하면 되돌릴 때마다 우리 창이 앞으로 온다. `quiet_view.read` 는 창이 접혀 있으면 바로 None 이라 `_wait` 로 다시 읽는다. 대화 날짜는 화면에 없다(내 활동 페이지도 빈 화면) → 돌린 날 (→ ISSUE-010). 못 읽은 대화는 상태 파일 `_retry` 에 남겨 다음에 찾아 읽는다 (→ ISSUE-016).
 - AI 가 옮긴 '원문'은 글자가 바뀐다 → `convert` 가 내가 한 말로 바꿔 넣는다. 말한 것 고르기도 AI 답만 믿지 않고 `spoken`(한글 비율)으로 한 번 더 (→ ISSUE-010).
 - Gemini CLI 는 하루 한도가 차면 뜻 모를 코드로 멈춘다(까닭은 `%TEMP%\gemini-client-error-*.json`) → `gemini_answer` 가 제미나이 웹 전용 크롬으로 넘긴다 (→ ISSUE-011).
 - `route` 를 시험에서 부를 때는 `classroom=` 을 꼭 가짜로 준다 — 안 주면 실제 창에 학생 기록이 간다 (→ ISSUE-011).

@@ -1,6 +1,7 @@
 import json
 import sys
-from datetime import datetime
+import time
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -592,3 +593,223 @@ def test_append_keeps_obsidian_style_properties(tmp_path):
     intake.write_daily(tmp_path, doc, [], datetime(2026, 12, 27, 21, 0))
     head = path.read_text(encoding="utf-8").split("\n---", 1)[0]
     assert head == "---\ntype: 일지\n감정: [😀, 뿌듯, 😤]\n민감: true\nsource: gemini"
+
+
+# ---------- route 에서 못 넣은 것은 남겨 두고 다시 (ISSUE-015) ----------
+
+def _route(md, sheet, notion, handoff=lambda *a: "160", **kw):
+    return intake.route(md, sheet=sheet, notion=notion, handoff=handoff, log=lambda m: None,
+                        classroom=lambda *a, **k: 0, **kw)
+
+
+def _tickets():
+    return sorted((intake.data_dir(intake.SKILL, "route_todo")).glob("*.md"))
+
+
+def test_route_keeps_failed_sheet_rows_and_retries_next_run(tmp_path):
+    """자동 실행에서 시트가 안 되면 md 는 done 으로 가 버려 할 일이 영영 안 들어갔다."""
+    md, sheet, nt = _inbox_md(tmp_path), FlakySheet(), FakeNotion()
+    assert _route(md, sheet, nt) == 2 and sheet.data == []
+    assert not md.exists(), "볼트 몫은 맡겼으니 inbox 에 남기지 않음(다시 맡기면 두 벌)"
+    assert len(_tickets()) == 1
+    sheet.fail = False
+    later = md.parent / "2026-11-28.md"
+    later.write_text("---\ndate: 2026-11-28\n---\n## 조각\n### [일기] 저녁\n- 감정: 😀\n", encoding="utf-8")
+    assert _route(later, sheet, nt) == 0
+    assert [(r["날짜"], r["내용"]) for r in sheet.rows()] == [("2026-12-01", "체육대회 물품 확인"), ("2026-12-03", "교육청 출장")]
+    assert nt.books == ["가르칠 수 있는 용기"] and _tickets() == []
+
+
+def test_failed_item_is_editable_md_and_only_it_is_retried(tmp_path):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    md = inbox / "2026-12-13.md"
+    md.write_text(TWO_TODOS.format(second="2026-11-31"), encoding="utf-8")
+    sheet = FakeSheet()
+    assert _route(md, sheet, FakeNotion()) == 1
+    ticket, = _tickets()
+    text = ticket.read_text(encoding="utf-8")
+    assert "가짜 일 둘" in text and "가짜 일 하나" not in text
+    sheet.data.clear()  # 선생님이 첫 줄을 지웠어도 다시 넣지 않는다(못 넣은 것만)
+    ticket.write_text(text.replace("2026-11-31", "2026-12-15"), encoding="utf-8")
+    assert intake.retry_outside(sheet, FakeNotion(), log=lambda m: None) == 0
+    assert [r["내용"] for r in sheet.rows()] == ["가짜 일 둘"] and _tickets() == []
+
+
+def test_gemini_run_with_nothing_new_still_retries(tmp_path, monkeypatch):
+    import gemini_chats as g
+
+    class Page:
+        stolen = 0
+
+        def __init__(self, *a):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def chats(self):
+            return [("a" * 12, "예전")]
+
+        def read(self, cid):
+            return []
+
+    sheet = FlakySheet()
+    assert _route(_inbox_md(tmp_path), sheet, FakeNotion()) == 2
+    sheet.fail = False
+    monkeypatch.setattr(g, "QuietGemini", Page)
+    monkeypatch.setattr(intake, "open_sheet", lambda: sheet)
+    assert intake.gemini(log=lambda m: None) == 0
+    assert len(sheet.data) == 2 and _tickets() == []
+
+
+def test_route_fallback_daily_lists_everything_sent(tmp_path):
+    """작업자에게 못 맡겨 볼트에 직접 쓸 때 '보낸 곳'에 새 노트만 남고 시트·Notion 줄이 빠졌다."""
+    md, vault = _inbox_md(tmp_path), tmp_path / "vault"
+
+    def no_worker(*a):
+        raise RuntimeError("현황판 없음")
+
+    _route(md, FakeSheet(), FakeNotion(), handoff=no_worker, vault=vault)
+    sent = (vault / "daily" / "2026-11-27.md").read_text(encoding="utf-8").split("## 보낸 곳")[1]
+    for want in ("[할일] 체육대회 물품 확인 →", "[일정] 교육청 출장 →", "[독서] 가르칠 수 있는 용기 →",
+                 "[수업] 짧은 안내가 3학년 집중을 살렸다 → [[10_NOTE/수업/"):
+        assert want in sent, want
+    assert "맡김" not in sent
+
+
+def test_gemini_rereads_chats_that_failed_even_below_read_ones(monkeypatch):
+    """못 읽은 대화는 '다음에 다시'였지만, 그 위가 이미 읽은 대화면 거기서 멈춰 영영 안 읽었다 (ISSUE-016)."""
+    import gemini_chats as g
+    said = {"n": ["새 말"], "k": ["읽은 말"]}
+    known = {"k": [g.mark("읽은 말")], "u": [g.mark("앞말")]}
+    chats = [("n", "새것"), ("b", "처음 보는 것"), ("u", "이어 쓴 것"), ("k", "읽은 것")]
+
+    def run():
+        return [(c["id"], c["turns"]) for c in g.fresh_chats(chats, lambda c: said.get(c, []), known, log=lambda m: None)]
+
+    assert run() == [("n", ["새 말"])]
+    said.update(b=["처음 말"], u=["앞말", "덧붙인 말"])
+    known = json.loads(json.dumps(known))  # 상태 파일을 거친 모양
+    assert run() == [("b", ["처음 말"]), ("u", ["덧붙인 말"])]
+    assert run() == [] and "_retry" not in known
+
+    monkeypatch.setattr(g, "MAX_CHATS", 1)  # 새 대화에 밀려 한도 아래로 가도, 목록에 안 보여도 잊지 않는다
+    known = {"_retry": ["z", "gone"]}
+    out = g.fresh_chats([("a", "새"), ("z", "밀린 것")], lambda c: [c + " 말"], known, log=lambda m: None)
+    assert [c["id"] for c in out] == ["a", "z"] and known["_retry"] == ["gone"]
+
+
+def test_convert_uses_local_day_of_bookmarklet_export(tmp_path, monkeypatch):
+    """북마클릿은 UTC 시각을 적어, 한국에서 아침 9시 전에 내보내면 하루 앞 날짜가 됐다 (ISSUE-017)."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("시험에서 시간대를 바꿀 수 없는 OS")
+    src = tmp_path / "gemini-2027-01-01-a.json"
+    src.write_text(json.dumps({"exported": "2026-12-31T23:30:00.000Z", "turns": [{"user": "아침에 말함"}]}), encoding="utf-8")
+    md = "---\ndate: 2027-01-01\n---\n## 조각\n### [생각] 가\n- 내용: 나\n"
+    prompts = []
+    try:
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "Asia/Seoul")
+            time.tzset()
+            intake.convert(src, tmp_path / "inbox", tmp_path / "gemini", ask=lambda f, p: prompts.append(p) or md)
+            assert "2027-01-01 로 두고" in prompts[0]
+            assert intake.local_day("2026-12-24") == "2026-12-24" and intake.local_day("") == ""
+    finally:
+        time.tzset()
+
+
+# ---------- Notion 업무·습관이 끝난 뒤 (ISSUE-018) ----------
+
+def test_after_notion_cutoff_table_and_daily_do_not_claim_notion(tmp_path):
+    doc = intake.parse(SAMPLE.replace("## 확인 필요", "### [업무] 회의 기록\n- 민감: 아니오\n\n## 확인 필요"))
+    acts = intake.plan(doc)
+    old, new = intake.table(doc, acts, today=date(2026, 12, 31)), intake.table(doc, acts, today=date(2027, 1, 1))
+    assert "Notion 업무일지" in old and "Notion 업무일지" not in new and "daily 에만 (Notion" in new
+    assert "Notion 독서 DB" in new
+    sent, _, fails = intake.apply(doc, acts, tmp_path, FakeSheet(), FakeNotion(), now=datetime(2027, 1, 1, 9))
+    assert fails == 0 and any("[독서]" in x for x in sent) and not any("[업무]" in x for x in sent)
+    _, _, fails = intake.apply(doc, [a for a in acts if a.dest == "notion-work"], tmp_path, skip={"notion", "vault"},
+                               now=datetime(2027, 1, 1, 9))
+    assert fails == 0, "어차피 안 넣는 것을 --skip 실패로 세지 않음"
+
+
+def test_notion_check_after_cutoff_asks_only_for_reading_db(capsys):
+    def call(path, body):
+        if path == "users/me":
+            return {"name": "book manage"}
+        return {"results": [{"title": [{"plain_text": "독서 DB"}]}], "has_more": False}
+
+    assert intake.show_notion(call=call, today=date(2027, 1, 1)) == 0
+    out = capsys.readouterr().out
+    assert "✅ 독서" in out and "❌" not in out and "daily 에만" in out
+    intake.show_notion(call=call, today=date(2026, 12, 31))
+    out = capsys.readouterr().out
+    assert "❌ 업무" in out and "아직 없어요" not in out
+
+
+def test_filling_later_record_keeps_earlier_none_line(tmp_path):
+    """같은 날 둘째 기록의 빠진 줄을 채울 때 첫 기록의 '없음' 줄까지 지워졌다 (ISSUE-019)."""
+    now = datetime(2026, 12, 13, 21, 0)
+    first = intake.parse("---\ndate: 2026-12-13\n---\n## 조각\n### [일기] 아침\n- 내용: 산책\n")
+    second = intake.parse(TWO_TODOS.format(second="2026-12-15"))
+    intake.write_daily(tmp_path, first, [], now)
+    intake.write_daily(tmp_path, second, [], now)  # 시트 실패 → 둘째도 '없음'
+    intake.write_daily(tmp_path, second, ["- [할일] 가짜 일 하나 → 일정DB (새 행)"], now)
+    text = (tmp_path / "daily" / "2026-12-13.md").read_text(encoding="utf-8")
+    head, tail = text.split(f"<!-- intake:{first.digest} -->")
+    assert "## 보낸 곳\n- 없음 (daily 에만)\n" in head
+    assert "## 보낸 곳\n- [할일] 가짜 일 하나 →" in tail and "- 없음" not in tail
+
+
+def test_vault_job_opens_no_console_window(tmp_path, monkeypatch):
+    """예약 실행(pythonw)에서 작업자 호출마다 까만 창이 뜨지 않게 (ISSUE-014)."""
+    import subprocess
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    flags = []
+
+    class R:
+        def __init__(self, out):
+            self.stdout, self.stderr = out, ""
+
+    def run(cmd, **kw):
+        flags.append(kw.get("creationflags"))
+        return R({"pick": "추천: 186 → x", "drafts": "칸", "send": "✉ 186"}[cmd[2]])
+
+    assert intake.send_vault_job(tmp_path / "a.txt", lambda w: "글", "제목", "까닭", "새 까닭", run=run) == "186"
+    assert flags == [0x08000000] * 3
+
+
+def test_gemini_first_run_reads_only_newest_chat(monkeypatch):
+    """첫 실행: 지금 있는 대화는 예전 것으로 두고 맨 위 하나만 — 지난 대화들의 마지막 말까지 끌어오지 않는다 (ISSUE-020)."""
+    import gemini_chats as g
+    read, picked = [], []
+
+    class Page:
+        stolen = 0
+
+        def __init__(self, *a):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def chats(self):
+            return [(c * 12, c) for c in "abc"]
+
+        def read(self, cid):
+            read.append(cid[0])
+            return [cid[0] + " 말"]
+
+    monkeypatch.setattr(g, "QuietGemini", Page)
+    monkeypatch.setattr(intake, "pick_talks", lambda chats, base, ask: picked.extend(c["title"] for c in chats) or [])
+    assert intake.gemini(log=lambda m: None) == 0
+    assert read == ["a"] and picked == ["a"]
+    state = json.loads((intake.data_dir(intake.SKILL) / "gemini_state.json").read_text(encoding="utf-8"))
+    assert state["b" * 12] is None and state["c" * 12] is None and state["a" * 12]
